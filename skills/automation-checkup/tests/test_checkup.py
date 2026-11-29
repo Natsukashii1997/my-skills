@@ -1262,7 +1262,8 @@ class FlowTests(unittest.TestCase):
         for i in range(3):
             self.assertIn(f"cn.lumiedu.p{i}", block)
         self.assertEqual(block.count("组或其他人可写"), 3)
-        self.assertIn("数字分身（cn.digital-twin.healthcheck）", md)  # 中文名重名时附上任务名
+        self.assertIn("DigitalTwin 数字分身（cn.digital-twin.healthcheck）", md)  # 显示名重名时附上任务名
+        self.assertIn("GitHub Tidings 快速中心", md)  # cn.github-tidings.* 的显示名映射生效
 
     def test_history_only_counts_checked_scopes_and_out_variants(self):
         with tempfile.TemporaryDirectory() as d:
