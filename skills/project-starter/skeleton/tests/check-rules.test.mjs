@@ -89,3 +89,31 @@ test('大改动没写改前改后对照会报错；没到阈值、已新增对�
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('只做电脑版：本分支新加的窄屏写法会报，已有的、点名要手机版的、没有 origin/main 时不报', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'check-rules-git-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, stdio: 'pipe' });
+  const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), text); };
+  const mobile = () => checkRules(root).filter(v => v.kind === 'desktop').map(v => `${v.file}:${v.line} ${v.text}`);
+  try {
+    git('init', '-q', '-b', 'main');
+    // 已有项目里原本就有的响应式代码：不报
+    write('src/old.css', '.a { color: red; }\n@media (max-width: 768px) { .a { display: none; } }\n');
+    git('add', '-A'); git('commit', '-q', '-m', 'base');
+    write('src/old.css', '.a { color: blue; }\n@media (max-width: 768px) { .a { display: none; } }\n');
+    write('src/page.tsx', '<div className="grid grid-cols-1 md:grid-cols-3">\n<HamburgerMenu />\n<div className="grid grid-cols-3">\n<BottomTabBar /> {/* 手机版已点名 */}\n');
+    assert.deepEqual(mobile(), [], '没有 origin/main 时跳过');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    write('src/new.scss', '.b { width: 1440px; }\n@media screen and (max-width: 600px) { .b { width: 100%; } }\n');
+    git('add', '-A'); git('commit', '-q', '-m', 'ui');
+    write('src/page.tsx', '<div className="grid grid-cols-1 md:grid-cols-3">\n<HamburgerMenu />\n<div className="grid grid-cols-3">\n<BottomTabBar /> {/* 手机版已点名 */}\n<BottomNav />\n');
+    assert.deepEqual(mobile(), [
+      'src/new.scss:2 @media screen and (max-width: 600px) { .b { width: 100%; } }',
+      'src/page.tsx:1 <div className="grid grid-cols-1 md:grid-cols-3">',
+      'src/page.tsx:2 <HamburgerMenu />',
+      'src/page.tsx:5 <BottomNav />',
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

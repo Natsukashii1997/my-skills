@@ -4,6 +4,15 @@
 
 还没过闸 2（没做 `skill-governance-audit` 审计，也没经常浩在 PR 上按准入批准），所以停在 0.x。
 
+## 0.6.0 - 2026-11-29
+
+agent-kit 全局指令瘦身 D、E、F 节（常浩 2026-11-29 在问答框逐节选「改」）。
+
+- 新增检查：`scripts/check-rules.mjs` 的 `desktop` 规则，只查本分支相对 origin/main 新加的行：`@media (max-width…)`、`grid-cols-1 sm:/md:/lg:`、汉堡菜单和底部标签栏组件名（Hamburger*、BottomTab*、BottomNav*）。已有的响应式代码不报；点名要手机版的行注释写「手机版已点名」。全局规则第 10 节的写法示例和交付前自查交给这条检查，正文随后缩短。
+- 新增测试：`tests/check-rules.test.mjs`「只做电脑版」一条。
+- `AGENTS.md` 模板：「规则」加只做电脑版一条；新增「AI 接入」一节，默认写「本应用当前不调用 AI」，指向 agent-kit `docs/AI接入规范.md`（全局第 14 节搬到那里）。
+- `CURRENT.md` 模板：末尾新增「主线」一节和七个状态标记（全局第 12 节主线清单细则搬到 agent-kit `docs/主线清单.md`）。
+
 ## 0.5.2 - 2026-11-20
 
 agent-autoloop L-07（常浩 11-20「L-07 同步到骨架和 8 个仓库」）。

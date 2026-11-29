@@ -1,4 +1,4 @@
-// 通用规则检查：只查机器能判定的几条（AGENTS.md「规则」；全局坑 G-02、G-07、G-08；LESSONS「升级」行；大改动的改前改后对照）。项目长出自己的硬规矩、且能机检的，照 RULES 的样子往下加。
+// 通用规则检查：只查机器能判定的几条（AGENTS.md「规则」；全局坑 G-02、G-07、G-08；LESSONS「升级」行；大改动的改前改后对照；新加的窄屏写法）。项目长出自己的硬规矩、且能机检的，照 RULES 的样子往下加。
 // 只认 Node / 前端项目的写法，别的技术栈按需改。用法：node scripts/check-rules.mjs；tests/check-rules.test.mjs 也会跑。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ const RULES = {
   origin: '开了本机服务的入口要校验来源（Host 是本机、Origin 同源）再处理写请求，只监听 127.0.0.1 挡不住浏览器里的任意网页（全局坑 G-07）；校验放在别的文件时，在 listen 那一行注释写「来源校验见 xxx」',
   optvar: '带 set -u 的脚本里，可选开关要写成 ${X:-}，裸引用在变量没设时会让整段退出（全局坑 G-08）',
   lessons: 'docs/LESSONS.md 每条坑都要有「- 升级：」一行，开头是〔结构〕〔机检〕〔体检〕〔文字〕〔提醒〕之一，后面写状态和去处，如「- 升级：〔提醒〕未升级。」「- 升级：〔机检〕已升级（2026-11-18，#12）：scripts/check-rules.mjs 的 xx 规则」；层级怎么选见全局 LESSONS「怎么升级」',
+  desktop: '产品界面只做电脑版（全局规则「产品界面只做电脑版」）：不新加窄屏断点、先手机后电脑的类、汉堡菜单和底部标签栏。常浩点名要手机版的页面，在那一行注释写「手机版已点名」；已有的响应式代码不动，这条只查本分支新加的行',
   bigchange: '一次改动 100 个文件及以上（当前分支相对 origin/main，含未提交和未跟踪的），CURRENT.md 的交接里要新增一节「### 改前改后功能对照」：逐项写原有功能、改后还在不在、怎么核对的（docs/templates/handoff.md）',
 };
 // 要扫的源码目录，按项目结构改；不存在的目录跳过
@@ -36,6 +37,10 @@ const ALLOWED_DEPS = ['@playwright/test'];
 const LEVELS = ['结构', '机检', '体检', '文字', '提醒'];
 // 改动文件数到这个数就要写改前改后对照
 const BIG_CHANGE = 100;
+// 新加的窄屏写法（只查本分支相对 origin/main 新加的行）：max-width 断点、grid-cols-1 后接 sm/md/lg 前缀、汉堡菜单和底部标签栏组件名
+const MOBILE = [/@media[^{]*\(\s*max-width/i, /\bgrid-cols-1\s+(?:sm|md|lg):/, /\b(?:Hamburger|BottomTab|BottomNav)\w*/];
+const MOBILE_OK = /手机版已点名/;
+const UI_EXTS = [...EXTS, '.css', '.scss', '.less', '.vue', '.svelte', '.html'];
 // 「### 改前改后功能对照」小节，或交接里的「- 改前改后功能对照：」一行
 const COMPARE = /^(?:#{2,4} |- )改前改后功能对照/gm;
 
@@ -76,6 +81,7 @@ export function checkRules(root) {
   }
   checkLessons(root, hit);
   checkBigChange(root, hit);
+  checkDesktopOnly(root, hit);
   return found;
 }
 
@@ -117,6 +123,29 @@ function checkBigChange(root, hit) {
   const file = path.join(root, 'CURRENT.md');
   if (count(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '') > count(before)) return;
   hit(file, 1, 'bigchange', `本分支相对 origin/main 改了 ${changed.size} 个文件（阈值 ${BIG_CHANGE}），CURRENT.md 没有新增「改前改后功能对照」一节`);
+}
+
+// 本分支新加的行里有窄屏写法就报（全局规则「产品界面只做电脑版」）。已有的响应式代码不报；不在 git 仓库、没有 origin/main 时跳过
+function checkDesktopOnly(root, hit) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+  let base;
+  try { base = git('merge-base', 'origin/main', 'HEAD').trim(); } catch { return; }
+  const isUi = file => UI_EXTS.includes(path.extname(file)) && !file.split('/').includes('node_modules');
+  const check = (file, line, text) => {
+    if (MOBILE.some(r => r.test(text)) && !MOBILE_OK.test(text)) hit(path.join(root, file), line, 'desktop', text);
+  };
+  let file = null, line = 0;
+  for (const text of git('diff', '-U0', '--relative', '--no-color', base).split('\n')) {
+    if (text.startsWith('+++ ')) { file = text === '+++ /dev/null' ? null : text.slice(6); continue; }
+    const hunk = text.match(/^@@ -\S+ \+(\d+)/);
+    if (hunk) { line = Number(hunk[1]); continue; }
+    if (!file || !isUi(file)) continue;
+    if (text.startsWith('+')) check(file, line++, text.slice(1));
+    else if (!text.startsWith('-') && !text.startsWith('\\')) line++;
+  }
+  for (const untracked of git('ls-files', '--others', '--exclude-standard').split('\n').filter(f => f && isUi(f))) {
+    fs.readFileSync(path.join(root, untracked), 'utf8').split('\n').forEach((text, i) => check(untracked, i + 1, text));
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
