@@ -37,7 +37,7 @@ const ALLOWED_DEPS = ['@playwright/test'];
 const LEVELS = ['结构', '机检', '体检', '文字', '提醒'];
 // 改动文件数到这个数就要写改前改后对照
 const BIG_CHANGE = 100;
-// 新加的窄屏写法（只查本分支相对 origin/main 新加的行）：max-width 断点、grid-cols-1 后接 sm/md/lg 前缀、汉堡菜单和底部标签栏组件名
+// 新加的窄屏写法（只查 SCAN 目录里、本分支相对 origin/main 新加的行）：max-width 断点、grid-cols-1 后接 sm/md/lg 前缀、汉堡菜单和底部标签栏组件名
 const MOBILE = [/@media[^{]*\(\s*max-width/i, /\bgrid-cols-1\s+(?:sm|md|lg):/, /\b(?:Hamburger|BottomTab|BottomNav)\w*/];
 const MOBILE_OK = /手机版已点名/;
 const UI_EXTS = [...EXTS, '.css', '.scss', '.less', '.vue', '.svelte', '.html'];
@@ -125,18 +125,21 @@ function checkBigChange(root, hit) {
   hit(file, 1, 'bigchange', `本分支相对 origin/main 改了 ${changed.size} 个文件（阈值 ${BIG_CHANGE}），CURRENT.md 没有新增「改前改后功能对照」一节`);
 }
 
-// 本分支新加的行里有窄屏写法就报（全局规则「产品界面只做电脑版」）。已有的响应式代码不报；不在 git 仓库、没有 origin/main 时跳过
+// 本分支新加的行里有窄屏写法就报（全局规则「产品界面只做电脑版」）。只查 SCAN 目录；已有的响应式代码不报；不在 git 仓库、没有 origin/main 时跳过
 function checkDesktopOnly(root, hit) {
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+  // core.quotePath=false：中文文件名照原样输出，不转成八进制转义（否则认不出扩展名，整个文件被跳过）
+  const git = (...args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
   let base;
   try { base = git('merge-base', 'origin/main', 'HEAD').trim(); } catch { return; }
-  const isUi = file => UI_EXTS.includes(path.extname(file)) && !file.split('/').includes('node_modules');
+  // 只查 SCAN 里的源码目录，跟别的检查同一个范围；检查脚本和测试里写的样例不算
+  const isUi = file => UI_EXTS.includes(path.extname(file)) && SCAN.includes(file.split('/')[0]) && !file.split('/').includes('node_modules');
   const check = (file, line, text) => {
     if (MOBILE.some(r => r.test(text)) && !MOBILE_OK.test(text)) hit(path.join(root, file), line, 'desktop', text);
   };
   let file = null, line = 0;
   for (const text of git('diff', '-U0', '--relative', '--no-color', base).split('\n')) {
-    if (text.startsWith('+++ ')) { file = text === '+++ /dev/null' ? null : text.slice(6); continue; }
+    // 文件名带空格时 git 在行尾补一个制表符
+    if (text.startsWith('+++ ')) { file = text === '+++ /dev/null' ? null : text.slice(6).replace(/\t$/, ''); continue; }
     const hunk = text.match(/^@@ -\S+ \+(\d+)/);
     if (hunk) { line = Number(hunk[1]); continue; }
     if (!file || !isUi(file)) continue;
