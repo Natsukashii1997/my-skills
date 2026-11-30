@@ -5,6 +5,7 @@ get-notes-retrieval	~/.agents/skills
 business-project-router	~/.codex/skills
 codex-usage-retrospective	~/.codex/skills
 lark-doc-refine	~/.codex/skills
+lark-doc-refine	~/.claude/skills
 thinking-model-capture	~/.codex/skills
 skill-governance-audit	~/.codex/skills
 excel-aura	~/.claude/skills
