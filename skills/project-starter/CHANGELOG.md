@@ -9,7 +9,10 @@
 agent-kit 全局指令瘦身 D、E、F 节（常浩 2026-11-29 在问答框逐节选「改」）。
 
 - 新增检查：`scripts/check-rules.mjs` 的 `desktop` 规则，只查 `SCAN` 源码目录（默认 `src`、`server`）里本分支相对 origin/main 新加的行，中文和带空格的文件名也查：`@media (max-width…)`、`grid-cols-1 sm:/md:/lg:`、汉堡菜单和底部标签栏组件名（Hamburger*、BottomTab*、BottomNav*）。已有的响应式代码不报；点名要手机版的行注释写「手机版已点名」。全局规则第 10 节的写法示例和交付前自查交给这条检查，正文随后缩短。
-- 新增测试：`tests/check-rules.test.mjs`「只做电脑版」一条。
+- 放行标记「手机版已点名」要写在这一行的注释里（`//`、`/* */`、`{/* */}`、`<!-- -->`），写在字符串、变量里不算。
+- `checkRules(root, { scan })` 可以传自己的源码目录，`SCAN` 支持 `apps/web/src` 这种多层路径（按路径前缀匹配）。
+- 新增 `nobase` 规则：有 origin/main 却找不到和 HEAD 的共同提交（浅克隆、历史不相连）时报出来，不再静默当成通过；「改前改后对照」检查同样受益。没有 origin/main 的新项目照旧跳过。
+- 新增测试：`tests/check-rules.test.mjs`「只做电脑版」两条（含新加源码以「++ 」开头、多层目录、找不到起点）。
 - `AGENTS.md` 模板：「规则」加只做电脑版一条；新增「AI 接入」一节，默认写「本应用当前不调用 AI」，指向 agent-kit `docs/AI接入规范.md`（全局第 14 节搬到那里）。
 - `CURRENT.md` 模板：末尾新增「主线」一节和七个状态标记（全局第 12 节主线清单细则搬到 agent-kit `docs/主线清单.md`）。
 

@@ -13,6 +13,7 @@ const RULES = {
   optvar: '带 set -u 的脚本里，可选开关要写成 ${X:-}，裸引用在变量没设时会让整段退出（全局坑 G-08）',
   lessons: 'docs/LESSONS.md 每条坑都要有「- 升级：」一行，开头是〔结构〕〔机检〕〔体检〕〔文字〕〔提醒〕之一，后面写状态和去处，如「- 升级：〔提醒〕未升级。」「- 升级：〔机检〕已升级（2026-11-18，#12）：scripts/check-rules.mjs 的 xx 规则」；层级怎么选见全局 LESSONS「怎么升级」',
   desktop: '产品界面只做电脑版（全局规则「产品界面只做电脑版」）：不新加窄屏断点、先手机后电脑的类、汉堡菜单和底部标签栏。常浩点名要手机版的页面，在那一行注释写「手机版已点名」；已有的响应式代码不动，这条只查本分支新加的行',
+  nobase: '找不到本分支的起点：origin/main 存在，但和 HEAD 没有共同提交（常见于浅克隆，或远端历史被改写）。只看本分支改动的两项检查（只做电脑版、改前改后对照）没法执行，不能当成通过；浅克隆的先 git fetch --unshallow 再重跑',
   bigchange: '一次改动 100 个文件及以上（当前分支相对 origin/main，含未提交和未跟踪的），CURRENT.md 的交接里要新增一节「### 改前改后功能对照」：逐项写原有功能、改后还在不在、怎么核对的（docs/templates/handoff.md）',
 };
 // 要扫的源码目录，按项目结构改；不存在的目录跳过
@@ -39,7 +40,8 @@ const LEVELS = ['结构', '机检', '体检', '文字', '提醒'];
 const BIG_CHANGE = 100;
 // 新加的窄屏写法（只查 SCAN 目录里、本分支相对 origin/main 新加的行）：max-width 断点、grid-cols-1 后接 sm/md/lg 前缀、汉堡菜单和底部标签栏组件名
 const MOBILE = [/@media[^{]*\(\s*max-width/i, /\bgrid-cols-1\s+(?:sm|md|lg):/, /\b(?:Hamburger|BottomTab|BottomNav)\w*/];
-const MOBILE_OK = /手机版已点名/;
+// 放行标记要写在这一行的注释里（//、/* */、JSX 的 {/* */}、<!-- -->），写在字符串、变量里不算
+const MOBILE_OK = /(?:\/\/|\/\*|<!--).*手机版已点名/;
 const UI_EXTS = [...EXTS, '.css', '.scss', '.less', '.vue', '.svelte', '.html'];
 // 「### 改前改后功能对照」小节，或交接里的「- 改前改后功能对照：」一行
 const COMPARE = /^(?:#{2,4} |- )改前改后功能对照/gm;
@@ -53,10 +55,11 @@ function files(dir, exts = EXTS) {
   });
 }
 
-export function checkRules(root) {
+// scan 默认用上面的 SCAN；测试或子项目可以传自己的目录（可以是 apps/web/src 这种多层路径）
+export function checkRules(root, { scan = SCAN } = {}) {
   const found = [];
   const hit = (file, line, kind, text) => found.push({ file: path.relative(root, file), line, kind, rule: RULES[kind], text: text.trim() });
-  for (const file of SCAN.flatMap(dir => files(path.join(root, dir)))) {
+  for (const file of scan.flatMap(dir => files(path.join(root, dir)))) {
     const src = fs.readFileSync(file, 'utf8');
     const lines = src.split('\n');
     lines.forEach((text, i) => {
@@ -80,9 +83,27 @@ export function checkRules(root) {
     for (const name of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter(n => !ALLOWED_DEPS.includes(n))) hit(pkgFile, at(name), 'deps', name);
   }
   checkLessons(root, hit);
-  checkBigChange(root, hit);
-  checkDesktopOnly(root, hit);
+  // 只看本分支改动的检查共用一个起点；没有 origin/main 跳过，有 origin/main 却找不到起点要报，不能静默当成通过
+  const git = gitIn(root);
+  const base = branchBase(git);
+  if (base === undefined) hit(path.join(root, '.git'), 1, 'nobase', 'git merge-base origin/main HEAD 失败');
+  else if (base) {
+    checkBigChange(root, hit, git, base);
+    checkDesktopOnly(root, hit, git, base, scan);
+  }
   return found;
+}
+
+// core.quotePath=false：中文文件名照原样输出，不转成八进制转义（否则认不出扩展名，整个文件被跳过）
+const gitIn = root => (...args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+
+// 本分支相对 origin/main 的起点。不在 git 仓库、没有 origin/main、还没有提交：返回 null（新项目还没有远端，跳过）；
+// 有 origin/main 却找不到共同提交（浅克隆、历史不相连）：返回 undefined，由调用方报出来
+function branchBase(git) {
+  for (const ref of ['origin/main^{commit}', 'HEAD^{commit}']) {
+    try { git('rev-parse', '--verify', '--quiet', ref); } catch { return null; }
+  }
+  try { return git('merge-base', 'origin/main', 'HEAD').trim(); } catch { return undefined; }
 }
 
 // LESSONS 每条 L-xx 都要有以层级词开头的「升级」行；代码块里的格式样例和标题带 <占位> 的不算条目。
@@ -110,11 +131,8 @@ function checkLessons(root, hit) {
 }
 
 // 当前分支相对 origin/main 改了很多文件时，CURRENT.md 要比 origin/main 上多一节改前改后对照。
-// 只看项目目录（项目在仓库子目录里时只数子目录）；不在 git 仓库、没有 origin/main 或还没有提交时跳过
-function checkBigChange(root, hit) {
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  let base;
-  try { base = git('merge-base', 'origin/main', 'HEAD').trim(); } catch { return; }
+// 只看项目目录（项目在仓库子目录里时只数子目录）；起点怎么取见 branchBase
+function checkBigChange(root, hit, git, base) {
   const changed = new Set([...git('diff', '--name-only', '--relative', base).split('\n'), ...git('ls-files', '--others', '--exclude-standard').split('\n')].filter(Boolean));
   if (changed.size < BIG_CHANGE) return;
   const count = text => (text.match(COMPARE) ?? []).length;
@@ -125,21 +143,25 @@ function checkBigChange(root, hit) {
   hit(file, 1, 'bigchange', `本分支相对 origin/main 改了 ${changed.size} 个文件（阈值 ${BIG_CHANGE}），CURRENT.md 没有新增「改前改后功能对照」一节`);
 }
 
-// 本分支新加的行里有窄屏写法就报（全局规则「产品界面只做电脑版」）。只查 SCAN 目录；已有的响应式代码不报；不在 git 仓库、没有 origin/main 时跳过
-function checkDesktopOnly(root, hit) {
-  // core.quotePath=false：中文文件名照原样输出，不转成八进制转义（否则认不出扩展名，整个文件被跳过）
-  const git = (...args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
-  let base;
-  try { base = git('merge-base', 'origin/main', 'HEAD').trim(); } catch { return; }
-  // 只查 SCAN 里的源码目录，跟别的检查同一个范围；检查脚本和测试里写的样例不算
-  const isUi = file => UI_EXTS.includes(path.extname(file)) && SCAN.includes(file.split('/')[0]) && !file.split('/').includes('node_modules');
+// 本分支新加的行里有窄屏写法就报（全局规则「产品界面只做电脑版」）。只查 scan 目录；已有的响应式代码不报
+function checkDesktopOnly(root, hit, git, base, scan) {
+  const dirs = scan.map(d => d.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, ''));
+  // 只查 scan 里的源码目录（按路径前缀，多层目录也认），跟别的检查同一个范围；检查脚本和测试里写的样例不算
+  const isUi = file => UI_EXTS.includes(path.extname(file)) && dirs.some(d => file.startsWith(`${d}/`)) && !file.split('/').includes('node_modules');
   const check = (file, line, text) => {
     if (MOBILE.some(r => r.test(text)) && !MOBILE_OK.test(text)) hit(path.join(root, file), line, 'desktop', text);
   };
-  let file = null, line = 0;
+  // 文件头（diff --git / --- / +++）只在 hunk 外认；进了 @@ 以后，+ 开头的都是新加的源码行，哪怕源码本身以「++ 」开头
+  let file = null, line = 0, inHunk = false;
   for (const text of git('diff', '-U0', '--relative', '--no-color', base).split('\n')) {
-    // 文件名带空格时 git 在行尾补一个制表符
-    if (text.startsWith('+++ ')) { file = text === '+++ /dev/null' ? null : text.slice(6).replace(/\t$/, ''); continue; }
+    if (text.startsWith('diff --git ')) { file = null; inHunk = false; continue; }
+    if (!inHunk) {
+      // 文件名带空格时 git 在行尾补一个制表符
+      if (text.startsWith('+++ ')) file = text === '+++ /dev/null' ? null : text.slice(6).replace(/\t$/, '');
+      const hunk = text.match(/^@@ -\S+ \+(\d+)/);
+      if (hunk) [line, inHunk] = [Number(hunk[1]), true];
+      continue;
+    }
     const hunk = text.match(/^@@ -\S+ \+(\d+)/);
     if (hunk) { line = Number(hunk[1]); continue; }
     if (!file || !isUi(file)) continue;

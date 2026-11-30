@@ -127,3 +127,53 @@ test('只做电脑版：src、server 里本分支新加的窄屏写法会报（�
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('只做电脑版（#157 审查）：放行标记要在注释里；新加的源码以「++ 」开头不打断解析；scan 支持多层目录；有 origin/main 却找不到起点要报', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'check-rules-git-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, stdio: 'pipe' });
+  const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), text); };
+  const kinds = (opts, kind = 'desktop') => checkRules(root, opts).filter(v => v.kind === kind).map(v => `${v.file}:${v.line} ${v.text}`).sort();
+  try {
+    git('init', '-q', '-b', 'main');
+    write('README.md', 'x\n');
+    git('add', '-A'); git('commit', '-q', '-m', 'base');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    // P2-01：放行标记写在字符串里不算；写在 //、/* */、<!-- --> 注释里算
+    write('src/flag.tsx', [
+      "const label = '手机版已点名'; const m = <HamburgerMenu />;",
+      'const t = `手机版已点名 ${x}`; <BottomNav />',
+      '<BottomNav /> // 手机版已点名',
+      '<BottomTabBar /> {/* 手机版已点名 */}',
+    ].join('\n') + '\n');
+    write('src/flag.html', '<nav class="BottomNav"></nav> <!-- 手机版已点名 -->\n');
+    // P2-02：新加的第一行本身以「++ 」开头，diff 里显示成「+++ x;」，不能被当成文件头
+    write('src/inc.ts', '++ x;\n<HamburgerMenu />\n');
+    git('add', 'src/inc.ts');
+    // P2-03：多层 scan 目录；同级的 tests、名字相近的 src2 不查
+    write('apps/web/src/App.tsx', '<HamburgerMenu />\n');
+    write('apps/web/tests/App.test.tsx', '<HamburgerMenu />\n');
+    write('apps/web/src2/Other.tsx', '<HamburgerMenu />\n');
+    git('add', '-A');
+    assert.deepEqual(kinds(), [
+      "src/flag.tsx:1 const label = '手机版已点名'; const m = <HamburgerMenu />;",
+      'src/flag.tsx:2 const t = `手机版已点名 ${x}`; <BottomNav />',
+      'src/inc.ts:2 <HamburgerMenu />',
+    ]);
+    assert.deepEqual(kinds({ scan: ['./apps/web/src/'] }), ['apps/web/src/App.tsx:1 <HamburgerMenu />']);
+    assert.deepEqual(kinds({}, 'nobase'), []);
+    // P2-04：origin/main 指向一段和 HEAD 不相连的历史：报「找不到起点」，不静默通过
+    git('commit', '-q', '-m', 'ui');
+    git('switch', '-q', '--orphan', 'other');
+    git('commit', '-q', '--allow-empty', '-m', 'unrelated');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('switch', '-q', '-f', 'main');
+    const nobase = checkRules(root).filter(v => v.kind === 'nobase');
+    assert.equal(nobase.length, 1);
+    assert.match(nobase[0].rule, /不能当成通过/);
+    // 没有 origin/main：照旧跳过，不报
+    git('update-ref', '-d', 'refs/remotes/origin/main');
+    assert.deepEqual(checkRules(root).filter(v => v.kind === 'nobase' || v.kind === 'desktop'), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
