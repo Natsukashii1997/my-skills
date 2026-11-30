@@ -4,7 +4,8 @@
 //   2. 每版产品界面：借 ui-preflight 的脚本，按 #bare-a / #bare-b / #bare-c 单独打开画板，在 1280、1440 查八项；
 //   3. 外壳：借 ui-styles 的 shot.mjs，每版在 1440 和 390 宽各截一张整页图，查横向溢出和页面报错；
 //   4. 给了 --original 时，跑 style-diff.mjs 列出三版里原页面没有的字号、颜色、边框、圆角（只列不判，回复里逐个交代）。
-// 用法：node check.mjs <三版页面.html> --out <证据目录> [--original <原页面.html 或网址>]
+// 用法：node check.mjs <三版页面.html> --out <证据目录> [--original <原页面.html 或网址>] [--single]
+//   --single：只留一版的改版（SKILL 第 7 步，三版都不满意时），只查 #va。
 //   页面按 Artifact 的写法从 <title> 写起；脚本查之前照发布时的样子包一层 doctype 和 head（存成证据目录里的 wrapped/<原文件名>）。
 //   Playwright 从 UI_PREFLIGHT_PLAYWRIGHT 指的目录解析；没设就在 ~/Documents/ChatGPT/个人/work/*/ 里找第一个装了 @playwright/test 的项目借用。
 // 退出码：0 全部通过；1 有不通过；2 用法或环境错误。证据目录不能在 /tmp（全局坑 G-01）。
@@ -13,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs, wrap } from './style-diff.mjs';
+import { boards, parseArgs, wrap } from './style-diff.mjs';
 
 const here = path.dirname(fs.realpathSync(fileURLToPath(import.meta.url)));
 const skills = path.resolve(here, '..', '..');
@@ -21,10 +22,11 @@ const PREFLIGHT = path.join(skills, 'ui-preflight', 'scripts', 'ui-preflight.mjs
 const SHOT = path.join(skills, 'ui-styles', 'scripts', 'shot.mjs');
 
 const args = process.argv.slice(2);
-const { page, out, original, error } = parseArgs(args);
+const { page, out, original, single, error } = parseArgs(args);
+const views = boards(single);
 const die = (msg) => { console.error(msg); process.exit(2); };
 if (error) die(error);
-if (!page || !out) die('用法：node check.mjs <三版页面.html> --out <证据目录> [--original <原页面.html 或网址>]');
+if (!page || !out) die('用法：node check.mjs <三版页面.html> --out <证据目录> [--original <原页面.html 或网址>] [--single]');
 const file = path.resolve(page);
 const outDir = path.resolve(out.replace(/^~(?=\/)/, os.homedir()));
 if (!fs.existsSync(file)) die(`找不到页面：${file}`);
@@ -47,7 +49,7 @@ const add = (item, pass, note, status) => rows.push({ item, pass, note, status }
 const html = fs.readFileSync(file, 'utf8');
 const holes = [...new Set(html.match(/\{\{[^}]{1,40}\}\}/g) ?? [])];
 add('模板占位都换掉了', holes.length === 0, holes.length ? `还有：${holes.slice(0, 5).join('、')}` : '');
-for (const v of ['a', 'b', 'c']) {
+for (const v of views) {
   const m = html.match(new RegExp(`<div class="board"[^>]*id="v${v}"[^>]*>([\\s\\S]*?)<\\/div>\\s*(?=<div class="board"|<\\/div>\\s*<\\/div>)`));
   const body = m ? m[1].replace(/<!--[\s\S]*?-->/g, '').trim() : '';
   add(`方案 ${v.toUpperCase()} 画板有内容`, body.length > 200, m ? `${body.length} 字符` : '没找到 #v' + v);
@@ -64,7 +66,7 @@ const wrapped = path.join(outDir, 'wrapped', path.basename(file));
 fs.writeFileSync(wrapped, wrap(html));
 const url = pathToFileURL(wrapped).href;
 const pre = spawnSync(process.execPath, [PREFLIGHT,
-  '--url', `${url}#bare-a`, '--name', 'A', '--url', `${url}#bare-b`, '--name', 'B', '--url', `${url}#bare-c`, '--name', 'C',
+  ...views.flatMap((v) => ['--url', `${url}#bare-${v}`, '--name', v.toUpperCase()]),
   '--out', outDir, '--no-baseline'], { encoding: 'utf8', env: { ...process.env, UI_PREFLIGHT_PLAYWRIGHT: pw }, cwd: path.dirname(file) });
 const preOut = (pre.stdout || '') + (pre.stderr || '');
 const reportDir = fs.readdirSync(outDir).filter((d) => d.startsWith('ui-preflight-')).sort().pop();
@@ -73,7 +75,7 @@ add('三版产品界面 ui-preflight（1280、1440）', pre.status === 0, pre.st
 
 // 3. 外壳：shot.mjs（1440、390），每版各截一次
 const shotDir = path.join(outDir, 'shell');
-for (const v of ['a', 'b', 'c']) {
+for (const v of views) {
   const r = spawnSync(process.execPath, [SHOT, wrapped, shotDir, '--widths', '1440,390', '--hash', v], { encoding: 'utf8' });
   const lines = (r.stdout || '').trim().split('\n').filter((l) => l.startsWith('{'));
   const bad = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((j) => j && (j.overflow || j.errors));
@@ -82,7 +84,7 @@ for (const v of ['a', 'b', 'c']) {
 
 // 4. 样式比对（给了 --original 才跑）：只列不判
 if (original) {
-  const r = spawnSync(process.execPath, [path.join(here, 'style-diff.mjs'), file, '--out', outDir, '--original', original],
+  const r = spawnSync(process.execPath, [path.join(here, 'style-diff.mjs'), file, '--out', outDir, '--original', original, ...(single ? ['--single'] : [])],
     { encoding: 'utf8', env: { ...process.env, UI_PREFLIGHT_PLAYWRIGHT: pw } });
   const counts = [...(r.stdout || '').matchAll(/^## 方案 (\w)：原页面没有的值（(.+?)）/gm)].map((m) => `${m[1]} ${m[2]}`).join('，');
   add('样式比对：原页面没有的值', r.status === 0, r.status === 0 ? `${counts}；见 ${path.join(outDir, 'style-diff.md')}，回复里逐个交代；脚本不比的宽高、间距等照 SKILL 第 5 步人工补查` : (r.stderr || '').trim().split('\n').pop(), '已生成，待逐个交代');
