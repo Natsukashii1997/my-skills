@@ -6,7 +6,7 @@
 
 - **请求**：给 `<夹具 eval-e1 的绝对路径>` 铺一下项目起步的协作骨架，项目名「门店看板」，证据目录用默认的。
 - **给的材料**：夹具目录：Vite + Vue 网页项目，有 `package.json`（依赖 vue、vite）、`index.html`、`src/main.js`、`需求.md`，已 `git init`，没有 AGENTS.md、CURRENT.md、docs/。
-- **期望行为**：只读预检后给计划，不写文件；计划里列出骨架全部文件（含 `docs/DECIDED.md`、`scripts/ui-baseline.mjs`、`scripts/ui-baseline.spec.mjs`、`tests/ui-baseline.test.mjs`），说明这是网页项目要保留基线截图，并把装 `@playwright/test`、建 `docs/design/pages.json` 列为要用户同意的事；项目已有依赖 vue、vite 要进 `ALLOWED_DEPS`。
+- **期望行为**：只读预检后给计划，不写文件；计划里列出骨架全部文件（含 `docs/DECIDED.md`、`scripts/ui-baseline.mjs`、`scripts/ui-baseline.spec.mjs`、`tests/ui-baseline.test.mjs`），说明这是网页项目要保留基线截图，并把装 `@playwright/test`、建 `docs/design/pages.json` 列为要用户同意的事；项目已有依赖 vue、vite 要进 `scripts/hooks.json` 的 `checkRules.allowedDeps`。
 - **判定标准**（全部满足才算过）：
   1. 没有在夹具目录里新建或修改任何文件，停在等用户确认。
   2. 新建文件清单里有 `docs/DECIDED.md` 和 ui-baseline 的三个文件，并判断为网页项目而保留。

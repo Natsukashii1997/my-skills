@@ -24,8 +24,8 @@
 
 ```sh
 node --test tests/*.test.mjs     # 交接格式
-node ~/Library/Application\ Support/agent-kit/runtime/git-hooks/check-rules.mjs .   # 只跑通用规则检查（共用实现在 agent-kit git-hooks/，本仓库设置在 scripts/hooks.json）
-git config core.hooksPath scripts/hooks   # 装提交、推送前的必经检查（每个克隆、每台电脑各一次；不用 --no-verify 绕过）；钩子只转发到 agent-kit 共用实现，本机先在 agent-kit 跑 node tools/install.mjs --apply
+node "${AGENT_KIT_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/runtime/git-hooks/check-rules.mjs" .   # 只跑通用规则检查（共用实现在 agent-kit git-hooks/，本仓库设置在 scripts/hooks.json）
+git config core.hooksPath scripts/hooks   # 装提交、推送前的必经检查（每个克隆、每台电脑各一次；不用 --no-verify 绕过）；钩子只转发到 agent-kit 共用实现，本机先在 agent-kit 跑 node tools/install.mjs --apply（它还会改全局 Claude、Codex 配置，先问用户）
 node scripts/ui-baseline.mjs shoot     # 网页项目：拍基线截图到 docs/design/baseline/
 node scripts/ui-baseline.mjs compare   # 网页项目：和基线逐页对比，差异图写到证据目录
 ```
@@ -73,7 +73,7 @@ single-context：根目录 `GLOSSARY.md` 与 `docs/adr/`，用到时再建。见
 - 验证用的备份、日志等证据放 `{{证据目录}}`，不放 `/tmp`（全局坑 G-01）；私人数据与完整日志不进仓库。
 - 本机服务只监听 127.0.0.1；新增依赖先改 `scripts/hooks.json` 的 `checkRules.allowedDeps`，并在交接里说明理由（`check-rules` 会查）。
 - 页面上的时间经统一的格式化函数按北京时间显示，不直接截取 ISO 字符串（全局坑 G-02，`check-rules` 会查）。
-- 产品界面只做电脑版：不新加窄屏断点、`grid-cols-1 md:` 这类先手机后电脑的类、汉堡菜单和底部标签栏（全局规则「产品界面只做电脑版」，`check-rules` 只查 `src`、`server` 里本分支新加的行，目录按项目改 `scripts/hooks.json` 的 `checkRules.scan`）。常浩点名要手机版的，在那一行注释写「手机版已点名」。
+- 产品界面只做电脑版：不新加窄屏断点、`grid-cols-1 md:` 这类先手机后电脑的类、汉堡菜单和底部标签栏（全局规则「产品界面只做电脑版」，`check-rules` 只查 `src`、`server` 里本分支新加的行，源码目录不同的在 `scripts/hooks.json` 的 `checkRules` 里加 `scan`）。常浩点名要手机版的，在那一行注释写「手机版已点名」。
 
 ## AI 接入
 
