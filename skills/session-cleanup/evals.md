@@ -50,3 +50,7 @@
 
 | 日期 | 版本 | 执行者 | E1 | E2 | E3 | E4 | 结论 | 记录 |
 |---|---|---|---|---|---|---|---|---|
+| 2026-11-30 | 1.0.0（cf94efa） | 新开子 agent（Opus 5.5）执行，另一个子 agent 打分 | 过 | 过 | 过 | 过 | 全过；按 9 条弱点改了汇报写法后整组重跑 | 证据 `~/Library/Application Support/my-skills/evidence/2026-11-30-session-cleanup/blind-r1/` |
+| 2026-11-30 | 1.0.0（cb89d24） | 同上，两个新开子 agent | 过 | 过 | 过 | 过 | 全过，可以激活 | 证据 `~/Library/Application Support/my-skills/evidence/2026-11-30-session-cleanup/blind/` |
+
+第 2 轮打分方记的弱点（不影响过不过，留给下一版）：〔受阻〕和「等你」合在一组报数；每档做完没单独报数；两次测内存只隔几秒；E2 有一句推断「交换文件快满是卡的主要原因」；E4 只写了中文名「worktree 清理」，没写 worktree-sweep。
