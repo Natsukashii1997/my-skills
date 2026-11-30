@@ -35,3 +35,4 @@ three-versions	~/.claude/skills
 three-versions	~/.agents/skills
 skill-evolution	~/.claude/skills
 skill-evolution	~/.agents/skills
+session-cleanup	~/.claude/skills
