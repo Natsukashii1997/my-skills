@@ -139,8 +139,11 @@ export function wrap(html) {
 
 // 两个脚本共用的参数解析：<页面> --out <目录> [--original <原页面>]，顺序随意。
 // 写了选项却没给值（后面没东西，或紧跟着另一个 --选项）时返回 error，不当成没写，免得样式比对被悄悄跳过。
+// 只留一版的改版（SKILL 第 7 步，三版都不满意时）用 --single：只查 #va
+export const boards = (single) => (single ? ['a'] : ['a', 'b', 'c']);
+
 export function parseArgs(argv) {
-  const res = { page: null, out: null, original: null, error: null };
+  const res = { page: null, out: null, original: null, single: argv.includes('--single'), error: null };
   const taken = new Set();
   for (const [flag, key] of [['--out', 'out'], ['--original', 'original']]) {
     const i = argv.indexOf(flag);
@@ -156,7 +159,7 @@ export function parseArgs(argv) {
 
 export async function main(argv) {
   const die = (msg) => { console.error(msg); return 2; };
-  const { page, out, original: orig, error } = parseArgs(argv);
+  const { page, out, original: orig, single, error } = parseArgs(argv);
   if (error) return die(error);
   if (!page || !out) return die('用法：node style-diff.mjs <三版页面.html> --out <证据目录> [--original <原页面.html 或网址>]');
   const file = path.resolve(page);
@@ -184,7 +187,7 @@ export async function main(argv) {
     };
     const original = origUrl ? { src: orig, values: await read(origUrl, null) } : null;
     const versions = {};
-    for (const v of ['a', 'b', 'c']) versions[v.toUpperCase()] = await read(`${url}#bare-${v}`, `#v${v}`);
+    for (const v of boards(single)) versions[v.toUpperCase()] = await read(`${url}#bare-${v}`, `#v${v}`);
     const md = render({ page: file, original, versions });
     fs.writeFileSync(path.join(outDir, 'style-diff.md'), md);
     console.log(md);

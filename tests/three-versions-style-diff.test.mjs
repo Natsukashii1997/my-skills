@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main, newValues, parseArgs, render, wrap } from '../skills/three-versions/scripts/style-diff.mjs';
+import { boards, main, newValues, parseArgs, render, wrap } from '../skills/three-versions/scripts/style-diff.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const vals = (o) => Object.fromEntries(Object.entries(o).map(([k, vs]) => [k, Object.fromEntries(vs.map((v) => [v, { n: 1, sample: 'x' }]))]));
@@ -36,10 +36,14 @@ test('从 <title> 写起的页面包上 doctype；已有 doctype 的不动', () 
 });
 
 test('参数解析：不写 --original 时页面路径照样认出来（第五轮盲测 E2 撞上的错），顺序随意', () => {
-  assert.deepEqual(parseArgs(['p.html', '--out', 'o']), { page: 'p.html', out: 'o', original: null, error: null });
-  assert.deepEqual(parseArgs(['--out', 'o', 'p.html']), { page: 'p.html', out: 'o', original: null, error: null });
-  assert.deepEqual(parseArgs(['p.html', '--original', 'old.html', '--out', 'o']), { page: 'p.html', out: 'o', original: 'old.html', error: null });
+  assert.deepEqual(parseArgs(['p.html', '--out', 'o']), { page: 'p.html', out: 'o', original: null, single: false, error: null });
+  assert.deepEqual(parseArgs(['--out', 'o', 'p.html']), { page: 'p.html', out: 'o', original: null, single: false, error: null });
+  assert.deepEqual(parseArgs(['p.html', '--original', 'old.html', '--out', 'o']), { page: 'p.html', out: 'o', original: 'old.html', single: false, error: null });
   assert.equal(parseArgs(['--out', 'o']).page, null);
+  assert.equal(parseArgs(['p.html', '--single', '--out', 'o']).single, true);
+  assert.equal(parseArgs(['p.html', '--single', '--out', 'o']).page, 'p.html');
+  assert.deepEqual(boards(true), ['a']);
+  assert.deepEqual(boards(false), ['a', 'b', 'c']);
 });
 
 test('参数解析：写了 --original 或 --out 却没给值，报错，不当成没写（审查 TV151-P1-03）', () => {
