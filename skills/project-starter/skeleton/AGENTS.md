@@ -24,12 +24,13 @@
 
 ```sh
 node --test tests/*.test.mjs     # 交接格式
-h="${AGENT_KIT_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/runtime/git-hooks"   # agent-kit 共用钩子的运行目录。下面两条先查装好没有（pre-push、commit-msg 可执行，check-rules.mjs 存在）；没装的，装机（agent-kit 主目录 main 上 node tools/install.mjs --apply，它还会改全局 Claude、Codex 配置）先问用户
-if test -x "$h/pre-push" && test -x "$h/commit-msg" && test -f "$h/check-rules.mjs"; then node "$h/check-rules.mjs" .; else echo "跳过共用规则检查：本机没装 agent-kit 共用钩子"; fi   # 只跑通用规则检查（共用实现在 agent-kit git-hooks/，本仓库设置在 scripts/hooks.json）
-if test -x "$h/pre-push" && test -x "$h/commit-msg" && test -f "$h/check-rules.mjs"; then git config core.hooksPath scripts/hooks; else echo "没设 core.hooksPath：本机没装 agent-kit 共用钩子，设了会拦下所有提交和推送"; fi   # 装提交、推送前的必经检查（每个克隆、每台电脑各一次；不用 --no-verify 绕过）。钩子只转发到 agent-kit 共用实现，所以装好了才设
+h="${AGENT_KIT_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/runtime/git-hooks"; if test -x "$h/pre-push" && test -x "$h/commit-msg" && test -f "$h/check-rules.mjs"; then node "$h/check-rules.mjs" .; else echo "跳过共用规则检查（未运行，不代表通过）：本机没装 agent-kit 共用钩子"; fi   # 只跑通用规则检查（共用实现在 agent-kit git-hooks/，本仓库设置在 scripts/hooks.json）
+h="${AGENT_KIT_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/runtime/git-hooks"; if test -x "$h/pre-push" && test -x "$h/commit-msg" && test -f "$h/check-rules.mjs"; then git config core.hooksPath scripts/hooks; else echo "没设 core.hooksPath：本机没装 agent-kit 共用钩子，设了会拦下所有提交和推送"; fi   # 装提交、推送前的必经检查（每个克隆、每台电脑各一次；不用 --no-verify 绕过）。钩子只转发到 agent-kit 共用实现，所以装好了才设
 node scripts/ui-baseline.mjs shoot     # 网页项目：拍基线截图到 docs/design/baseline/
 node scripts/ui-baseline.mjs compare   # 网页项目：和基线逐页对比，差异图写到证据目录
 ```
+
+规则检查和设 `core.hooksPath` 那两条，各自先查本机装没装 agent-kit 共用钩子（运行目录 `h` 里 `pre-push`、`commit-msg` 可执行，`check-rules.mjs` 存在），每条都能单独在新开的 shell 里跑。没装的，装机（agent-kit 主目录 main 上 `node tools/install.mjs --apply`，它还会改全局 Claude、Codex 配置）先问用户。
 
 ## 结构
 
