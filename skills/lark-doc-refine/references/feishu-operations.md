@@ -4,7 +4,7 @@
 
 ## 1. 身份与副本基线
 
-所有命令固定 `--profile codex --as user`，即机械邪龙兽应用 `cli_aacf58ab61b85beb` 下的个人授权。CLI 管理凭据；检查身份时仅提取 profile、App ID、identity、available、tokenStatus 等必要字段，日志不保留凭据。权限失败按该应用处理。
+所有命令用 `--as user`（个人授权）。应用按主 `SKILL.md`：Codex 固定 `--profile codex`（机械邪龙兽应用 `cli_aacf58ab61b85beb`）；Claude 用本机 lark-cli 默认应用，照抄下面的命令时去掉 `--profile codex`。一次运行只用一个应用。CLI 管理凭据；检查身份时仅提取 profile、App ID、identity、available、tokenStatus 等必要字段，日志不保留凭据。权限失败按当前应用处理，不换应用重试。
 
 为本次操作准备独立本地工作目录。下面命令中的大写占位值替换为真实值；文件参数用该目录下的 `@./...` 或 stdin。
 

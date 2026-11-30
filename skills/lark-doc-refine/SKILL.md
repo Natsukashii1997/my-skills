@@ -1,7 +1,8 @@
 ---
 name: lark-doc-refine
-description: "精修已有飞书 Docx 或 Wiki 文档：保留原意与事实，优化语言、全文结构和飞书原生排版，交付优化副本。适用于‘优化这篇文档’‘大厂级文档优化’‘只润色’或‘只美化’；纯审查、从零撰写及表格内部数据处理使用对应能力。"
+description: "精修已有飞书 Docx 或 Wiki 文档：保留原意与事实，优化语言、全文结构和飞书原生排版，交付优化副本。适用于‘优化这篇文档’‘大厂级文档优化’‘只润色’或‘只美化’；纯审查、从零撰写及表格内部数据处理使用对应能力；从零写群通知、汇报、进度同步用 business-notice。"
 metadata:
+  version: "1.0.0"
   governance:
     network: required
     external-writes: required
@@ -32,7 +33,7 @@ metadata:
 
 处理源文档前读取已安装的 `lark-doc`；副本操作读取 `lark-drive`。运行细节见 [飞书执行参考](references/feishu-operations.md)，进入读写阶段时读取。依赖路径按当前技能目录发现；本机底层技能位于 `/Users/nat/.agents/skills/`，不能假定它们与本 Skill 同级。
 
-所有飞书调用固定 `--profile codex`，使用机械邪龙兽应用（App ID `cli_aacf58ab61b85beb`）。个人文档使用同应用 `--as user`；不得切换其他应用来绕过权限。凭据由 CLI 管理，正文、日志和 Skill 均不保存凭据。
+飞书应用按当前工具定：Codex 固定 `--profile codex`，即机械邪龙兽应用（App ID `cli_aacf58ab61b85beb`，Codex 全局规则的绑定）；Claude 用本机 lark-cli 的默认应用，命令里不加 `--profile`。个人文档用同一应用的 `--as user`。一次运行从头到尾只用一个应用，不得切换其他应用来绕过权限。凭据由 CLI 管理，正文、日志和 Skill 均不保存凭据。
 
 用户要求优化文档，即授权创建和编辑该文档的优化副本。源文档、原知识库节点、分享权限和外部消息不在修改范围内。先服务端复制，再在副本修改；默认存入用户“我的空间”，命名为“原题｜优化版”，重复运行可加时间区分。复制失败先解决复制条件，不能悄悄退回原文写入。未知结果先查询和回读，避免重复创建。
 
