@@ -3,6 +3,7 @@
 
 用法：python3 make_fixtures.py <目录>
       python3 make_fixtures.py --advance <目录>   模拟清单出了之后两个会话又动了
+      python3 make_fixtures.py --replied <目录>   换成「回过话之后会话动没动过」那套样例（E5 用）
 会生成 <目录>/meta、<目录>/projects、<目录>/inbox，对应脚本的
 --meta-dir、--projects-dir、--inbox-dir。
 """
@@ -172,6 +173,28 @@ def replied(now):
             working(now, 78.9),
             assistant(now, 78, closing("等你操作", "已合并，等你重新加载插件。", "重新加载后回「好了」。")),
         ]),
+        # 回了话，之后只有一条只带思考的助手记录：没出答复也没调工具，不算接走。
+        ("b", "相册｜只想了想", "album", False, None, [], [
+            assistant(now, 33, closing("等你决定", "封面用哪张。", "回复「用第一张」。")),
+            user(now, 32, "用第一张", turnOrigin="human"),
+            {"type": "assistant", "timestamp": stamp(now, 31.9),
+             "message": {"content": [{"type": "thinking", "thinking": "先看看封面……"},
+                                     {"type": "redacted_thinking", "data": "xx"}]}},
+        ]),
+        # 回了话，之后只有一条内容为空的助手记录。
+        ("c", "日历｜空记录", "calendar", False, None, [], [
+            assistant(now, 34, closing("等你操作", "要你看一眼日程。", "没问题回「可以」。")),
+            user(now, 33, "可以", turnOrigin="human"),
+            {"type": "assistant", "timestamp": stamp(now, 32.9), "message": {"content": [{"type": "text", "text": "  "}]}},
+        ]),
+        # 本人回了话，之后连着来了三条别的会话的消息：本人那句不能被挤掉。
+        ("d", "订单｜之后来了几条转话", "orders", False, None, [], [
+            assistant(now, 36, closing("等你决定", "退款按哪种算。", "回复「按甲」。")),
+            user(now, 35, "按甲", turnOrigin="human"),
+            user(now, 34.9, "Another Claude session sent a message: 进度一"),
+            user(now, 34.8, "Another Claude session sent a message: 进度二"),
+            user(now, 34.7, "Another Claude session sent a message: 进度三"),
+        ]),
         # 刚回的话，会话正在做：还是算「你已回复、还在做」。
         ("a", "备份｜刚回的话", "backup", False, None, [], [
             assistant(now, 1.5, closing("等你操作", "要你确认备份位置。", "没问题回「可以」。")),
@@ -247,7 +270,11 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--advance":
         advance(sys.argv[2])
         raise SystemExit(print("已模拟：两个会话在清单出了之后又动了") or 0)
-    if len(sys.argv) != 2:
+    if len(sys.argv) == 3 and sys.argv[1] == "--replied":
+        stamp_now = time.time()
+        made = build(sys.argv[2], stamp_now, replied(stamp_now))
+    elif len(sys.argv) != 2:
         raise SystemExit(__doc__)
-    made = build(sys.argv[1])
+    else:
+        made = build(sys.argv[1])
     print(f"--meta-dir {made['meta']} --projects-dir {made['projects']} --inbox-dir {made['inbox']}")

@@ -51,6 +51,23 @@ def texts(message):
     ]
 
 
+def acted(message):
+    """这条助手记录算不算会话动过：要有答复文字或工具调用。只有思考、空的、宿主代写的都不算。"""
+    if message.get("model") == "<synthetic>":
+        return False
+    content = message.get("content")
+    if isinstance(content, str):
+        return bool(content.strip())
+    return any(
+        isinstance(block, dict)
+        and (
+            block.get("type") == "tool_use"
+            or (block.get("type") == "text" and str(block.get("text") or "").strip())
+        )
+        for block in content or []
+    )
+
+
 def user_words(entry):
     """这一行如果是用户本人（或别的会话代转）的话，返回文字；否则返回 None。"""
     if entry.get("type") != "user" or entry.get("isSidechain") or entry.get("isMeta"):
@@ -66,8 +83,11 @@ def read_log(paths):
     """按先后读同一会话的几份记录，返回（最后一次带「当前状态」的答复，其后的用户消息，读不了的行数）。
 
     答复里的 moved：最后一句本人的话之后，会话动过没有（助手答复或工具调用）。
+    reply：状态行之后本人最后说的那句（别的会话转来的不算），peer：之后收到过几条别的会话的消息。
+    这两项看状态行之后的全部消息，不受只留最后两条的限制。
     """
     last, after, bad, moved, copied = None, [], 0, False, set()
+    reply, peer = None, 0
     for path in paths:
         seen = set()
         with open(path, errors="replace") as handle:
@@ -84,8 +104,8 @@ def read_log(paths):
                     continue
                 seen.add(entry.get("uuid"))
                 if entry.get("type") == "assistant":
-                    # 宿主代写的答复（额度用尽之类）不算会话动过。
-                    moved = moved or entry.get("message", {}).get("model") != "<synthetic>"
+                    # 宿主代写的答复（额度用尽之类）、只有思考或空的记录不算会话动过。
+                    moved = moved or acted(entry.get("message", {}))
                     for text in texts(entry.get("message", {})):
                         # 取这条答复里最后一次出现的状态行：正文里可能先引用了别的会话的状态。
                         marks = list(STATUS.finditer(text))
@@ -99,7 +119,7 @@ def read_log(paths):
                             "status": found.group(2).strip()[:300],
                             "next": (step.group(1).strip() if step else "")[:400],
                         }
-                        after, moved = [], False
+                        after, moved, reply, peer = [], False, None, 0
                 else:
                     words = user_words(entry)
                     if words and last:
@@ -110,10 +130,13 @@ def read_log(paths):
                                 "peer": words.startswith(PEER),
                             }
                         )
-                        moved = moved and after[-1]["peer"]
+                        if after[-1]["peer"]:
+                            peer += 1
+                        else:
+                            reply, moved = after[-1], False
         copied |= seen - {None}
     if last:
-        last["moved"] = moved
+        last.update(moved=moved, reply=reply, peer=peer)
     return last, after, bad
 
 
@@ -227,6 +250,8 @@ def scan(meta_dir, projects_dir, days, now, only=None):
                 "busy": (now - written) < BUSY_SECONDS,
                 "userAfter": after[-2:],
                 "movedAfter": last["moved"],
+                "reply": last["reply"],
+                "peerAfter": last["peer"],
                 "prs": [
                     {"n": pr.get("prNumber"), "state": pr.get("state")}
                     for pr in meta.get("prs") or []
@@ -253,11 +278,9 @@ def sift(rows, ignored, before, now=None):
         if row["children"]:
             dropped["已交给下游会话"] += 1
             continue
-        own = [reply for reply in row["userAfter"] if not reply.get("peer")]
-        row["peerAfter"] = len(own) < len(row["userAfter"])
         row["replyUnanswered"] = False
-        if own:
-            waited = days_since(own[-1]["at"], now)
+        if row.get("reply"):
+            waited = days_since(row["reply"]["at"], now)
             if waited is None or waited * 24 < STALE_REPLY_HOURS:
                 dropped["你已回复、还在做"] += 1
                 continue
@@ -326,13 +349,14 @@ def flag_text(row):
     if row["busy"]:
         flags.append("3 分钟内有写入，可能正在跑")
     if row.get("replyUnanswered"):
-        reply = [item for item in row["userAfter"] if not item.get("peer")][-1]
+        reply = row["reply"]
         flags.append(
             f"你 {days_since(reply['at'], time.time())} 天前回了「{quoted(reply['text'])}」，"
             "之后会话没有动过，可能没被接走"
         )
     if row.get("peerAfter"):
-        flags.append("之后收到过别的会话的消息")
+        more = "（快照里只带最后 2 条）" if row["peerAfter"] > 2 else ""
+        flags.append(f"之后收到过 {row['peerAfter']} 条别的会话的消息{more}")
     if row["prs"]:
         names = {"OPEN": "开着", "MERGED": "已合并", "CLOSED": "已关闭"}
         flags.append(
