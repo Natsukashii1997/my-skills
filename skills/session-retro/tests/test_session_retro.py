@@ -654,7 +654,7 @@ class ZstdTests(unittest.TestCase):
         self.assertEqual([path for _, path in found], [packed])
         self.assertEqual(len(list(sr.iter_jsonl(found[0][1], coverage))), 2)
 
-    def test_missing_plain_after_discovery_falls_back_to_compressed(self):
+    def test_missing_plain_after_discovery_is_unreadable_without_reading_compressed(self):
         root = self.tmp / "codex-race"
         folder = root / "2026" / "10" / "30"
         folder.mkdir(parents=True)
@@ -664,11 +664,23 @@ class ZstdTests(unittest.TestCase):
         shutil.copyfile(self.compressed, packed)
         args = argparse.Namespace(source="codex", claude_root=[], codex_root=[str(root)])
         coverage = sr.Counter()
-        found = sr.discover(args, datetime(2026, 10, 29, tzinfo=timezone.utc), datetime(2026, 10, 31, tzinfo=timezone.utc), coverage)
-        plain.unlink()  # 模拟 discover 完成后 Codex 删除未压缩记录
-        session = sr.parse_codex_with_fallback(found[0][1], coverage)
-        self.assertEqual(session["events"][0].text, "真实压缩消息")
-        self.assertEqual(session["path"], str(packed))
+        original_discover = sr.discover
+
+        def discover_then_remove(*discover_args):
+            found = original_discover(*discover_args)
+            plain.unlink()  # 模拟 discover 完成后 Codex 删除未压缩记录
+            return found
+
+        scanner_args = sr.build_parser().parse_args([
+            "scan", "--source", "codex", "--codex-root", str(root), "--no-default-rules",
+        ])
+        start, end = datetime(2026, 10, 29, tzinfo=timezone.utc), datetime(2026, 10, 31, tzinfo=timezone.utc)
+        scanner = sr.Scanner(scanner_args, start, end, sr.ZoneInfo("UTC"))
+        with unittest.mock.patch.object(sr, "discover", side_effect=discover_then_remove):
+            result = scanner.run()
+        self.assertTrue(packed.is_file())
+        self.assertEqual(result["coverage"]["files_unreadable"], 1)
+        self.assertEqual(result["coverage_status"], "partial")
 
     def test_both_decompressors_missing_records_gap_in_scan(self):
         coverage = sr.Counter(codex_zst_unread=1)

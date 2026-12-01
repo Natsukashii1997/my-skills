@@ -228,9 +228,7 @@ class Scan(object):
         retro = self.retro
         for source, path in retro.discover(self.args, self.start, self.end, self.coverage):
             try:
-                session = retro.parse_claude(path, self.coverage) if source == "claude" else retro.parse_codex_with_fallback(path, self.coverage)
-                if source == "codex":
-                    path = Path(session["path"])
+                session = retro.parse_claude(path, self.coverage) if source == "claude" else retro.parse_codex(path, self.coverage)
                 calls = [] if session.get("subagent") else skill_calls(retro, source, path, self.known)
             except OSError:
                 self.coverage["files_unreadable"] += 1

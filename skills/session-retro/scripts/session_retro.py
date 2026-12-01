@@ -766,18 +766,6 @@ def discover(args, start, end, coverage):
     return selected
 
 
-def parse_codex_with_fallback(path, coverage):
-    """若刚选中的未压缩记录在读取前被 Codex 压缩并移除，改读同名压缩记录。"""
-    try:
-        return parse_codex(path, coverage)
-    except FileNotFoundError:
-        path = Path(path)
-        compressed = Path(str(path) + ".zst")
-        if path.name.endswith(".jsonl") and compressed.is_file():
-            return parse_codex(compressed, coverage)
-        raise
-
-
 # ---------------------------------------------------------------- 规则对照
 
 def grams(text):
@@ -918,7 +906,7 @@ class Scanner(object):
             if number % 200 == 0:
                 sys.stderr.write("已扫描 %d/%d 个文件，用时 %.0f 秒\n" % (number, len(files), clock.monotonic() - started))
             try:
-                session = parse_claude(path, self.coverage) if source == "claude" else parse_codex_with_fallback(path, self.coverage)
+                session = parse_claude(path, self.coverage) if source == "claude" else parse_codex(path, self.coverage)
             except OSError:
                 self.coverage["files_unreadable"] += 1
                 continue
@@ -1362,7 +1350,7 @@ def cmd_context(args):
         sys.stderr.write("找不到文件：%s\n" % path)
         return 2
     if path.name.startswith("rollout-"):
-        session = parse_codex_with_fallback(path, coverage)
+        session = parse_codex(path, coverage)
     else:
         session = parse_claude(path, coverage)
     zone = ZoneInfo(args.timezone)
