@@ -2,6 +2,15 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本规则见 `templates/CHANGELOG.md`；每次升版本后重跑 evals。
 
+## 2.2.0 - 2026-12-01
+
+借鉴 poteto（Lauren Tan）pstack 的 poteto-mode 剧本和 figure-it-out（cursor/plugins，MIT）。常浩 2026-12-01 定「规则全部按推荐」（评估报告页「要你定的 · 二」第 23 条）。加了入口和步骤，旧用法照样能用，升次版本。
+
+- 新增：五个专项半路入口（爬坡、盲测、视觉对齐、性能、取证），做法在 `references/specialist-entries.md`，带出处和本机约定。
+- 新增：2 / 3 档逐张实现开工前先取测试基线；检查本身错了单独一个提交改（tiers.md）。
+- 新增：1 档修 bug 时复现测试先于修复单独提交（tiers.md）。
+- 新增：evals 加 E16（专项入口）。
+
 ## 2.1.0 - 2026-11-14
 
 借鉴 DSH 插件 dsh-mattpocock-skills-deck（FeatherHunter，1.9.0-beta）的三个做法。插件捆绑的 27 个技能与本机 1.3.2 原文逐字节相同，借的只是它在技能之外加的规矩，不搬界面和代码。常浩 2026-11-14 选定这三项、两个问题都按推荐：原话只记会影响做出来是什么样的话；认领用只读检查，不新增 GitHub 指派。加了步骤和判断点，旧用法照样能用，升次版本。

@@ -2,7 +2,7 @@
 name: matt-flow
 description: 「Matt 流程向导」：常浩要做软件、改代码时使用：做功能、改东西、修代码 bug、开新项目、「我想做个 X 软件 / 功能」，或开发流程进行中问「下一步呢」。先判 0–3 档（顺手改 / 轻量 / 标准 / 大雾）或认出半路入口，按 Matt Pocock 技能的顺序带着走，每站结束告诉他下一步回什么。只管判档、导航和衔接。不用于：纯问答、只跑某个命令、写文章、和开发无关的查资料、飞书操作；本机定时任务、后台服务、机器人没反应（用 automation-checkup）；业务流程要不要用 AI、飞书自动化（用 ai-landing-method）；常浩点名某个技能时直接用那个技能。
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   governance:
     network: optional
     external-writes: optional
@@ -89,8 +89,13 @@ metadata:
 | 信息卡在别人手里 | to-questionnaire |
 | 要系统学一个开发概念 | teach（在 `~/Sandbox/` 的学习目录里做；一句话能答的直接答） |
 | 问「下一步呢」 | 按 entries.md「下一步呢」一节查清在哪一站 |
+| 要把一个能量的指标反复往上推 | 专项·爬坡 |
+| 比较技能、提示词或做法的两个版本 | 专项·盲测 |
+| 迁移后要和原来逐像素一样 | 专项·视觉对齐 |
+| 一次性修一个慢 | 专项·性能（不定停止条件、不开决策日志，那是爬坡） |
+| 手上已有 trace、堆快照、卡死记录 | 专项·取证 |
 
-每个入口的识别信号、进站条件、做完接哪站：见 [references/entries.md](references/entries.md)。
+每个入口的识别信号、进站条件、做完接哪站：见 [references/entries.md](references/entries.md)；五个专项入口（改编自 poteto pstack 的剧本）的做法见 [references/specialist-entries.md](references/specialist-entries.md)，进专项先读完对应那一节，第一轮回复把那一节的关键规矩说出来。
 
 ## 5. 前置检查（项目第一次走 2 / 3 档时）
 

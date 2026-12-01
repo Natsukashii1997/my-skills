@@ -2,7 +2,7 @@
 name: decision-inbox
 description: 「拍板清单」：把 Claude 桌面应用里停下来等常浩的会话收成一张编号清单，每条写清要定什么、推荐、「回这句话」，常浩用一条消息批量回，再由当前会话把原话逐条转给对应会话并回读结果。脚本先筛掉已交接、已回复、已忽略的假等待，agent 再对照现状分组。常浩说「清存量」「出拍板清单」「哪些会话在等我」「把等我的事收一下」时使用。不适用：只回答当前这一个会话里的提问；整理 PR 积压或排合并顺序；检查定时任务和后台服务（用 automation-checkup）；复盘会话里的纠正和决定（用 session-retro）。只在 Claude 桌面应用里用，转达要靠它的会话消息工具。
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
   governance:
     network: optional
     external-writes: optional
@@ -88,7 +88,7 @@ python3 $S collect
 
 格式见 [references/list-format.md](references/list-format.md)，写之前先读。要点：
 
-- 每条四样：要定什么、推荐、「回这句话」、会话的完整 id。
+- 每条四样：要定什么、推荐、「回这句话」、会话的完整 id。推荐后面带一句依据和风险（风险低也写「风险低」和为什么；合并、对外发送这类动作写它出错时的后果）；有几个选项的，每个选项都写一句代价（选它会丢掉什么、要多花什么），推荐的那个也写。
 - 「回这句话」写那个会话能直接认的原话，一般就是它自己给的选项之一。
 - A 组一次最多 12 条，多了按停下的时间取最近的，其余说明下一批再出。
 - 清单存成 `~/Library/Application Support/agent-kit/decision-inbox/拍板清单-<日期>.md`，同一天第二份加 `-2`。

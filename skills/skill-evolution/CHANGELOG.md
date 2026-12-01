@@ -2,6 +2,14 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。
 
+## 1.1.0 - 2026-12-01
+
+借鉴 poteto（Lauren Tan）pstack 的 reflect / automate-me（cursor/plugins，MIT）。常浩 2026-12-01 定「规则全部按推荐」（评估报告页「要你定的 · 二」第 24、25 条）。
+
+- 改动：默认时间窗口从「上一个自然周」改成「上次复盘以来」（没有上次的结果仍用上一个自然周）。
+- 新增：新 skill 候选第 5 问「半年后还成立吗」，会漂移的细节不写进提案。
+- 新增：evals 加一条筛选用例。
+
 ## 1.0.1 - 2026-12-01
 
 session-retro 0.4.0 已能读 Codex 压缩后的记录（my-skills#145），去掉本 skill 自己数 `.zst` 的补丁。
