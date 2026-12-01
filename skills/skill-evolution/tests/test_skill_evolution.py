@@ -168,6 +168,19 @@ class ZstGapCase(Base):
         self.assertNotIn("codex_zst_unread", self.result["gaps"])
         self.assertIn("压缩会话读取验证", self.markdown)
 
+    def test_skill_call_is_extracted_from_compressed_codex_session(self):
+        if not self.has_zst:
+            self.skipTest("没有 compression.zstd 或 zstd 命令，无法生成有效压缩夹具")
+        self.assertEqual(self.code, 0)
+        usage = {row["skill"]: row for row in self.result["usage"]}
+        self.assertIn("idle-skill", usage)
+        self.assertEqual((usage["idle-skill"]["calls"], usage["idle-skill"]["sessions"]), (1, 1))
+        self.assertEqual(dict(usage["idle-skill"]["how"]), {"读 SKILL.md": 1})
+        codex_2 = self.by_sid["codex-2"]
+        self.assertTrue(codex_2["file"].endswith(".jsonl.zst"), codex_2["file"])
+        self.assertEqual(codex_2["skills"], ["idle-skill"])
+        self.assertNotIn("codex_zst_unread", self.result["coverage"])
+
     def test_unavailable_decompressors_still_report_gap(self):
         if not self.has_zst:
             folder = self.root / "codex" / "2026" / "11" / "04"
