@@ -2,6 +2,13 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。
 
+## 1.0.1 - 2026-12-01
+
+session-retro 0.4.0 已能读 Codex 压缩后的记录（my-skills#145），去掉本 skill 自己数 `.zst` 的补丁。
+
+- 改动：`scan` 不再自己把窗口内的 `.jsonl.zst` 数成缺口，压缩记录照常读进会话清单；`codex_zst_unread` 只在本机既没有 Python 3.14 的 `compression.zstd`、也没有 `zstd` 命令而真没读到时出现，名字不变。
+- evals 未重跑：只改了脚本内部，用法和产出格式不变；`tests/` 里补了「压缩记录能读到、不报缺口」和「解压工具都没有时仍报缺口」两条。
+
 ## 1.0.0 - 2026-11-28
 
 首次送准入（闸 2），盲测结果见 evals.md。立项见 #144：常浩点名要每周复盘「哪些事该做成 skill、现有 skill 怎么改」。
