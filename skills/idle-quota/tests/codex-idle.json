@@ -1,0 +1,47 @@
+{
+ "version": 1,
+ "providers": [
+  {
+   "provider": "codex",
+   "checkedAt": "2026-12-04T11:50:00Z",
+   "quotas": [
+    {
+     "shortLabel": "5h",
+     "usedPercent": 10,
+     "resetAt": "2026-12-04T14:00:00Z",
+     "windowDurationSeconds": 18000
+    },
+    {
+     "shortLabel": "Weekly",
+     "usedPercent": 22,
+     "resetAt": "2026-12-06T12:00:00Z",
+     "windowDurationSeconds": 604800
+    }
+   ]
+  },
+  {
+   "provider": "antigravity",
+   "checkedAt": "2026-12-04T11:50:00Z",
+   "quotas": [
+    {
+     "shortLabel": "Gemini 7d",
+     "usedPercent": 93,
+     "resetAt": "2026-12-06T08:00:00Z",
+     "windowDurationSeconds": 604800,
+     "modelFamilies": [
+      "gemini"
+     ]
+    },
+    {
+     "shortLabel": "Gemini 5h",
+     "usedPercent": 2,
+     "resetAt": "2026-12-04T13:00:00Z",
+     "windowDurationSeconds": 18000,
+     "modelFamilies": [
+      "gemini"
+     ]
+    }
+   ]
+  }
+ ]
+}
