@@ -176,73 +176,63 @@ export function countBoard(id) {
         return target && (el === target || el.contains(target));
       });
     };
-    const fullyPassesClipPath = (el, region, chain) => {
-      if (!chain.some((node) => styleOf(node).clipPath !== 'none')) return true;
-      const points = [
-        [(region.left + region.right) / 2, (region.top + region.bottom) / 2],
-        [region.left + 1, region.top + 1], [region.right - 1, region.top + 1],
-        [region.left + 1, region.bottom - 1], [region.right - 1, region.bottom - 1],
-      ];
-      return points.every(([x, y]) => {
-        const target = document.elementFromPoint(x, y);
-        return target && (el === target || el.contains(target));
-      });
-    };
-    const visibleCache = new Map();
-    const visibleRegion = (el) => {
-      if (visibleCache.has(el)) return visibleCache.get(el);
+    const elementFacts = new Map();
+    const factsFor = (el) => {
+      if (elementFacts.has(el)) return elementFacts.get(el);
       const chain = chainToRoot(el);
+      let blocked = false;
+      let hasClipPath = false;
       for (const node of chain) {
         const style = styleOf(node);
-        if (style.display === 'none' || Number(style.opacity) === 0) {
-          visibleCache.set(el, null);
-          return null;
-        }
+        if (style.display === 'none' || Number(style.opacity) === 0) blocked = true;
+        if (style.clipPath !== 'none') hasClipPath = true;
       }
-      if (styleOf(el).visibility === 'hidden') {
-        visibleCache.set(el, null);
+      const facts = { chain, blocked, hidden: styleOf(el).visibility === 'hidden', hasClipPath };
+      elementFacts.set(el, facts);
+      return facts;
+    };
+    const nonClipRegionCache = new Map();
+    const visibleRegion = (el, { ignoreOwnVisibility = false, alreadyScrolled = false } = {}) => {
+      const facts = factsFor(el);
+      if (facts.hasClipPath && !alreadyScrolled) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!facts.hasClipPath && !ignoreOwnVisibility && nonClipRegionCache.has(el)) return nonClipRegionCache.get(el);
+      if (facts.blocked || (!ignoreOwnVisibility && facts.hidden)) {
+        if (!facts.hasClipPath && !ignoreOwnVisibility) nonClipRegionCache.set(el, null);
         return null;
       }
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) {
-        visibleCache.set(el, null);
+        if (!facts.hasClipPath && !ignoreOwnVisibility) nonClipRegionCache.set(el, null);
         return null;
       }
-      const region = clippedRect(rect, chain.slice(1));
-      if (!region || region.width < 1 || region.height < 1) {
-        visibleCache.set(el, null);
-        return null;
+      const region = clippedRect(rect, facts.chain.slice(1));
+      let result = region && region.width >= 1 && region.height >= 1 ? region : null;
+      if (result && facts.hasClipPath) {
+        if (!passesClipPath(el, result, facts.chain)) result = null;
       }
-      let result = region;
-      if (chain.some((node) => styleOf(node).clipPath !== 'none')) {
-        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        const updated = el.getBoundingClientRect();
-        result = clippedRect(updated, chain.slice(1));
-        if (!result || result.width < 1 || result.height < 1 || !passesClipPath(el, result, chain)) result = null;
-      }
-      visibleCache.set(el, result);
+      if (!facts.hasClipPath && !ignoreOwnVisibility) nonClipRegionCache.set(el, result);
       return result;
     };
-    const visible = Boolean(visibleRegion(board));
+    const visible = Boolean(visibleRegion(board, { ignoreOwnVisibility: true }));
     if (!visible) return { found: true, visible: false, text: 0, elements: 0, media: 0 };
     const visibleElements = [...board.querySelectorAll('*')].filter((el) => visibleRegion(el));
     const walker = document.createTreeWalker(board, NodeFilter.SHOW_TEXT);
     const textParts = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const parent = node.parentElement;
-      if (!parent || !visibleRegion(parent)) continue;
+      if (!parent) continue;
+      const facts = factsFor(parent);
+      if (facts.hasClipPath) parent.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!visibleRegion(parent, { alreadyScrolled: facts.hasClipPath })) continue;
       const value = node.textContent || '';
       if (!value) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
       const chain = chainToRoot(parent);
       const rects = [...range.getClientRects()];
-      const visibleRects = rects.map((rect) => ({ rect, clipped: clippedRect(rect, chain) }))
-        .map(({ rect, clipped }) => ({ rect, clipped, hit: clipped && clipped.width >= 1 && clipped.height >= 1 && passesClipPath(parent, clipped, chain) }));
-      if (!visibleRects.some(({ hit }) => hit)) continue;
-      const allFullyVisible = visibleRects.length > 0 && visibleRects.every(({ rect, clipped, hit }) => hit &&
-        rect.left >= clipped.left - 0.5 && rect.top >= clipped.top - 0.5 && rect.right <= clipped.right + 0.5 && rect.bottom <= clipped.bottom + 0.5 &&
-        fullyPassesClipPath(parent, clipped, chain));
+      const visibleRects = rects.map((rect) => ({ rect, clipped: clippedRect(rect, chain) }));
+      const allFullyVisible = !facts.hasClipPath && visibleRects.length > 0 && visibleRects.every(({ rect, clipped }) => clipped && clipped.width >= 1 && clipped.height >= 1 &&
+        rect.left >= clipped.left - 0.5 && rect.top >= clipped.top - 0.5 && rect.right <= clipped.right + 0.5 && rect.bottom <= clipped.bottom + 0.5);
       if (allFullyVisible) {
         textParts.push(value);
         continue;
@@ -256,7 +246,10 @@ export function countBoard(id) {
         const charRects = [...range.getClientRects()];
         const charVisible = charRects.some((rect) => {
           const clipped = clippedRect(rect, chain);
-          return clipped && clipped.width >= 1 && clipped.height >= 1 && passesClipPath(parent, clipped, chain);
+          if (!clipped || clipped.width < 1 || clipped.height < 1) return false;
+          if (!facts.hasClipPath) return true;
+          const target = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+          return target && (parent === target || parent.contains(target));
         });
         if (charVisible) textParts.push(char);
       }

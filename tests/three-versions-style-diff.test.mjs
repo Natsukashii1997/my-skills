@@ -248,6 +248,96 @@ test('真浏览器：部分露出的文本按字符计数、visibility 可覆盖
   }
 });
 
+test('真浏览器：画板根节点 visibility:hidden 时仍统计显式可见后代', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
+  const chromium = await loadChromium(findPlaywright());
+  const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, 'tv-board-root-visibility-test-'));
+  const browser = await chromium.launch();
+  try {
+    const visibleContent = '<p style="visibility:visible">画板根节点隐藏时显式可见的后代文字依然应该被计入。</p>'
+      + '<div style="visibility:visible;width:20px;height:20px"></div>'.repeat(5);
+    const hiddenContent = '<p>画板根节点隐藏时没有覆盖可见性的后代文字不应被计入。</p>'
+      + '<div style="width:20px;height:20px"></div>'.repeat(5);
+    const html = fixtureShell({ a: visibleContent, b: hiddenContent, c: '' })
+      .replace('<div class="board" id="va"', '<div class="board" id="va" style="visibility:hidden"')
+      .replace('<div class="board" id="vb"', '<div class="board" id="vb" style="visibility:hidden"');
+    const file = path.join(dir, 'root-visibility.html');
+    fs.writeFileSync(file, wrap(html));
+    const url = pathToFileURL(file).href;
+    const inspect = async (version) => {
+      const tab = await browser.newPage();
+      try {
+        await tab.goto(`${url}#bare-${version}`, { waitUntil: 'load' });
+        await tab.waitForFunction((v) => {
+          const target = document.getElementById(`v${v}`);
+          return document.documentElement.classList.contains('bare') && target && !target.hidden
+            && [...document.querySelectorAll('.board')].every((board) => board === target || board.hidden);
+        }, version, { timeout: 5000 });
+        await tab.evaluate(() => document.fonts?.ready);
+        return await tab.evaluate(countBoard, `v${version}`);
+      } finally {
+        await tab.close();
+      }
+    };
+    const visibleCounts = await inspect('a');
+    assert.ok(visibleCounts.text >= 20);
+    assert.ok(visibleCounts.elements >= 6);
+    assert.equal(boardVerdict(visibleCounts).pass, true);
+    const inheritedHiddenCounts = await inspect('b');
+    assert.equal(inheritedHiddenCounts.text, 0);
+    assert.equal(inheritedHiddenCounts.elements, 0);
+    assert.equal(boardVerdict(inheritedHiddenCounts).pass, false);
+  } finally {
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('真浏览器：clip-path 挖空逐字符排除文字，远距离裁剪区域滚动后仍都计数', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
+  const chromium = await loadChromium(findPlaywright());
+  const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, 'tv-board-clip-scroll-test-'));
+  const browser = await chromium.launch();
+  try {
+    const ringText = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefgh';
+    const ring = '<svg width="0" height="0"><defs><clipPath id="text-holes" clipPathUnits="userSpaceOnUse"><path fill-rule="evenodd" d="M0 0H320V60H0Z M80 0H110V60H80Z M210 0H240V60H210Z"/></clipPath></defs></svg>'
+      + `<div style="width:320px;height:60px;overflow:hidden;clip-path:url(#text-holes);font:16px/24px monospace;white-space:nowrap"><span>${ringText}</span></div>`;
+    const clipText = '这片裁剪区域中的文字应该可以在滚动后被准确计数';
+    const distant = `<div style="width:260px;height:120px;clip-path:circle(48%);display:flex;align-items:center;justify-content:center">${clipText}</div>`
+      + '<div style="height:1600px"></div>'
+      + `<div style="width:260px;height:120px;clip-path:circle(48%);display:flex;align-items:center;justify-content:center">${clipText}</div>`;
+    const html = fixtureShell({ a: ring, b: distant, c: '' });
+    const file = path.join(dir, 'clip-scroll.html');
+    fs.writeFileSync(file, wrap(html));
+    const url = pathToFileURL(file).href;
+    const inspect = async (version) => {
+      const tab = await browser.newPage();
+      try {
+        await tab.goto(`${url}#bare-${version}`, { waitUntil: 'load' });
+        await tab.waitForFunction((v) => {
+          const target = document.getElementById(`v${v}`);
+          return document.documentElement.classList.contains('bare') && target && !target.hidden
+            && [...document.querySelectorAll('.board')].every((board) => board === target || board.hidden);
+        }, version, { timeout: 5000 });
+        await tab.evaluate(() => document.fonts?.ready);
+        return await tab.evaluate(countBoard, `v${version}`);
+      } finally {
+        await tab.close();
+      }
+    };
+    const ringCounts = await inspect('a');
+    assert.ok(ringCounts.text > 0 && ringCounts.text < ringText.length, `clip-path 挖空后字数 ${ringCounts.text}`);
+    const distantCounts = await inspect('b');
+    assert.ok(distantCounts.text >= 30, `两个远距离区域的文字应都计入，实际 ${distantCounts.text}`);
+    assert.ok(distantCounts.elements >= 2, `两个远距离裁剪元素都应计入，实际 ${distantCounts.elements}`);
+  } finally {
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('check.mjs：Playwright 模块存在但浏览器启动失败时退出码为 2', () => {
   fs.mkdirSync(testCache, { recursive: true });
   const dir = fs.mkdtempSync(path.join(testCache, 'tv-launch-error-'));
