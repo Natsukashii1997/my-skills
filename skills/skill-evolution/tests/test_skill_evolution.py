@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from datetime import date
 from pathlib import Path
 
@@ -58,9 +59,9 @@ class Base(unittest.TestCase):
 class ScanCase(Base):
     def test_exit_and_counts(self):
         self.assertEqual(self.code, 0, self.stderr)
-        self.assertEqual(len(self.result["sessions"]), 10)
+        self.assertEqual(len(self.result["sessions"]), 11 if self.with_zst else 10)
         self.assertEqual(self.result["coverage"]["sessions_claude"], 9)
-        self.assertEqual(self.result["coverage"]["sessions_codex"], 1)
+        self.assertEqual(self.result["coverage"]["sessions_codex"], 2 if self.with_zst else 1)
         self.assertEqual(self.result["coverage"]["sessions_without_human"], 1)
         self.assertNotIn("dispatch-1", self.by_sid)
         self.assertEqual(self.result["gaps"], [])
@@ -158,11 +159,22 @@ class ScanCase(Base):
 class ZstGapCase(Base):
     with_zst = True
 
-    def test_compressed_codex_files_reported_as_gap(self):
-        self.assertEqual(self.code, 3)
-        self.assertEqual(self.result["coverage"]["codex_zst_unread"], 1)
-        self.assertIn("codex_zst_unread", self.result["gaps"])
-        self.assertIn("codex_zst_unread=1", self.markdown)
+    def test_compressed_codex_files_are_read_without_gap(self):
+        self.assertEqual(self.code, 0)
+        self.assertNotIn("codex_zst_unread", self.result["coverage"])
+        self.assertNotIn("codex_zst_unread", self.result["gaps"])
+        self.assertIn("压缩会话读取验证", self.markdown)
+
+    def test_unavailable_decompressors_still_report_gap(self):
+        retro = se.load_retro()
+        with unittest.mock.patch.object(retro, "_zstd", None), unittest.mock.patch.object(retro.shutil, "which", return_value=None), \
+                unittest.mock.patch.object(retro.os.path, "isfile", return_value=False):
+            out = self.tmp / "out-no-zstd"
+            code, _, err = run_cli(self.argv(out))
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertEqual(code, 3, err)
+        self.assertEqual(result["coverage"]["codex_zst_unread"], 1)
+        self.assertIn("codex_zst_unread", result["gaps"])
 
 
 class BuiltAfterWindowCase(unittest.TestCase):

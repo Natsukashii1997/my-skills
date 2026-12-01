@@ -2,6 +2,14 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。还没过准入（闸 2），所以是 0.x。
 
+## 0.4.0 - 2026-12-01
+
+Codex 压缩后的记录也能读（my-skills#145）。起因：Codex 会把约 8 天以前的记录压成 `rollout-*.jsonl.zst`，原来只认 `.jsonl`，复盘窗口往前超过一周多，Codex 的会话整段看不到，覆盖统计里也不报。
+
+- 新增：Codex 目录下同时认 `rollout-*.jsonl.zst`，读的时候先解压再逐行读；行号按解压后的内容算，出处写 `.zst` 文件的路径。解压先用 Python 3.14 自带的 `compression.zstd`，没有就用 `zstd` 命令（系统自带的 Python 3.9 走这条）。
+- 新增：两样都没有时这个文件不读，计入缺口 `codex_zst_unread`，覆盖状态记为 partial；压缩文件损坏计入 `files_unreadable`。同一会话 `.jsonl` 和 `.jsonl.zst` 都在时只读 `.jsonl`，跳过的计入 `codex_zst_duplicates_skipped`。
+- 实测：本机 2026-10-01～11-20 只看 Codex，改前读到 1 个会话，改后读到 239 个会话（1310 个文件，0 个读不了），约 25 秒。
+
 ## 0.3.0 - 2026-11-27
 
 来源：agent-kit 深度梳理方案第五项（agent-kit PR #128），my-skills#135。

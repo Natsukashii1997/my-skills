@@ -12,6 +12,8 @@
 """
 
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -109,7 +111,19 @@ def build(root, with_zst=False):
     ]
     (codex / "rollout-2026-11-04T10-00-00-codex-1.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     if with_zst:
-        (codex / "rollout-2026-11-04T12-00-00-codex-2.jsonl.zst").write_bytes(b"")
+        plain_zst = codex / "rollout-2026-11-04T12-00-00-codex-2.jsonl"
+        rows_zst = [
+            {"type": "session_meta", "timestamp": "2026-11-04T12:00:00.000Z", "payload": {"id": "codex-2", "cwd": WORK + "/tools", "source": "cli"}},
+            {"type": "event_msg", "timestamp": "2026-11-04T12:00:05.000Z", "payload": {"type": "user_message", "message": "压缩会话读取验证"}},
+        ]
+        plain_zst.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows_zst), encoding="utf-8")
+        binary = shutil.which("zstd") or ("/opt/homebrew/bin/zstd" if Path("/opt/homebrew/bin/zstd").is_file() else None)
+        if binary:
+            subprocess.run([binary, "-q", "-f", str(plain_zst), "-o", str(plain_zst) + ".zst"], check=True)
+            plain_zst.unlink()
+        else:
+            plain_zst.with_suffix(plain_zst.suffix + ".zst").write_bytes(b"")
+            plain_zst.unlink()
     for name, description in SKILLS.items():
         folder = root / "skills" / name
         folder.mkdir(parents=True, exist_ok=True)

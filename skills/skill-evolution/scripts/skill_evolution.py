@@ -39,7 +39,6 @@ CODEX_SKILL_READ = re.compile(r"skills/([A-Za-z0-9_\-]+)(?:/SKILL\.md|/?(?=\\*[\
 CODEX_TOOL_CALLS = ("function_call", "custom_tool_call", "local_shell_call")
 # 宿主自己的记账工具，不算干活的足迹
 NOISE_TOOLS = re.compile(r"(?:update_plan|wrap_up|mark_chapter|read_me|ToolSearch|TodoWrite|TaskCreate|TaskUpdate|TaskList)$")
-ZST_DATE = re.compile(r"rollout-(\d{4})-(\d{2})-(\d{2})T.*\.jsonl\.zst$")
 KEY_LIMIT = 48
 
 
@@ -52,27 +51,6 @@ def footprint_key(retro, event):
     if key.endswith(":") or key == name + ":":
         key = name + "（其他）"
     return key if len(key) <= KEY_LIMIT else key[:KEY_LIMIT].rstrip() + "…"
-
-
-def codex_zst_in_window(roots, start_day, end_day):
-    """Codex 过几天会把记录压成 .jsonl.zst，session-retro 的解析不读压缩文件。数出窗口里有几个没读，当缺口报出来。"""
-    count = 0
-    for root in roots:
-        root = Path(root).expanduser()
-        if not root.is_dir():
-            continue
-        for folder, dirs, names in os.walk(str(root), followlinks=False):
-            for name in names:
-                found = ZST_DATE.search(name)
-                if not found:
-                    continue
-                try:
-                    day = date(int(found.group(1)), int(found.group(2)), int(found.group(3)))
-                except ValueError:
-                    continue
-                if start_day - timedelta(days=1) <= day <= end_day:
-                    count += 1
-    return count
 
 
 RETRO_SCRIPT = SKILLS_DIR / "session-retro" / "scripts" / "session_retro.py"
@@ -365,7 +343,7 @@ def render(result, start_day, end_day):
              % (len(sessions), cov.get("sessions_claude", 0), cov.get("sessions_codex", 0), cov.get("sessions_without_human", 0)),
              "- 扫了 %d 个文件。缺口：%s" % (cov.get("files_scanned", 0), "、".join(
                  "%s=%s" % (k, cov[k]) for k in result["gaps"]) if result["gaps"] else "无"),
-             "- `codex_zst_unread` 是窗口内已被 Codex 压缩、没读到的记录数（约 8 天以前的会被压缩）；有这一项时，提案开头要写明 Codex 的活没看全。", "",
+             "- `codex_zst_unread` 是窗口内有已被 Codex 压缩、但本机没有 zstd 解压工具而没读到的记录数；有这一项时，提案开头要写明 Codex 的活没看全。", "",
              "## 一、按项目的会话", ""]
     by_project = defaultdict(list)
     for item in sessions:
@@ -446,8 +424,6 @@ def cmd_scan(args):
         sys.stderr.write("拒绝写入：%s 在 git 仓库 %s 里，结果可能被误提交。换一个目录，或加 --allow-in-repo。\n" % (out, repo))
         return 2
     scan = Scan(retro, args, start, end, zone, known_skills(roots, args.own_skills_root or SKILLS_DIR))
-    if args.source in ("all", "codex"):
-        scan.coverage["codex_zst_unread"] = codex_zst_in_window(args.codex_root, start_day, end_day)
     result = scan.run()
     result["window"] = {"start": start_day.isoformat(), "end_exclusive": end_day.isoformat(), "timezone": args.timezone}
     out.mkdir(parents=True, exist_ok=True)

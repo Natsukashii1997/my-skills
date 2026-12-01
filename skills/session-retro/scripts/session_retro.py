@@ -10,14 +10,23 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time as clock
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+
+try:
+    import compression.zstd as _zstd
+except ImportError:  # Python < 3.14
+    _zstd = None
+_ZSTD_ERRORS = (OSError, EOFError) + ((_zstd.ZstdError,) if _zstd is not None and hasattr(_zstd, "ZstdError") else ())
 
 try:
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -330,9 +339,65 @@ def tool_key(name, args):
     return name
 
 
+@contextlib.contextmanager
+def _session_stream(path, coverage):
+    """以二进制行流打开会话；压缩流读完后检查解压进程是否成功。"""
+    path = Path(path)
+    if path.suffix != ".zst":
+        with open(path, "rb") as stream:
+            yield stream
+        return
+    if _zstd is not None:
+        try:
+            stream = _zstd.open(path, "rb")
+        except _ZSTD_ERRORS as error:
+            raise OSError("无法解压 %s: %s" % (path, error))
+        with stream:
+            yield stream
+        return
+    binary = shutil.which("zstd")
+    if not binary:
+        binary = next((candidate for candidate in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd") if os.path.isfile(candidate) and os.access(candidate, os.X_OK)), None)
+    if not binary:
+        coverage["codex_zst_unread"] += 1
+        yield None
+        return
+    process = subprocess.Popen([binary, "-dc", "--", str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        yield process.stdout
+        process.stdout.close()
+        stderr = process.stderr.read()
+        code = process.wait()
+        if code:
+            raise OSError("zstd 解压失败（退出码 %d）：%s" % (code, stderr.decode("utf-8", "replace")))
+    except Exception:
+        process.kill()
+        process.wait()
+        raise
+    finally:
+        if process.stdout and not process.stdout.closed:
+            process.stdout.close()
+        if process.stderr:
+            process.stderr.close()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
 def iter_jsonl(path, coverage, skip_hint=None):
-    with open(path, "rb") as stream:
-        for number, raw in enumerate(stream, 1):
+    with _session_stream(path, coverage) as stream:
+        if stream is None:
+            return
+        number = 0
+        lines = iter(stream)
+        while True:
+            try:
+                raw = next(lines)
+            except StopIteration:
+                break
+            except _ZSTD_ERRORS as error:
+                raise OSError("无法解压或读取 %s: %s" % (path, error))
+            number += 1
             if len(raw) > MAX_LINE_BYTES:
                 coverage["oversized_lines_skipped"] += 1
                 continue
@@ -659,8 +724,16 @@ def discover(args, start, end, coverage):
             for folder, dirs, names in os.walk(root, followlinks=False):
                 dirs[:] = sorted(d for d in dirs if not d.startswith("."))
                 for name in sorted(names):
-                    if name.startswith("rollout-") and name.endswith(".jsonl"):
+                    if name.startswith("rollout-") and (name.endswith(".jsonl") or name.endswith(".jsonl.zst")):
                         found.append(("codex", Path(folder) / name))
+    codex_plain = set(str(path) for source, path in found if source == "codex" and path.name.endswith(".jsonl"))
+    deduped = []
+    for source, path in found:
+        if source == "codex" and path.name.endswith(".jsonl.zst") and str(path)[:-4] in codex_plain:
+            coverage["codex_zst_duplicates_skipped"] += 1
+            continue
+        deduped.append((source, path))
+    found = deduped
     kept = []
     latest_start_date = (end + timedelta(days=1)).date()
     for source, path in found:
@@ -1036,7 +1109,7 @@ class Scanner(object):
         for prefix, items in (("U", users), ("R", self.rejections), ("F", self.failures)):
             for number, item in enumerate(items, 1):
                 item["id"] = "%s%d" % (prefix, number)
-        problems = [k for k in ("malformed_lines", "oversized_lines_skipped", "files_unreadable", "records_without_timestamp") if coverage.get(k)]
+        problems = [k for k in ("malformed_lines", "oversized_lines_skipped", "files_unreadable", "records_without_timestamp", "codex_zst_unread") if coverage.get(k)]
         result = {
             "schema_version": SCHEMA_VERSION,
             "tool": "session-retro",
@@ -1077,7 +1150,7 @@ def render_markdown(result):
         cov.get("files_found", 0), cov.get("files_skipped_older_than_window", 0) + cov.get("files_skipped_started_after_window", 0),
         cov.get("files_scanned", 0), cov.get("sessions_in_window_claude", 0), cov.get("sessions_in_window_codex", 0), result["coverage_status"]))
     gaps = ["%s %s" % (k, v) for k, v in sorted(cov.items()) if k in (
-        "malformed_lines", "oversized_lines_skipped", "files_unreadable", "records_without_timestamp", "subagent_sessions_skipped",
+        "malformed_lines", "oversized_lines_skipped", "files_unreadable", "codex_zst_unread", "records_without_timestamp", "subagent_sessions_skipped",
         "sidechain_records_skipped", "duplicate_messages_removed", "repeated_messages_merged", "duplicate_rejections_removed",
         "non_human_messages_skipped", "agent_hud_relays_skipped", "dispatch_messages_skipped") and v]
     if cov.get("roots_missing"):
