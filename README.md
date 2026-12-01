@@ -32,6 +32,11 @@
 | [business-notice](skills/business-notice/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「业务通知」：写飞书群通知、领导汇报、进展同步、反馈汇总、卡片；先读业务目录 `samples/` 里常浩确认过的同类样例学结构和调性，按他原话里的写法要求自查，私发他预览，他明确说发才对外发，定稿后存成新样例；需求反馈日报和周三进度卡片转交亚古兽脚本 |
 | [three-versions](skills/three-versions/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「三版预览」：常浩提一版页面、功能或局部设计时，出 3 版思路不同的方案，做进同一个页面一键切换，用 Artifact 发布、只给一个链接；产品界面按电脑版 1440×900 画在画板里整体缩放，外壳手机能读；发布前自动跑 `check.mjs`（借 ui-preflight 查 1280 / 1440、借 ui-styles 查外壳 390）；选定后登记 DECIDED |
 | [idle-quota](skills/idle-quota/SKILL.md) | `~/.claude/skills` | 「闲置额度」：Codex 或 Antigravity 的额度快到重置还没用完时，Claude 读额度（`quota.mjs`，到保留线就停）、按固定菜单在各项目里找现成的活（Codex 8 类：欠着的独立审查、规格写全的 issue、补测试、说明和现状对账等；Antigravity 6 类：独立方案、联网调研、长材料、文字过一遍等）、写简报派单、交回后逐单核实，汇成「能直接用的 / 要你看一眼的 / 丢掉的」一张清单；只做到报告和 PR，受限内容不发外部模型 |
+| [in-your-own-words](skills/in-your-own-words/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「用你的话说一遍」：动手前停下，用白话复述常浩要的结果和问题，答全局规则第 13 节三问，写出怎样算做到，等他回「对，开始」再动手；只在点名时用。改编自 poteto pstack（MIT） |
+| [sharpen](skills/sharpen/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「挖深提问」：答四问（行家会多做什么、最原始的材料、方法工具、独立的证明），把常浩的提问改写成要更深版本的提问交回；做深不做大，只在点名时用。改编自 poteto pstack（MIT） |
+| [create-verification-skill](skills/create-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「造验收工具」：给项目生成专属验收技能 verify-<app>（启动、体检、驱动、取证、清理和功能清单），生成后真跑一遍；结论五词、证据放仓库外；只在点名时用。改编自 poteto pstack（MIT） |
+| [maintain-verification-skill](skills/maintain-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「验收工具体检」：项目改过后核对 verify-<app> 和功能清单，每个功能读源码再真跑，结论 clean / changed / blocked，最多一个修正合并请求，不改产品代码；只在点名时用。改编自 poteto pstack（MIT） |
+| [correct](skills/correct/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「根除重犯」：找出 agent 在仓库里反复犯的错，按架构 → 类型 → 检查 → 测试 → 文档从高到低选能根除的一层，新检查要在真实旧错误上跑红一次；改规则文件先问；只在点名时用。改编自 poteto pstack（MIT） |
 
 链接关系以 [links.tsv](links.tsv) 为准。
 
