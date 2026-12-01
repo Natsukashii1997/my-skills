@@ -50,15 +50,35 @@ fs.mkdirSync(path.join(outDir, 'wrapped'), { recursive: true });
 const wrapped = path.join(outDir, 'wrapped', path.basename(file));
 fs.writeFileSync(wrapped, wrap(html));
 const url = pathToFileURL(wrapped).href;
-const browser = await chromium.launch();
+let browser;
 try {
-  const tab = await browser.newPage();
+  browser = await chromium.launch();
+} catch (error) {
+  die(`浏览器起不来：${String(error?.message ?? error).split('\n')[0]}`);
+}
+try {
   for (const v of views) {
-    await tab.goto(`${url}#bare-${v}`, { waitUntil: 'load' });
-    await tab.evaluate(() => document.fonts?.ready);
-    const counts = await tab.evaluate(countBoard, `v${v}`);
-    const verdict = boardVerdict({ ...counts, minElements: MIN_BOARD_ELEMENTS, minText: MIN_BOARD_TEXT });
-    add(`方案 ${v.toUpperCase()} 画板有内容`, verdict.pass, verdict.note);
+    const tab = await browser.newPage();
+    try {
+      await tab.goto(`${url}#bare-${v}`, { waitUntil: 'load' });
+      try {
+        await tab.waitForFunction((version) => {
+          const root = document.documentElement;
+          const target = document.getElementById(`v${version}`);
+          return root.classList.contains('bare') && target && !target.hidden
+            && [...document.querySelectorAll('.board')].every((board) => board === target || board.hidden);
+        }, v, { timeout: 5000 });
+      } catch {
+        add(`方案 ${v.toUpperCase()} 画板有内容`, false, `模板没切到方案 ${v.toUpperCase()}`);
+        continue;
+      }
+      await tab.evaluate(() => document.fonts?.ready);
+      const counts = await tab.evaluate(countBoard, `v${v}`);
+      const verdict = boardVerdict({ ...counts, minElements: MIN_BOARD_ELEMENTS, minText: MIN_BOARD_TEXT });
+      add(`方案 ${v.toUpperCase()} 画板有内容`, verdict.pass, verdict.note);
+    } finally {
+      await tab.close();
+    }
   }
 } finally {
   await browser.close();

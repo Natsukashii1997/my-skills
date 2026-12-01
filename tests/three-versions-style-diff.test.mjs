@@ -10,12 +10,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { boardVerdict, boards, countBoard, findPlaywright, loadChromium, main, newValues, parseArgs, render, wrap } from '../skills/three-versions/scripts/style-diff.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const testCache = path.join(here, '.cache');
 const vals = (o) => Object.fromEntries(Object.entries(o).map(([k, vs]) => [k, Object.fromEntries(vs.map((v) => [v, { n: 1, sample: 'x' }]))]));
 
-test('画板纯判定：元素门槛、文字或图像门槛、缺失画板和说明数字', () => {
+test('画板纯判定：元素门槛、文字或图像门槛、缺失画板、模板状态说明和说明数字', () => {
   assert.equal(boardVerdict({ found: true, visible: true, text: 40, elements: 4, media: 0 }).pass, false);
   assert.equal(boardVerdict({ found: true, visible: true, text: 2, elements: 5, media: 1 }).pass, true);
   assert.equal(boardVerdict({ found: false, visible: false, text: 0, elements: 0, media: 0 }).pass, false);
+  assert.deepEqual(boardVerdict({ found: true, visible: true, text: 0, elements: 0, media: 0, templateSwitched: false, version: 'b' }), { pass: false, note: '模板没切到方案 B' });
   assert.equal(boardVerdict({ found: true, visible: true, text: 23, elements: 7, media: 2 }).note, '23 字、7 个可见元素、2 个图像');
 });
 
@@ -60,12 +62,17 @@ test('参数解析：写了 --original 或 --out 却没给值，报错，不当�
 });
 
 test('check.mjs 写了 --original 却没给值：退出码 2，不悄悄跳过样式比对', () => {
-  const page = path.join(os.homedir(), '.cache', 'tv-page.html');
+  fs.mkdirSync(testCache, { recursive: true });
+  const page = path.join(testCache, 'tv-page.html');
   fs.mkdirSync(path.dirname(page), { recursive: true });
   fs.writeFileSync(page, '<title>x</title>');
-  const r = spawnSync(process.execPath, [path.join(here, '..', 'skills', 'three-versions', 'scripts', 'check.mjs'), page, '--out', path.join(os.homedir(), '.cache', 'tv-none'), '--original'], { encoding: 'utf8' });
-  assert.equal(r.status, 2);
-  assert.match(r.stderr, /--original 后面要跟一个值/);
+  try {
+    const r = spawnSync(process.execPath, [path.join(here, '..', 'skills', 'three-versions', 'scripts', 'check.mjs'), page, '--out', path.join(testCache, 'tv-none'), '--original'], { encoding: 'utf8' });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /--original 后面要跟一个值/);
+  } finally {
+    fs.rmSync(page, { force: true });
+  }
 });
 
 test('check.mjs 不写 --original 时不报用法错误', () => {
@@ -101,12 +108,14 @@ test('真浏览器：使用真实模板按 bare 哈希显示并分别统计脚�
     const script = `document.querySelector('#va').innerHTML=${JSON.stringify('<p>此处的文字由脚本生成，确保画板内容按渲染结果参与计数。</p><div style="width:24px;height:24px"></div><span style="display:block;width:24px;height:24px"></span><section style="width:24px;height:24px"></section><aside style="width:24px;height:24px"></aside>')};
       document.querySelector('#vb').innerHTML=${JSON.stringify('<p style="display:none">' + '隐藏内容'.repeat(30) + '</p><p style="opacity:0">' + '透明内容'.repeat(30) + '</p>' + '<i style="display:none;width:24px;height:24px"></i><b style="opacity:0;width:24px;height:24px"></b><em style="display:none;width:24px;height:24px"></em>')};
       document.querySelector('#vc').innerHTML=${JSON.stringify('<p>C 版独有的渲染文字内容，用来确认哈希打开的是正确画板。</p><div style="width:24px;height:24px"></div><span style="display:block;width:24px;height:24px"></span><section style="width:24px;height:24px"></section><aside style="width:24px;height:24px"></aside>')};`;
-    const html = source.replace('</script>', `${script}\n</script>`);
+    const delayHash = `<script>const addListener=window.addEventListener;window.addEventListener=function(type,listener,...args){if(type==='hashchange')return addListener.call(this,type,function(...eventArgs){setTimeout(()=>listener.apply(this,eventArgs),300)},...args);return addListener.call(this,type,listener,...args)}</script>`;
+    const renderBoards = `<script>${script}</script>`;
+    const html = source.replace('<script>\n(function(){', `${delayHash}${renderBoards}<script>\n(function(){`);
     const file = path.join(dir, 'three.html');
     fs.writeFileSync(file, wrap(html));
-    const tab = await browser.newPage();
     const url = pathToFileURL(file).href;
     for (const v of ['a', 'b', 'c']) {
+      const tab = await browser.newPage();
       await tab.goto(`${url}#bare-${v}`, { waitUntil: 'load' });
       await tab.evaluate(() => document.fonts?.ready);
       const counts = await tab.evaluate(countBoard, `v${v}`);
@@ -115,6 +124,7 @@ test('真浏览器：使用真实模板按 bare 哈希显示并分别统计脚�
       if (v !== 'b') assert.ok(counts.text >= 20 && counts.elements >= 5);
       else assert.equal(counts.elements, 0);
       assert.equal(await tab.locator(`#v${v}`).isVisible(), true);
+      await tab.close();
     }
   } finally {
     await browser.close();
@@ -142,6 +152,66 @@ test('真浏览器：SVG 计为图像类，文字不足时仍可通过', { skip:
     assert.equal(boardVerdict(counts).pass, true);
   } finally {
     await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('真浏览器：透明文字、外层透明、溢出裁剪、clip-path 和极小缩放不计入内容', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
+  const chromium = await loadChromium(findPlaywright());
+  const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, 'tv-visibility-test-'));
+  const browser = await chromium.launch();
+  try {
+    const invisibleDivs = '<div style="width:20px;height:20px"></div>'.repeat(5);
+    const clipped = '<div style="position:absolute;left:1500px;top:0;width:80px;height:80px">裁剪外文字</div>'
+      + '<div style="clip-path:inset(100%);width:80px;height:80px">裁剪文字</div>'
+      + '<div style="transform:scale(0.001);width:800px;height:800px">缩小文字</div>'
+      + '<div style="width:80px;height:30px;overflow:hidden;text-indent:-9999px">父元素裁剪文字不能计入</div>';
+    const html = fixtureShell({ a: '', b: '', c: '' })
+      .replace('</script>', `document.querySelector('#va').innerHTML=${JSON.stringify(`<p style="opacity:0">${'透明文字'.repeat(25)}</p>${invisibleDivs}`)};document.querySelector('#vb').innerHTML=${JSON.stringify(invisibleDivs)};document.querySelector('#vc').innerHTML=${JSON.stringify(clipped)};</script>`)
+      .replace('</head>', '<style>.win[hidden-test]{opacity:0}</style></head>');
+    const file = path.join(dir, 'visibility.html');
+    fs.writeFileSync(file, wrap(html));
+    const tab = await browser.newPage();
+    const url = pathToFileURL(file).href;
+    await tab.goto(`${url}#bare-a`, { waitUntil: 'load' });
+    let result = await tab.evaluate(countBoard, 'va');
+    assert.equal(result.text < 20, true);
+    assert.equal(boardVerdict(result).pass, false);
+    await tab.evaluate(() => { document.body.style.opacity = '0'; });
+    result = await tab.evaluate(countBoard, 'va');
+    assert.equal(result.visible, false);
+    assert.equal(boardVerdict(result).pass, false);
+    await tab.evaluate(() => { document.body.style.opacity = ''; });
+    await tab.goto(`${url}#bare-c`, { waitUntil: 'load' });
+    result = await tab.evaluate(countBoard, 'vc');
+    assert.equal(result.elements, 1);
+    assert.equal(result.text, 0);
+    await tab.close();
+  } finally {
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('check.mjs：Playwright 模块存在但浏览器启动失败时退出码为 2', () => {
+  fs.mkdirSync(testCache, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(testCache, 'tv-launch-error-'));
+  try {
+    const pkg = path.join(dir, 'node_modules', 'playwright');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+    fs.writeFileSync(path.join(pkg, 'index.js'), "exports.chromium={launch:async()=>{throw new Error('browser binary missing\\nextra detail')}};");
+    fs.writeFileSync(path.join(pkg, 'package.json'), '{"main":"index.js"}');
+    const page = path.join(dir, 'page.html');
+    fs.writeFileSync(page, '<title>test</title>');
+    const result = spawnSync(process.execPath, [path.join(here, '..', 'skills', 'three-versions', 'scripts', 'check.mjs'), page, '--out', path.join(dir, 'out')], {
+      encoding: 'utf8', env: { ...process.env, UI_PREFLIGHT_PLAYWRIGHT: dir },
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /浏览器起不来：browser binary missing/);
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
