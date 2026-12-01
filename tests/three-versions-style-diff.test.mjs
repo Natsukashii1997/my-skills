@@ -387,10 +387,12 @@ test('真浏览器：clip-path 滚动后重新检查先前不可见的图片并�
   const dir = fs.mkdtempSync(path.join(base, 'tv-board-scroll-image-test-'));
   const browser = await chromium.launch();
   try {
-    const content = '<div style="height:200px;overflow:auto;width:320px">'
+    const ordinaryText = '滚动后的普通文字也应重新检查并计入画板内容统计。';
+    const content = '<div style="height:200px;overflow:auto;scroll-behavior:smooth;width:320px">'
       + '<div style="height:300px"></div>'
       + '<img id="scroll-revealed-image" width="48" height="48" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">'
-      + '<div style="height:60px"></div>'
+      + `<p style="margin:0;line-height:20px">${ordinaryText}</p>`
+      + '<div style="height:20px"></div>'
       + '<div style="height:100px;width:200px;clip-path:circle(48%)"></div>'
       + '</div>';
     const html = fixtureShell({ a: content, b: '', c: '' });
@@ -407,7 +409,8 @@ test('真浏览器：clip-path 滚动后重新检查先前不可见的图片并�
       await tab.evaluate(() => document.fonts?.ready);
       const counts = await tab.evaluate(countBoard, 'va');
       assert.ok(counts.media >= 1, `滚动后图片应计入图像，实际 ${counts.media}`);
-      assert.ok(counts.elements >= 1, `滚动后图片应计入可见元素，实际 ${counts.elements}`);
+      assert.ok(counts.text >= ordinaryText.length, `滚动后文字应计入，实际 ${counts.text}`);
+      assert.ok(counts.elements >= 2, `滚动后图片和文字元素应计入，实际 ${counts.elements}`);
     } finally {
       await tab.close();
     }

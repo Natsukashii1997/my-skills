@@ -194,7 +194,7 @@ export function countBoard(id) {
     const nonClipRegionCache = new Map();
     let scrolledSinceElementRefresh = false;
     const scrollIntoViewAndClearRegions = (el) => {
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
       nonClipRegionCache.clear();
       scrolledSinceElementRefresh = true;
     };
@@ -244,9 +244,6 @@ export function countBoard(id) {
       const parentVisible = Boolean(visibleRegion(parent, { alreadyScrolled: facts.hasClipPath }));
       refreshVisibleElementsAfterScroll();
       if (!parentVisible) continue;
-      for (let ancestor = parent; ancestor && ancestor !== board; ancestor = ancestor.parentElement) {
-        if (visibleRegion(ancestor, { alreadyScrolled: factsFor(ancestor).hasClipPath })) visibleElementSet.add(ancestor);
-      }
       const value = node.textContent || '';
       if (!value) continue;
       const range = document.createRange();
