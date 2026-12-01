@@ -43,7 +43,10 @@ export function evaluate(readings, now = new Date()) {
     const long = out.windows.find(w => w.long), short = out.windows.find(w => !w.long);
     if (!long) return { ...out, why: '没有读到有效的长窗口（用量不是合法数字，或已过重置时间）' };
     out.spendable = round(Math.max(0, out.keep - long.used));
-    if (long.used >= out.keep) return { ...out, verdict: '不派', why: `长窗口已用 ${long.used}%，到了保留线 ${out.keep}%` };
+    if (long.used >= out.keep) {
+      const pace = long.projected === null ? '' : `；照现在的速度到重置时会用到约 ${long.projected}%`;
+      return { ...out, verdict: '不派', why: `长窗口已用 ${long.used}%，到了保留线 ${out.keep}%${pace}` };
+    }
     if (short && short.used >= SHORT_STOP) {
       return { ...out, verdict: '等重置', why: `短窗口已用 ${short.used}%，${short.hoursLeft} 小时后重置再派` };
     }

@@ -5,6 +5,7 @@
 ## 给 Codex
 
 ```
+〔<菜单编号> <短名>〕
 你在 <项目名> 的一个独立工作树里。这个项目是 <一句话：做什么的>。
 
 【要做什么】
@@ -20,7 +21,7 @@
 <这一单特有的禁区>
 
 【怎样算做完】
-- <能跑的验收：例如「/usr/bin/python3 -B -m unittest hermes/scripts/tests/test_lark_pages.py 全过」>
+- <能跑的验收，命令照项目 AGENTS.md 或名册 `test` 字段的写法，只收窄到相关的测试：例如「/usr/bin/python3 -B -m unittest discover -s hermes/scripts/tests -p 'test_lark_pages.py' 全过」>
 - <第二条>
 
 【交回】
@@ -43,6 +44,7 @@
 ## 给 Antigravity（Gemini）
 
 ```
+〔<菜单编号> <短名>〕
 只读任务，用简体中文回答。第一行写你现在用的模型档位。
 每条判断后面标【材料里有】或【推测】；引用网页的给网址和原句。
 不要假设你能看到我的文件和代码，你只有下面这些材料。
