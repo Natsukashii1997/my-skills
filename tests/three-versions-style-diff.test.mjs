@@ -380,6 +380,43 @@ test('真浏览器：clip-path 滚动后重新统计先前缓存为不可见的�
   }
 });
 
+test('真浏览器：clip-path 滚动后重新检查先前不可见的图片并计入图像', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
+  const chromium = await loadChromium(findPlaywright());
+  const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, 'tv-board-scroll-image-test-'));
+  const browser = await chromium.launch();
+  try {
+    const content = '<div style="height:200px;overflow:auto;width:320px">'
+      + '<div style="height:300px"></div>'
+      + '<img id="scroll-revealed-image" width="48" height="48" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">'
+      + '<div style="height:60px"></div>'
+      + '<div style="height:100px;width:200px;clip-path:circle(48%)"></div>'
+      + '</div>';
+    const html = fixtureShell({ a: content, b: '', c: '' });
+    const file = path.join(dir, 'scroll-image.html');
+    fs.writeFileSync(file, wrap(html));
+    const tab = await browser.newPage();
+    try {
+      await tab.goto(`${pathToFileURL(file).href}#bare-a`, { waitUntil: 'load' });
+      await tab.waitForFunction(() => {
+        const target = document.getElementById('va');
+        return document.documentElement.classList.contains('bare') && target && !target.hidden
+          && [...document.querySelectorAll('.board')].every((board) => board === target || board.hidden);
+      }, undefined, { timeout: 5000 });
+      await tab.evaluate(() => document.fonts?.ready);
+      const counts = await tab.evaluate(countBoard, 'va');
+      assert.ok(counts.media >= 1, `滚动后图片应计入图像，实际 ${counts.media}`);
+      assert.ok(counts.elements >= 1, `滚动后图片应计入可见元素，实际 ${counts.elements}`);
+    } finally {
+      await tab.close();
+    }
+  } finally {
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('check.mjs：Playwright 模块存在但浏览器启动失败时退出码为 2', () => {
   fs.mkdirSync(testCache, { recursive: true });
   const dir = fs.mkdtempSync(path.join(testCache, 'tv-launch-error-'));

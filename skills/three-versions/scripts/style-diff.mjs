@@ -192,9 +192,11 @@ export function countBoard(id) {
       return facts;
     };
     const nonClipRegionCache = new Map();
+    let scrolledSinceElementRefresh = false;
     const scrollIntoViewAndClearRegions = (el) => {
       el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       nonClipRegionCache.clear();
+      scrolledSinceElementRefresh = true;
     };
     const visibleRegion = (el, { ignoreOwnVisibility = false, alreadyScrolled = false } = {}) => {
       const facts = factsFor(el);
@@ -219,12 +221,19 @@ export function countBoard(id) {
     };
     const visible = Boolean(visibleRegion(board, { ignoreOwnVisibility: true }));
     if (!visible) return { found: true, visible: false, text: 0, elements: 0, media: 0 };
+    const candidateElements = [...board.querySelectorAll('*')];
     const visibleElementSet = new Set();
-    [...board.querySelectorAll('*')].filter((el) => {
-      const isVisible = Boolean(visibleRegion(el));
-      if (isVisible) visibleElementSet.add(el);
-      return isVisible;
-    });
+    const refreshVisibleElementsAfterScroll = () => {
+      if (!scrolledSinceElementRefresh) return;
+      for (const el of candidateElements) {
+        if (visibleRegion(el, { alreadyScrolled: true })) visibleElementSet.add(el);
+      }
+      scrolledSinceElementRefresh = false;
+    };
+    for (const el of candidateElements) {
+      if (visibleRegion(el)) visibleElementSet.add(el);
+      refreshVisibleElementsAfterScroll();
+    }
     const walker = document.createTreeWalker(board, NodeFilter.SHOW_TEXT);
     const textParts = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -232,7 +241,9 @@ export function countBoard(id) {
       if (!parent) continue;
       const facts = factsFor(parent);
       if (facts.hasClipPath) scrollIntoViewAndClearRegions(parent);
-      if (!visibleRegion(parent, { alreadyScrolled: facts.hasClipPath })) continue;
+      const parentVisible = Boolean(visibleRegion(parent, { alreadyScrolled: facts.hasClipPath }));
+      refreshVisibleElementsAfterScroll();
+      if (!parentVisible) continue;
       for (let ancestor = parent; ancestor && ancestor !== board; ancestor = ancestor.parentElement) {
         if (visibleRegion(ancestor, { alreadyScrolled: factsFor(ancestor).hasClipPath })) visibleElementSet.add(ancestor);
       }
