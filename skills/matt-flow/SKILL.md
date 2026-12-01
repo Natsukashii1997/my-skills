@@ -92,10 +92,10 @@ metadata:
 | 要把一个能量的指标反复往上推 | 专项·爬坡 |
 | 比较技能、提示词或做法的两个版本 | 专项·盲测 |
 | 迁移后要和原来逐像素一样 | 专项·视觉对齐 |
-| 一次性修一个慢 | 专项·性能 |
+| 一次性修一个慢 | 专项·性能（不定停止条件、不开决策日志，那是爬坡） |
 | 手上已有 trace、堆快照、卡死记录 | 专项·取证 |
 
-每个入口的识别信号、进站条件、做完接哪站：见 [references/entries.md](references/entries.md)；五个专项入口（改编自 poteto pstack 的剧本）的做法见 [references/specialist-entries.md](references/specialist-entries.md)。
+每个入口的识别信号、进站条件、做完接哪站：见 [references/entries.md](references/entries.md)；五个专项入口（改编自 poteto pstack 的剧本）的做法见 [references/specialist-entries.md](references/specialist-entries.md)，进专项先读完对应那一节，第一轮回复把那一节的关键规矩说出来。
 
 ## 5. 前置检查（项目第一次走 2 / 3 档时）
 
