@@ -13,6 +13,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const KINDS = ['字号', '字重', '文字颜色', '底色', '渐变底', '阴影', '边框色', '边框粗细', '圆角', 'SVG 填色', 'SVG 描边'];
+export const MIN_BOARD_ELEMENTS = 5;
+export const MIN_BOARD_TEXT = 20;
 // 不比的（SKILL 第 5 步要求人工补查）：元素宽高和间距；同一个值从一个元素挪到另一个元素（比的是整页的值集合，不是逐个元素）；图片和 canvas 里画的东西。
 
 // 在页面里跑：收集 scope 下所有看得见的元素（含 ::before / ::after）实际显示的值。返回 { 种类: { 值: { n, sample } } }
@@ -108,7 +110,7 @@ export function render({ page, original, versions }) {
   return lines.join('\n') + '\n';
 }
 
-function findPlaywright() {
+export function findPlaywright() {
   if (process.env.UI_PREFLIGHT_PLAYWRIGHT) return process.env.UI_PREFLIGHT_PLAYWRIGHT.replace(/^~(?=\/)/, os.homedir());
   const work = path.join(os.homedir(), 'Documents', 'ChatGPT', '个人', 'work');
   for (const d of fs.existsSync(work) ? fs.readdirSync(work) : []) {
@@ -117,7 +119,7 @@ function findPlaywright() {
   return null;
 }
 
-async function loadChromium(from) {
+export async function loadChromium(from) {
   const req = createRequire(path.join(from, 'package.json'));
   for (const id of ['@playwright/test', 'playwright']) {
     let file;
@@ -127,6 +129,37 @@ async function loadChromium(from) {
     if (chromium) return chromium;
   }
   return null;
+}
+
+// 在页面里运行：按实际渲染状态统计画板内容，供 check.mjs 和浏览器测试共用。
+export function countBoard(id) {
+  const board = document.getElementById(id);
+  if (!board) return { found: false, visible: false, text: 0, elements: 0, media: 0 };
+  const isVisible = (el) => {
+    for (let node = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+      if (node === board) break;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  const visible = isVisible(board);
+  if (!visible) return { found: true, visible: false, text: 0, elements: 0, media: 0 };
+  const elements = [...board.querySelectorAll('*')].filter(isVisible);
+  const text = (board.innerText || '').replace(/\s+/g, ' ').trim().length;
+  const media = elements.filter((el) => ['img', 'svg', 'canvas', 'video'].includes(el.localName.toLowerCase())).length;
+  return { found: true, visible: true, text, elements: elements.length, media };
+}
+
+export function boardVerdict({ found, visible, text, elements, media, minElements = MIN_BOARD_ELEMENTS, minText = MIN_BOARD_TEXT }) {
+  const note = `${text} 字、${elements} 个可见元素、${media} 个图像`;
+  if (!found) return { pass: false, note: `没找到画板；${note}` };
+  if (!visible) return { pass: false, note: `画板不可见；${note}` };
+  const unmet = [];
+  if (elements < minElements) unmet.push(`可见元素不足 ${minElements} 个（${elements}）`);
+  if (text < minText && media < 1) unmet.push(`文字不足 ${minText} 字（${text}），且没有图像类元素`);
+  return { pass: unmet.length === 0, note: unmet.length ? `${note}；未通过：${unmet.join('；')}` : note };
 }
 
 // Artifact 发布时会给页面包上 doctype 和 head；和 check.mjs 同一个写法

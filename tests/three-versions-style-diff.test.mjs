@@ -6,11 +6,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { boards, main, newValues, parseArgs, render, wrap } from '../skills/three-versions/scripts/style-diff.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { boardVerdict, boards, countBoard, findPlaywright, loadChromium, main, newValues, parseArgs, render, wrap } from '../skills/three-versions/scripts/style-diff.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const vals = (o) => Object.fromEntries(Object.entries(o).map(([k, vs]) => [k, Object.fromEntries(vs.map((v) => [v, { n: 1, sample: 'x' }]))]));
+
+test('画板纯判定：元素门槛、文字或图像门槛、缺失画板和说明数字', () => {
+  assert.equal(boardVerdict({ found: true, visible: true, text: 40, elements: 4, media: 0 }).pass, false);
+  assert.equal(boardVerdict({ found: true, visible: true, text: 2, elements: 5, media: 1 }).pass, true);
+  assert.equal(boardVerdict({ found: false, visible: false, text: 0, elements: 0, media: 0 }).pass, false);
+  assert.equal(boardVerdict({ found: true, visible: true, text: 23, elements: 7, media: 2 }).note, '23 字、7 个可见元素、2 个图像');
+});
 
 test('原页面没有的值才算新值：16px 原有、15px 新出现', () => {
   const res = newValues(vals({ 字号: ['16px', '12px'] }), vals({ 字号: ['16px', '15px'], 文字颜色: ['rgb(1, 2, 3)'] }));
@@ -69,10 +76,75 @@ test('check.mjs 不写 --original 时不报用法错误', () => {
 });
 
 function hasPlaywright() {
-  if (process.env.UI_PREFLIGHT_PLAYWRIGHT) return true;
-  const work = path.join(os.homedir(), 'Documents', 'ChatGPT', '个人', 'work');
-  return fs.existsSync(work) && fs.readdirSync(work).some((d) => fs.existsSync(path.join(work, d, 'node_modules', '@playwright', 'test')));
+  try { return Boolean(findPlaywright()); } catch { return false; }
 }
+
+const shellFile = path.join(here, '..', 'skills', 'three-versions', 'assets', 'shell.html');
+function fixtureShell({ a, b, c }) {
+  let html = fs.readFileSync(shellFile, 'utf8')
+    .replace('<!-- 方案 A 的产品界面，按 1440 宽画 -->', a)
+    .replace('<!-- 方案 B -->', b)
+    .replace('<!-- 方案 C -->', c)
+    .replace(/\{\{[^}]*\}\}/g, '测试内容');
+  return html;
+}
+
+test('真浏览器：使用真实模板按 bare 哈希显示并分别统计脚本渲染的画板', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
+  const chromium = await loadChromium(findPlaywright());
+  assert.ok(chromium);
+  const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, 'tv-board-test-'));
+  const browser = await chromium.launch();
+  try {
+    const source = fixtureShell({ a: '<div id="generated-a"></div>', b: '<div id="generated-b"></div>', c: '<div id="generated-c"></div>' });
+    const script = `document.querySelector('#va').innerHTML=${JSON.stringify('<p>此处的文字由脚本生成，确保画板内容按渲染结果参与计数。</p><div style="width:24px;height:24px"></div><span style="display:block;width:24px;height:24px"></span><section style="width:24px;height:24px"></section><aside style="width:24px;height:24px"></aside>')};
+      document.querySelector('#vb').innerHTML=${JSON.stringify('<p style="display:none">' + '隐藏内容'.repeat(30) + '</p><p style="opacity:0">' + '透明内容'.repeat(30) + '</p>' + '<i style="display:none;width:24px;height:24px"></i><b style="opacity:0;width:24px;height:24px"></b><em style="display:none;width:24px;height:24px"></em>')};
+      document.querySelector('#vc').innerHTML=${JSON.stringify('<p>C 版独有的渲染文字内容，用来确认哈希打开的是正确画板。</p><div style="width:24px;height:24px"></div><span style="display:block;width:24px;height:24px"></span><section style="width:24px;height:24px"></section><aside style="width:24px;height:24px"></aside>')};`;
+    const html = source.replace('</script>', `${script}\n</script>`);
+    const file = path.join(dir, 'three.html');
+    fs.writeFileSync(file, wrap(html));
+    const tab = await browser.newPage();
+    const url = pathToFileURL(file).href;
+    for (const v of ['a', 'b', 'c']) {
+      await tab.goto(`${url}#bare-${v}`, { waitUntil: 'load' });
+      await tab.evaluate(() => document.fonts?.ready);
+      const counts = await tab.evaluate(countBoard, `v${v}`);
+      assert.equal(counts.visible, true, `#bare-${v} 应显示对应画板`);
+      assert.equal(boardVerdict(counts).pass, v !== 'b');
+      if (v !== 'b') assert.ok(counts.text >= 20 && counts.elements >= 5);
+      else assert.equal(counts.elements, 0);
+      assert.equal(await tab.locator(`#v${v}`).isVisible(), true);
+    }
+  } finally {
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('真浏览器：SVG 计为图像类，文字不足时仍可通过', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
+  const chromium = await loadChromium(findPlaywright());
+  const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, 'tv-svg-board-test-'));
+  const browser = await chromium.launch();
+  try {
+    const html = fixtureShell({ a: '<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>' + '<div style="width:24px;height:24px"></div>'.repeat(4), b: '', c: '' });
+    const file = path.join(dir, 'svg.html');
+    fs.writeFileSync(file, wrap(html));
+    const tab = await browser.newPage();
+    await tab.goto(`${pathToFileURL(file).href}#bare-a`, { waitUntil: 'load' });
+    await tab.evaluate(() => document.fonts?.ready);
+    const counts = await tab.evaluate(countBoard, 'va');
+    assert.equal(counts.text < 20, true);
+    assert.ok(counts.elements >= 5);
+    assert.ok(counts.media >= 1);
+    assert.equal(boardVerdict(counts).pass, true);
+  } finally {
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('真浏览器：类名重名把字号从 16 改成 15，脚本列出 15px', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
   const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();

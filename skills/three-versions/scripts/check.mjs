@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 三版预览页的交付前自查：一次跑完，不靠记得。
-//   1. 页面结构：三块画板（#va #vb #vc）都有内容，模板里的 {{占位}} 都换掉了；
+//   1. 页面结构：浏览器渲染后每块画板至少有 5 个可见元素，且有 20 字文字或 1 个图像类元素；模板里的 {{占位}} 都换掉了；
 //   2. 每版产品界面：借 ui-preflight 的脚本，按 #bare-a / #bare-b / #bare-c 单独打开画板，在 1280、1440 查八项；
 //   3. 外壳：借 ui-styles 的 shot.mjs，每版在 1440 和 390 宽各截一张整页图，查横向溢出和页面报错；
 //   4. 给了 --original 时，跑 style-diff.mjs 列出三版里原页面没有的字号、颜色、边框、圆角（只列不判，回复里逐个交代）。
@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { boards, parseArgs, wrap } from './style-diff.mjs';
+import { boardVerdict, boards, countBoard, findPlaywright, loadChromium, MIN_BOARD_ELEMENTS, MIN_BOARD_TEXT, parseArgs, wrap } from './style-diff.mjs';
 
 const here = path.dirname(fs.realpathSync(fileURLToPath(import.meta.url)));
 const skills = path.resolve(here, '..', '..');
@@ -33,38 +33,38 @@ if (!fs.existsSync(file)) die(`找不到页面：${file}`);
 if (/^\/(private\/)?tmp\//.test(outDir)) die('证据目录不能在 /tmp（G-01），换成项目约定的持久目录');
 for (const f of [PREFLIGHT, SHOT]) if (!fs.existsSync(f)) die(`找不到依赖脚本：${f}（three-versions 要和 ui-preflight、ui-styles 放在同一个 skills 目录下）`);
 
-function findPlaywright() {
-  if (process.env.UI_PREFLIGHT_PLAYWRIGHT) return process.env.UI_PREFLIGHT_PLAYWRIGHT;
-  const work = path.join(os.homedir(), 'Documents', 'ChatGPT', '个人', 'work');
-  for (const d of fs.existsSync(work) ? fs.readdirSync(work) : []) {
-    if (fs.existsSync(path.join(work, d, 'node_modules', '@playwright', 'test'))) return path.join(work, d);
-  }
-  return null;
-}
-
 const rows = [];
 const add = (item, pass, note, status) => rows.push({ item, pass, note, status });
 
-// 1. 结构
+// 1. 结构：模板占位检查保留源码检查，画板内容按浏览器渲染结果判断。
 const html = fs.readFileSync(file, 'utf8');
 const holes = [...new Set(html.match(/\{\{[^}]{1,40}\}\}/g) ?? [])];
 add('模板占位都换掉了', holes.length === 0, holes.length ? `还有：${holes.slice(0, 5).join('、')}` : '');
-for (const v of views) {
-  const m = html.match(new RegExp(`<div class="board"[^>]*id="v${v}"[^>]*>([\\s\\S]*?)<\\/div>\\s*(?=<div class="board"|<\\/div>\\s*<\\/div>)`));
-  const body = m ? m[1].replace(/<!--[\s\S]*?-->/g, '').trim() : '';
-  add(`方案 ${v.toUpperCase()} 画板有内容`, body.length > 200, m ? `${body.length} 字符` : '没找到 #v' + v);
-}
-
 fs.mkdirSync(outDir, { recursive: true });
-
-// 2. 每版产品界面：ui-preflight（1280、1440）
 const pw = findPlaywright();
 if (!pw) die('找不到 Playwright：设 UI_PREFLIGHT_PLAYWRIGHT=<装了 @playwright/test 的项目目录>');
-// Artifact 发布时会给页面包上 doctype 和 head；这里照样包一层再查，不然浏览器按怪异模式渲染，查出来的不是线上的样子
+const chromium = await loadChromium(pw);
+if (!chromium) die('找不到 Playwright：设 UI_PREFLIGHT_PLAYWRIGHT=<装了 @playwright/test 的项目目录>');
+// Artifact 发布时会给页面包上 doctype 和 head；先生成并使用同一份包装页面。
 fs.mkdirSync(path.join(outDir, 'wrapped'), { recursive: true });
 const wrapped = path.join(outDir, 'wrapped', path.basename(file));
 fs.writeFileSync(wrapped, wrap(html));
 const url = pathToFileURL(wrapped).href;
+const browser = await chromium.launch();
+try {
+  const tab = await browser.newPage();
+  for (const v of views) {
+    await tab.goto(`${url}#bare-${v}`, { waitUntil: 'load' });
+    await tab.evaluate(() => document.fonts?.ready);
+    const counts = await tab.evaluate(countBoard, `v${v}`);
+    const verdict = boardVerdict({ ...counts, minElements: MIN_BOARD_ELEMENTS, minText: MIN_BOARD_TEXT });
+    add(`方案 ${v.toUpperCase()} 画板有内容`, verdict.pass, verdict.note);
+  }
+} finally {
+  await browser.close();
+}
+
+// 2. 每版产品界面：ui-preflight（1280、1440）
 const pre = spawnSync(process.execPath, [PREFLIGHT,
   ...views.flatMap((v) => ['--url', `${url}#bare-${v}`, '--name', v.toUpperCase()]),
   '--out', outDir, '--no-baseline'], { encoding: 'utf8', env: { ...process.env, UI_PREFLIGHT_PLAYWRIGHT: pw }, cwd: path.dirname(file) });
