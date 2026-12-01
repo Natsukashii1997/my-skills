@@ -1,0 +1,5 @@
+interface:
+  display_name: "造验收工具"
+  short_description: "给项目生成专属验收技能并真跑一遍"
+policy:
+  allow_implicit_invocation: false
