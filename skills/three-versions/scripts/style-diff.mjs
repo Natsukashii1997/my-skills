@@ -192,9 +192,13 @@ export function countBoard(id) {
       return facts;
     };
     const nonClipRegionCache = new Map();
+    const scrollIntoViewAndClearRegions = (el) => {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      nonClipRegionCache.clear();
+    };
     const visibleRegion = (el, { ignoreOwnVisibility = false, alreadyScrolled = false } = {}) => {
       const facts = factsFor(el);
-      if (facts.hasClipPath && !alreadyScrolled) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (facts.hasClipPath && !alreadyScrolled) scrollIntoViewAndClearRegions(el);
       if (!facts.hasClipPath && !ignoreOwnVisibility && nonClipRegionCache.has(el)) return nonClipRegionCache.get(el);
       if (facts.blocked || (!ignoreOwnVisibility && facts.hidden)) {
         if (!facts.hasClipPath && !ignoreOwnVisibility) nonClipRegionCache.set(el, null);
@@ -215,15 +219,23 @@ export function countBoard(id) {
     };
     const visible = Boolean(visibleRegion(board, { ignoreOwnVisibility: true }));
     if (!visible) return { found: true, visible: false, text: 0, elements: 0, media: 0 };
-    const visibleElements = [...board.querySelectorAll('*')].filter((el) => visibleRegion(el));
+    const visibleElementSet = new Set();
+    [...board.querySelectorAll('*')].filter((el) => {
+      const isVisible = Boolean(visibleRegion(el));
+      if (isVisible) visibleElementSet.add(el);
+      return isVisible;
+    });
     const walker = document.createTreeWalker(board, NodeFilter.SHOW_TEXT);
     const textParts = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const parent = node.parentElement;
       if (!parent) continue;
       const facts = factsFor(parent);
-      if (facts.hasClipPath) parent.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (facts.hasClipPath) scrollIntoViewAndClearRegions(parent);
       if (!visibleRegion(parent, { alreadyScrolled: facts.hasClipPath })) continue;
+      for (let ancestor = parent; ancestor && ancestor !== board; ancestor = ancestor.parentElement) {
+        if (visibleRegion(ancestor, { alreadyScrolled: factsFor(ancestor).hasClipPath })) visibleElementSet.add(ancestor);
+      }
       const value = node.textContent || '';
       if (!value) continue;
       const range = document.createRange();
@@ -231,6 +243,7 @@ export function countBoard(id) {
       const chain = chainToRoot(parent);
       const rects = [...range.getClientRects()];
       const visibleRects = rects.map((rect) => ({ rect, clipped: clippedRect(rect, chain) }));
+      if (!facts.hasClipPath && !visibleRects.some(({ clipped }) => clipped && clipped.width >= 1 && clipped.height >= 1)) continue;
       const allFullyVisible = !facts.hasClipPath && visibleRects.length > 0 && visibleRects.every(({ rect, clipped }) => clipped && clipped.width >= 1 && clipped.height >= 1 &&
         rect.left >= clipped.left - 0.5 && rect.top >= clipped.top - 0.5 && rect.right <= clipped.right + 0.5 && rect.bottom <= clipped.bottom + 0.5);
       if (allFullyVisible) {
@@ -255,8 +268,8 @@ export function countBoard(id) {
       }
     }
     const text = textParts.join('').replace(/\s+/g, ' ').trim().length;
-    const elements = visibleElements.length;
-    const media = visibleElements.filter((el) => ['img', 'svg', 'canvas', 'video'].includes(el.localName.toLowerCase())).length;
+    const elements = visibleElementSet.size;
+    const media = [...visibleElementSet].filter((el) => ['img', 'svg', 'canvas', 'video'].includes(el.localName.toLowerCase())).length;
     return { found: true, visible: true, text, elements, media };
   } finally {
     pointerStyle.remove();

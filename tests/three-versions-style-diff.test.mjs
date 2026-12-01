@@ -338,6 +338,48 @@ test('真浏览器：clip-path 挖空逐字符排除文字，远距离裁剪区�
   }
 });
 
+test('真浏览器：clip-path 滚动后重新统计先前缓存为不可见的普通元素和文字', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
+  const chromium = await loadChromium(findPlaywright());
+  const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, 'tv-board-scroll-cache-test-'));
+  const browser = await chromium.launch();
+  try {
+    const ordinaryText = '普通元素中的这段文字应在裁剪区域滚动后重新检查并计入内容。';
+    const clipText = '后方 clip-path 区域滚动后也应计入文字内容。';
+    const content = '<div style="height:200px;overflow:auto;width:320px">'
+      + '<div style="height:300px"></div>'
+      + `<div id="ordinary" style="height:40px"><p>${ordinaryText}</p></div>`
+      + '<div style="height:60px"></div>'
+      + `<div id="clip" style="height:100px;width:260px;clip-path:circle(48%);display:flex;align-items:center;justify-content:center">${clipText}</div>`
+      + '</div>';
+    const html = fixtureShell({ a: content, b: '', c: '' });
+    const file = path.join(dir, 'scroll-cache.html');
+    fs.writeFileSync(file, wrap(html));
+    const tab = await browser.newPage();
+    try {
+      await tab.goto(`${pathToFileURL(file).href}#bare-a`, { waitUntil: 'load' });
+      await tab.waitForFunction(() => {
+        const target = document.getElementById('va');
+        return document.documentElement.classList.contains('bare') && target && !target.hidden
+          && [...document.querySelectorAll('.board')].every((board) => board === target || board.hidden);
+      }, undefined, { timeout: 5000 });
+      await tab.evaluate(() => document.fonts?.ready);
+      const counts = await tab.evaluate(countBoard, 'va');
+      // 圆形裁剪区只露出 clipText 的一部分（折行后圆外的字本来就看不见），所以只要求普通元素的文字完整计入、再加上至少 1 个裁剪区里的字；
+      // 修复前普通元素被缓存成不可见，只能数到裁剪区里的字（实测 20），修复后实测 49。
+      assert.ok(counts.text > ordinaryText.length,
+        `普通元素的文字应完整计入，另有裁剪区里露出的字，实际 ${counts.text}`);
+      assert.ok(counts.elements >= 4, `应包含普通元素及其段落和裁剪区域，实际 ${counts.elements}`);
+    } finally {
+      await tab.close();
+    }
+  } finally {
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('check.mjs：Playwright 模块存在但浏览器启动失败时退出码为 2', () => {
   fs.mkdirSync(testCache, { recursive: true });
   const dir = fs.mkdtempSync(path.join(testCache, 'tv-launch-error-'));
