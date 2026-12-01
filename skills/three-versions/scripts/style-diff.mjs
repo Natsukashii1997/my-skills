@@ -133,83 +133,141 @@ export async function loadChromium(from) {
 
 // 在页面里运行：按实际渲染状态统计画板内容，供 check.mjs 和浏览器测试共用。
 export function countBoard(id) {
-  const board = document.getElementById(id);
-  if (!board) return { found: false, visible: false, text: 0, elements: 0, media: 0 };
-  const styles = new WeakMap();
-  const styleOf = (el) => {
-    if (!styles.has(el)) styles.set(el, getComputedStyle(el));
-    return styles.get(el);
-  };
-  const chainToRoot = (el) => {
-    const chain = [];
-    for (let node = el; node; node = node.parentElement) chain.push(node);
-    return chain;
-  };
-  const clippedRect = (rect, chain) => {
-    let left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
-    for (const ancestor of chain) {
-      const style = styleOf(ancestor);
-      if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
-      const clip = ancestor.getBoundingClientRect();
-      if (style.overflowX !== 'visible') { left = Math.max(left, clip.left); right = Math.min(right, clip.right); }
-      if (style.overflowY !== 'visible') { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom); }
-      if (right - left < 1 || bottom - top < 1) return null;
+  let styleId = '__three_versions_count_pointer_events__';
+  while (document.getElementById(styleId)) styleId += '_';
+  const pointerStyle = document.createElement('style');
+  pointerStyle.id = styleId;
+  pointerStyle.textContent = '*, *::before, *::after { pointer-events: auto !important; }';
+  document.head.append(pointerStyle);
+  try {
+    const board = document.getElementById(id);
+    if (!board) return { found: false, visible: false, text: 0, elements: 0, media: 0 };
+    const styles = new WeakMap();
+    const styleOf = (el) => {
+      if (!styles.has(el)) styles.set(el, getComputedStyle(el));
+      return styles.get(el);
+    };
+    const chainToRoot = (el) => {
+      const chain = [];
+      for (let node = el; node; node = node.parentElement) chain.push(node);
+      return chain;
+    };
+    const clippedRect = (rect, chain) => {
+      let left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
+      for (const ancestor of chain) {
+        const style = styleOf(ancestor);
+        if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+        const clip = ancestor.getBoundingClientRect();
+        if (style.overflowX !== 'visible') { left = Math.max(left, clip.left); right = Math.min(right, clip.right); }
+        if (style.overflowY !== 'visible') { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom); }
+        if (right - left < 1 || bottom - top < 1) return null;
+      }
+      return { left, right, top, bottom, width: right - left, height: bottom - top };
+    };
+    const passesClipPath = (el, region, chain) => {
+      if (!chain.some((node) => styleOf(node).clipPath !== 'none')) return true;
+      const points = [
+        [(region.left + region.right) / 2, (region.top + region.bottom) / 2],
+        [region.left + 1, region.top + 1], [region.right - 1, region.top + 1],
+        [region.left + 1, region.bottom - 1], [region.right - 1, region.bottom - 1],
+      ];
+      return points.some(([x, y]) => {
+        const target = document.elementFromPoint(x, y);
+        return target && (el === target || el.contains(target));
+      });
+    };
+    const fullyPassesClipPath = (el, region, chain) => {
+      if (!chain.some((node) => styleOf(node).clipPath !== 'none')) return true;
+      const points = [
+        [(region.left + region.right) / 2, (region.top + region.bottom) / 2],
+        [region.left + 1, region.top + 1], [region.right - 1, region.top + 1],
+        [region.left + 1, region.bottom - 1], [region.right - 1, region.bottom - 1],
+      ];
+      return points.every(([x, y]) => {
+        const target = document.elementFromPoint(x, y);
+        return target && (el === target || el.contains(target));
+      });
+    };
+    const visibleCache = new Map();
+    const visibleRegion = (el) => {
+      if (visibleCache.has(el)) return visibleCache.get(el);
+      const chain = chainToRoot(el);
+      for (const node of chain) {
+        const style = styleOf(node);
+        if (style.display === 'none' || Number(style.opacity) === 0) {
+          visibleCache.set(el, null);
+          return null;
+        }
+      }
+      if (styleOf(el).visibility === 'hidden') {
+        visibleCache.set(el, null);
+        return null;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        visibleCache.set(el, null);
+        return null;
+      }
+      const region = clippedRect(rect, chain.slice(1));
+      if (!region || region.width < 1 || region.height < 1) {
+        visibleCache.set(el, null);
+        return null;
+      }
+      let result = region;
+      if (chain.some((node) => styleOf(node).clipPath !== 'none')) {
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const updated = el.getBoundingClientRect();
+        result = clippedRect(updated, chain.slice(1));
+        if (!result || result.width < 1 || result.height < 1 || !passesClipPath(el, result, chain)) result = null;
+      }
+      visibleCache.set(el, result);
+      return result;
+    };
+    const visible = Boolean(visibleRegion(board));
+    if (!visible) return { found: true, visible: false, text: 0, elements: 0, media: 0 };
+    const visibleElements = [...board.querySelectorAll('*')].filter((el) => visibleRegion(el));
+    const walker = document.createTreeWalker(board, NodeFilter.SHOW_TEXT);
+    const textParts = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!parent || !visibleRegion(parent)) continue;
+      const value = node.textContent || '';
+      if (!value) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const chain = chainToRoot(parent);
+      const rects = [...range.getClientRects()];
+      const visibleRects = rects.map((rect) => ({ rect, clipped: clippedRect(rect, chain) }))
+        .map(({ rect, clipped }) => ({ rect, clipped, hit: clipped && clipped.width >= 1 && clipped.height >= 1 && passesClipPath(parent, clipped, chain) }));
+      if (!visibleRects.some(({ hit }) => hit)) continue;
+      const allFullyVisible = visibleRects.length > 0 && visibleRects.every(({ rect, clipped, hit }) => hit &&
+        rect.left >= clipped.left - 0.5 && rect.top >= clipped.top - 0.5 && rect.right <= clipped.right + 0.5 && rect.bottom <= clipped.bottom + 0.5 &&
+        fullyPassesClipPath(parent, clipped, chain));
+      if (allFullyVisible) {
+        textParts.push(value);
+        continue;
+      }
+      let offset = 0;
+      for (const char of value) {
+        const start = offset;
+        offset += char.length;
+        range.setStart(node, start);
+        range.setEnd(node, offset);
+        const charRects = [...range.getClientRects()];
+        const charVisible = charRects.some((rect) => {
+          const clipped = clippedRect(rect, chain);
+          return clipped && clipped.width >= 1 && clipped.height >= 1 && passesClipPath(parent, clipped, chain);
+        });
+        if (charVisible) textParts.push(char);
+      }
     }
-    return { left, right, top, bottom, width: right - left, height: bottom - top };
-  };
-  const passesClipPath = (el, region, chain) => {
-    if (!chain.some((node) => styleOf(node).clipPath !== 'none')) return true;
-    const points = [
-      [(region.left + region.right) / 2, (region.top + region.bottom) / 2],
-      [region.left + 1, region.top + 1], [region.right - 1, region.top + 1],
-      [region.left + 1, region.bottom - 1], [region.right - 1, region.bottom - 1],
-    ];
-    return points.some(([x, y]) => {
-      const target = document.elementFromPoint(x, y);
-      return target && (el === target || el.contains(target));
-    });
-  };
-  const visibleRegion = (el) => {
-    const chain = chainToRoot(el);
-    for (const node of chain) {
-      const style = styleOf(node);
-      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return null;
-    }
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    const region = clippedRect(rect, chain.slice(1));
-    if (!region || region.width < 1 || region.height < 1) return null;
-    if (chain.some((node) => styleOf(node).clipPath !== 'none')) {
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      const updated = el.getBoundingClientRect();
-      const hitRegion = clippedRect(updated, chain.slice(1));
-      if (!hitRegion || hitRegion.width < 1 || hitRegion.height < 1) return null;
-      if (!passesClipPath(el, hitRegion, chain)) return null;
-      return hitRegion;
-    }
-    return region;
-  };
-  const visible = Boolean(visibleRegion(board));
-  if (!visible) return { found: true, visible: false, text: 0, elements: 0, media: 0 };
-  const visibleElements = [...board.querySelectorAll('*')].filter((el) => visibleRegion(el));
-  const walker = document.createTreeWalker(board, NodeFilter.SHOW_TEXT);
-  const textParts = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (!parent || !visibleRegion(parent)) continue;
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    const chain = chainToRoot(parent);
-    const rects = [...range.getClientRects()];
-    if (rects.some((rect) => {
-      const clipped = clippedRect(rect, chain);
-      return clipped && clipped.width >= 1 && clipped.height >= 1 && passesClipPath(parent, clipped, chain);
-    })) textParts.push(node.textContent);
+    const text = textParts.join('').replace(/\s+/g, ' ').trim().length;
+    const elements = visibleElements.length;
+    const media = visibleElements.filter((el) => ['img', 'svg', 'canvas', 'video'].includes(el.localName.toLowerCase())).length;
+    return { found: true, visible: true, text, elements, media };
+  } finally {
+    pointerStyle.remove();
   }
-  const text = textParts.join(' ').replace(/\s+/g, ' ').trim().length;
-  const elements = visibleElements.length;
-  const media = visibleElements.filter((el) => ['img', 'svg', 'canvas', 'video'].includes(el.localName.toLowerCase())).length;
-  return { found: true, visible: true, text, elements, media };
 }
 
 export function boardVerdict({ found, visible, text, elements, media, templateSwitched = true, version = '', minElements = MIN_BOARD_ELEMENTS, minText = MIN_BOARD_TEXT }) {

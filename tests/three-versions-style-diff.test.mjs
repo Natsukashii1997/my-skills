@@ -96,7 +96,7 @@ function fixtureShell({ a, b, c }) {
   return html;
 }
 
-test('真浏览器：使用真实模板按 bare 哈希显示并分别统计脚本渲染的画板', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
+test('真浏览器：每版新开页面直接加载 bare 哈希；首次载入不依赖延迟的 hashchange 处理', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
   const chromium = await loadChromium(findPlaywright());
   assert.ok(chromium);
   const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();
@@ -121,8 +121,11 @@ test('真浏览器：使用真实模板按 bare 哈希显示并分别统计脚�
       const counts = await tab.evaluate(countBoard, `v${v}`);
       assert.equal(counts.visible, true, `#bare-${v} 应显示对应画板`);
       assert.equal(boardVerdict(counts).pass, v !== 'b');
-      if (v !== 'b') assert.ok(counts.text >= 20 && counts.elements >= 5);
-      else assert.equal(counts.elements, 0);
+      if (v === 'a' || v === 'c') {
+        assert.ok(counts.text >= 20);
+        assert.ok(counts.elements >= 5);
+      }
+      if (v === 'b') assert.equal(counts.elements, 0);
       assert.equal(await tab.locator(`#v${v}`).isVisible(), true);
       await tab.close();
     }
@@ -189,6 +192,56 @@ test('真浏览器：透明文字、外层透明、溢出裁剪、clip-path 和�
     assert.equal(result.elements, 1);
     assert.equal(result.text, 0);
     await tab.close();
+  } finally {
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('真浏览器：部分露出的文本按字符计数、visibility 可覆盖继承、clip-path 忽略 pointer-events', { skip: !hasPlaywright() && '本机没有 Playwright' }, async () => {
+  const chromium = await loadChromium(findPlaywright());
+  const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, 'tv-countboard-edge-test-'));
+  const browser = await chromium.launch();
+  try {
+    const html = fixtureShell({
+      a: '<div style="width:90px;height:24px;overflow:hidden;white-space:nowrap">' + '部分裁剪文本'.repeat(30) + '</div>' + '<i style="display:inline-block;width:20px;height:20px"></i>'.repeat(5),
+      b: '<div style="visibility:hidden"><span style="visibility:visible">显式可见的后代文字足够长，可以计入当前方案的可见文字。</span><span>继承隐藏的后代文字不应计入</span></div>',
+      c: '<div style="width:320px;height:320px;clip-path:circle(45%);pointer-events:none;display:flex;align-items:center;justify-content:center;text-align:center;font-size:16px;line-height:20px"><span style="max-width:240px">圆形裁剪测试需要让足够多的文字在圆心区域完整显示并参与可见内容计数检查</span></div>',
+    });
+    const file = path.join(dir, 'edge.html');
+    fs.writeFileSync(file, wrap(html));
+    const url = pathToFileURL(file).href;
+    const inspectVersion = async (version) => {
+      const tab = await browser.newPage();
+      try {
+        await tab.goto(`${url}#bare-${version}`, { waitUntil: 'load' });
+        await tab.waitForFunction((v) => {
+          const target = document.getElementById(`v${v}`);
+          return document.documentElement.classList.contains('bare') && target && !target.hidden
+            && [...document.querySelectorAll('.board')].every((board) => board === target || board.hidden);
+        }, version, { timeout: 5000 });
+        await tab.evaluate(() => document.fonts?.ready);
+        const counts = await tab.evaluate(countBoard, `v${version}`);
+        const temporaryStyles = await tab.locator('style[id^="__three_versions_count_pointer_events__"]').count();
+        return { counts, temporaryStyles };
+      } finally {
+        await tab.close();
+      }
+    };
+    let { counts } = await inspectVersion('a');
+    assert.ok(counts.text > 0 && counts.text < 60);
+    assert.equal(boardVerdict(counts).pass, false);
+    ({ counts } = await inspectVersion('b'));
+    assert.ok(counts.text >= 20);
+    assert.ok(counts.elements >= 1);
+    assert.ok(counts.text < 80, 'visibility:hidden 且未覆盖的子元素文字不计入');
+    const cResult = await inspectVersion('c');
+    counts = cResult.counts;
+    assert.ok(counts.text >= 20);
+    assert.ok(counts.elements >= 1);
+    assert.equal(cResult.temporaryStyles, 0);
   } finally {
     await browser.close();
     fs.rmSync(dir, { recursive: true, force: true });
