@@ -2,7 +2,7 @@
 name: idle-quota
 description: 「闲置额度」：Codex 或 Antigravity（Gemini）的额度快到重置还没用完时，由 Claude 读额度、从各项目里找出现成的活、按固定菜单派给它们做，交回后逐单核实，最后汇成一张清单；只做到报告和 PR。用户说「Codex 额度没用完」「Antigravity 额度还剩很多」「把剩的额度花掉」「额度别浪费，找点事给它做」「闲置额度」时使用。不适用：点名让 Codex 做某一件具体的事（直接照 agent-kit 派 Codex）；要独立质疑一个方案（thinking-review）；PR 的工程审查；Claude 自己的额度；只问额度还剩多少（跑 agent-kit 的 probe-agents）。
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   governance:
     network: optional
     external-writes: optional
@@ -39,6 +39,10 @@ node $S --json
 | 不派 | 到保留线了，不派。常浩点名要花也先停下，把读数和保留线为什么留告诉他；他看过读数后明确说仍要花，才派，一次只派 1 单，交回后再读、再问 |
 | 未核实 | 不派。读数拿不到不当成有额度 |
 
+结论不是「可以派」的那一家（常浩点名时的「不闲」除外），后面的步骤都不为它做：不探测、不找活、不写简报。
+
+常浩只点了一家，就只办这一家；另一家是「可以派」的，在汇报里带一句它的读数，不替他派、不为它找活。他没点名哪家（「把剩的额度花掉」），两家都看。
+
 保留线：Codex 周额度用到 80%、Antigravity 用到 90% 就停（Codex 和 Hermes 共用一个账号，所以多留）。**每交回一单重跑一次 `node $S`**，结论不再是「可以派」就停（常浩点名时的「不闲」照旧可派）。
 
 再跑 `node $K/tools/probe-agents.mjs`：Codex 没登录、Antigravity 桌面版没开的，这一轮不派那一家，在汇报里说一句要他做什么才能用上。
@@ -62,7 +66,7 @@ node $S --json
 不把候选列给常浩挑，自己定，定完直接派：
 
 - 一轮最多 Codex 3 单、Antigravity 3 单。Codex 一单一单串着派；Antigravity 可以同时发。
-- 优先级就是菜单顺序；同一级里先挑离常浩当前主线近的项目。
+- 优先级就是菜单顺序；同一级里先挑最近 7 天有提交的项目（`git -C <项目> log -1 --format=%cs origin/main`），都有的按名册里的先后。
 - 同一个项目同一轮只派一单会改文件的活。
 - 常浩说了范围（「只给驿窗找活」「只要调研」）就照他说的。
 - 每一单都标上菜单编号（C1～C8、G1～G6），定单、简报标题、汇报、运行记录里都带着。
@@ -81,6 +85,8 @@ node $K/tools/codex-worker.mjs <工作树> "<简报>" --timeout 45
 只用 `codex-worker.mjs`，不直接调 `codex exec`（本机 Codex 默认配置是完全访问）。脚本拒绝派活时照它的提示处理，不绕过。只读类任务也开工作树，简报里写明「不改任何已有文件，结果写到工作树根目录的 `IDLE-REPORT.md`」。
 
 **Antigravity**（只读顾问，碰不到仓库，容易说错）：用驿窗 `start_session`（client `antigravity`，folder 留空），取回复用 `get_message`；取不到时的四种情况照 `$K/协同/agent-profile.md` 第 2 节。驿窗用不了时才用 `agy -p "<简报>" --mode plan --sandbox`。
+
+给 Antigravity 的材料直接贴全文，不只给网址：新开的会话多半打不开网页（2026-12-01 实测，公开仓库的 raw 网址它回「打不开」）。要它自己上网查的调研（G2）除外。贴全文超过 1.5 万字的不派这单，或只贴要读的那一节并写明是节选。
 
 发给 Antigravity 的材料只能是公开仓库里的内容和网上公开的东西。Vault 笔记、飞书消息、同事和客户的信息、任何受限内容一律不发。
 
