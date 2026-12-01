@@ -31,6 +31,7 @@
 | [ui-preflight](skills/ui-preflight/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「界面交付前自查」：任何产品界面交付前跑一遍；脚本在 1280、1440 查横向溢出、同列对齐、截断与折行、0 高容器、正文挤成窄栏、默认字体漏出、字符当图标、文字对比度，出通过 / 不通过表、样式清单和标注截图，项目有基线截图时一起调 `ui-baseline.mjs compare`；再按清单看真实与极端数据、正式运行引擎（Safari / WKWebView）、同一写法的其他出现处、相邻状态和多余的次要标签与说明文字；只做电脑版 |
 | [business-notice](skills/business-notice/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「业务通知」：写飞书群通知、领导汇报、进展同步、反馈汇总、卡片；先读业务目录 `samples/` 里常浩确认过的同类样例学结构和调性，按他原话里的写法要求自查，私发他预览，他明确说发才对外发，定稿后存成新样例；需求反馈日报和周三进度卡片转交亚古兽脚本 |
 | [three-versions](skills/three-versions/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「三版预览」：常浩提一版页面、功能或局部设计时，出 3 版思路不同的方案，做进同一个页面一键切换，用 Artifact 发布、只给一个链接；产品界面按电脑版 1440×900 画在画板里整体缩放，外壳手机能读；发布前自动跑 `check.mjs`（借 ui-preflight 查 1280 / 1440、借 ui-styles 查外壳 390）；选定后登记 DECIDED |
+| [idle-quota](skills/idle-quota/SKILL.md) | `~/.claude/skills` | 「闲置额度」：Codex 或 Antigravity 的额度快到重置还没用完时，Claude 读额度（`quota.mjs`，到保留线就停）、按固定菜单在各项目里找现成的活（Codex 8 类：欠着的独立审查、规格写全的 issue、补测试、说明和现状对账等；Antigravity 6 类：独立方案、联网调研、长材料、文字过一遍等）、写简报派单、交回后逐单核实，汇成「能直接用的 / 要你看一眼的 / 丢掉的」一张清单；只做到报告和 PR，受限内容不发外部模型 |
 
 链接关系以 [links.tsv](links.tsv) 为准。
 
