@@ -46,7 +46,7 @@ skill 是要长期用、给别人用的资产，不是写完就放着的提示�
 | 1. 候选 | 同一类事第二次让 AI 从头讲一遍，或者发现一段做法反复在用，就记成候选 | issue，标题「候选：<名字>」，写一两句起因 |
 | 2. 立项（**闸 1**） | 输入、步骤、判断点、输出都已经稳定：至少真做过两次，两次走法一致。写清边界：什么时候用、什么时候不用、和现有 skill 怎么分工 | 同一张 issue 补上边界；不稳定就留在候选 |
 | 3. 编写 | 在 worktree 分支里写 `skills/<名字>/SKILL.md`；同时按 [templates/evals.md](templates/evals.md) 写 3–5 条真实请求当 evals | SKILL.md、evals.md |
-| 4. 准入（**闸 2**） | 三件事都过才算过：① `skill-governance-audit` 的 `pre-install` 0 错误，每条 warning 写明处置；② 盲测：新开一个 agent，只给它 skill 目录和 evals 里的请求，evals 全部通过；③ 机器检查（CI）通过、另一家 AI 审查通过，不再等常浩在 PR 上批准（2026-12-02） | PR 里贴审计结果和盲测记录；盲测记录同时写进 evals.md |
+| 4. 准入（**闸 2**） | 三件事都过才算过：① `skill-governance-audit` 的 `pre-install` 0 错误，每条 warning 写明处置；② 盲测：新开一个 agent，只给它 skill 目录和 evals 里的请求，evals 全部通过；③ 机器检查（CI）通过、另一家 AI 审查通过，不再等常浩在 PR 上批准（2026-12-02；①② 照做，碰按动作的硬清单仍先取得那一动作的授权） | PR 里贴审计结果和盲测记录；盲测记录同时写进 evals.md |
 | 5. 发布 | `metadata.version` 定为 `"1.0.0"`，按 [templates/CHANGELOG.md](templates/CHANGELOG.md) 写首版；登记 `links.tsv` 和上面的表，合并后链接（见下） | CHANGELOG.md，README 表格里一行 |
 | 6. 观测 | Claude 的调用由 agent-kit 的 hook 记到 `~/Library/Application Support/agent-kit/skill-usage.jsonl`，Codex 的从会话记录里统计；每月跑一次 `node scripts/monthly-health.mjs` 看调用次数、最近使用、版本、有没有 evals 和 CHANGELOG | 月度体检报告 |
 | 7. 进化 / 退役 | 进化：按 CHANGELOG 模板的规则升版本，改完重跑 evals。退役：长期 0 调用、和别的 skill 重复、或已被取代的，体检只出提案，常浩同意后才删目录、删 `links.tsv` 的行、从上表移除，并在 CHANGELOG 末尾记一条退役 | CHANGELOG 新条目；退役 PR |
