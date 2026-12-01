@@ -8,6 +8,7 @@ Codex 压缩后的记录也能读（my-skills#145）。起因：Codex 会把约 
 
 - 新增：Codex 目录下同时认 `rollout-*.jsonl.zst`，读的时候先解压再逐行读；行号按解压后的内容算，出处写 `.zst` 文件的路径。解压先用 Python 3.14 自带的 `compression.zstd`，没有就用 `zstd` 命令（系统自带的 Python 3.9 走这条）。
 - 新增：两样都没有时这个文件不读，计入缺口 `codex_zst_unread`，覆盖状态记为 partial；压缩文件损坏计入 `files_unreadable`。同一会话 `.jsonl` 和 `.jsonl.zst` 都在时只读 `.jsonl`，跳过的计入 `codex_zst_duplicates_skipped`。
+- 修复（审查返修）：`context` 子命令遇到压缩记录又没有解压工具时，明确报「没能读取」并以退出码 2 结束，不再说成空会话；先做完符号链接、修改时间等过滤再去重，`.jsonl` 在读取前被 Codex 压缩删掉时改读同名 `.zst`；测试夹具优先用 Python 3.14 自带的压缩生成，没有压缩工具时跳过需要真解压的测试。
 - 实测：本机 2026-10-01～11-20 只看 Codex，改前读到 1 个会话，改后读到 239 个会话（1310 个文件，0 个读不了），约 25 秒。
 
 ## 0.3.0 - 2026-11-27

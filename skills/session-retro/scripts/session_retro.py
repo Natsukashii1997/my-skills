@@ -355,9 +355,7 @@ def _session_stream(path, coverage):
         with stream:
             yield stream
         return
-    binary = shutil.which("zstd")
-    if not binary:
-        binary = next((candidate for candidate in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd") if os.path.isfile(candidate) and os.access(candidate, os.X_OK)), None)
+    binary = _zstd_binary()
     if not binary:
         coverage["codex_zst_unread"] += 1
         yield None
@@ -382,6 +380,15 @@ def _session_stream(path, coverage):
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+def _zstd_binary():
+    """查找 zstd 命令行程序。"""
+    binary = shutil.which("zstd")
+    if binary:
+        return binary
+    return next((candidate for candidate in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
+                 if os.path.isfile(candidate) and os.access(candidate, os.X_OK)), None)
 
 
 def iter_jsonl(path, coverage, skip_hint=None):
@@ -726,14 +733,6 @@ def discover(args, start, end, coverage):
                 for name in sorted(names):
                     if name.startswith("rollout-") and (name.endswith(".jsonl") or name.endswith(".jsonl.zst")):
                         found.append(("codex", Path(folder) / name))
-    codex_plain = set(str(path) for source, path in found if source == "codex" and path.name.endswith(".jsonl"))
-    deduped = []
-    for source, path in found:
-        if source == "codex" and path.name.endswith(".jsonl.zst") and str(path)[:-4] in codex_plain:
-            coverage["codex_zst_duplicates_skipped"] += 1
-            continue
-        deduped.append((source, path))
-    found = deduped
     kept = []
     latest_start_date = (end + timedelta(days=1)).date()
     for source, path in found:
@@ -757,7 +756,26 @@ def discover(args, start, end, coverage):
             except ValueError:
                 pass
         kept.append((source, path))
-    return kept
+    codex_plain = set(str(path) for source, path in kept if source == "codex" and path.name.endswith(".jsonl"))
+    selected = []
+    for source, path in kept:
+        if source == "codex" and path.name.endswith(".jsonl.zst") and str(path)[:-4] in codex_plain:
+            coverage["codex_zst_duplicates_skipped"] += 1
+            continue
+        selected.append((source, path))
+    return selected
+
+
+def parse_codex_with_fallback(path, coverage):
+    """若刚选中的未压缩记录在读取前被 Codex 压缩并移除，改读同名压缩记录。"""
+    try:
+        return parse_codex(path, coverage)
+    except FileNotFoundError:
+        path = Path(path)
+        compressed = Path(str(path) + ".zst")
+        if path.name.endswith(".jsonl") and compressed.is_file():
+            return parse_codex(compressed, coverage)
+        raise
 
 
 # ---------------------------------------------------------------- 规则对照
@@ -900,7 +918,7 @@ class Scanner(object):
             if number % 200 == 0:
                 sys.stderr.write("已扫描 %d/%d 个文件，用时 %.0f 秒\n" % (number, len(files), clock.monotonic() - started))
             try:
-                session = parse_claude(path, self.coverage) if source == "claude" else parse_codex(path, self.coverage)
+                session = parse_claude(path, self.coverage) if source == "claude" else parse_codex_with_fallback(path, self.coverage)
             except OSError:
                 self.coverage["files_unreadable"] += 1
                 continue
@@ -1344,11 +1362,14 @@ def cmd_context(args):
         sys.stderr.write("找不到文件：%s\n" % path)
         return 2
     if path.name.startswith("rollout-"):
-        session = parse_codex(path, coverage)
+        session = parse_codex_with_fallback(path, coverage)
     else:
         session = parse_claude(path, coverage)
     zone = ZoneInfo(args.timezone)
     events = session["events"]
+    if coverage.get("codex_zst_unread"):
+        sys.stderr.write("这是 Codex 压缩记录，本机既没有 Python 3.14 的 compression.zstd，也没有 zstd 命令，没能读取；可安装 zstd（例如 brew install zstd）。\n")
+        return 2
     if not events:
         sys.stdout.write("这个文件里没有可显示的对话。\n")
         return 0

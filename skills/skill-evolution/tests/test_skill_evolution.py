@@ -39,6 +39,7 @@ class Base(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="skill-evolution-test-"))
         cls.root = make_fixture.build(cls.tmp / "week", with_zst=cls.with_zst)
+        cls.has_zst = any(cls.root.joinpath("codex").rglob("*.jsonl.zst"))
         cls.out = cls.tmp / "out"
         cls.code, cls.stdout, cls.stderr = run_cli(cls.argv(cls.out))
         cls.result = json.loads((cls.out / "sessions.json").read_text(encoding="utf-8"))
@@ -59,9 +60,9 @@ class Base(unittest.TestCase):
 class ScanCase(Base):
     def test_exit_and_counts(self):
         self.assertEqual(self.code, 0, self.stderr)
-        self.assertEqual(len(self.result["sessions"]), 11 if self.with_zst else 10)
+        self.assertEqual(len(self.result["sessions"]), 11 if self.has_zst else 10)
         self.assertEqual(self.result["coverage"]["sessions_claude"], 9)
-        self.assertEqual(self.result["coverage"]["sessions_codex"], 2 if self.with_zst else 1)
+        self.assertEqual(self.result["coverage"]["sessions_codex"], 2 if self.has_zst else 1)
         self.assertEqual(self.result["coverage"]["sessions_without_human"], 1)
         self.assertNotIn("dispatch-1", self.by_sid)
         self.assertEqual(self.result["gaps"], [])
@@ -160,15 +161,20 @@ class ZstGapCase(Base):
     with_zst = True
 
     def test_compressed_codex_files_are_read_without_gap(self):
+        if not self.has_zst:
+            self.skipTest("没有 compression.zstd 或 zstd 命令，无法生成有效压缩夹具")
         self.assertEqual(self.code, 0)
         self.assertNotIn("codex_zst_unread", self.result["coverage"])
         self.assertNotIn("codex_zst_unread", self.result["gaps"])
         self.assertIn("压缩会话读取验证", self.markdown)
 
     def test_unavailable_decompressors_still_report_gap(self):
+        if not self.has_zst:
+            folder = self.root / "codex" / "2026" / "11" / "04"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "rollout-2026-11-04T12-00-00-codex-2.jsonl.zst").write_bytes(b"fixture for unavailable decoder")
         retro = se.load_retro()
-        with unittest.mock.patch.object(retro, "_zstd", None), unittest.mock.patch.object(retro.shutil, "which", return_value=None), \
-                unittest.mock.patch.object(retro.os.path, "isfile", return_value=False):
+        with unittest.mock.patch.object(retro, "_zstd", None), unittest.mock.patch.object(retro, "_zstd_binary", return_value=None):
             out = self.tmp / "out-no-zstd"
             code, _, err = run_cli(self.argv(out))
         result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))

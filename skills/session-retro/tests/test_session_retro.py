@@ -550,8 +550,9 @@ class ZstdTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.zstd = shutil.which("zstd") or ("/opt/homebrew/bin/zstd" if Path("/opt/homebrew/bin/zstd").is_file() else None)
-        if not cls.zstd:
-            raise unittest.SkipTest("没有 zstd 命令，无法生成真实压缩夹具")
+        cls.stdlib_zstd = sr._zstd
+        if not cls.zstd and cls.stdlib_zstd is None:
+            raise unittest.SkipTest("没有 compression.zstd 或 zstd 命令，无法生成真实压缩夹具")
         cls.tmp = Path(tempfile.mkdtemp(prefix="session-retro-zstd-"))
         cls.plain = cls.tmp / "rollout-2026-10-30T10-00-00-x.jsonl"
         cls.compressed = Path(str(cls.plain) + ".zst")
@@ -560,7 +561,10 @@ class ZstdTests(unittest.TestCase):
             {"timestamp": "2026-10-30T02:00:01Z", "type": "event_msg", "payload": {"type": "user_message", "message": "真实压缩消息"}},
         ]
         cls.plain.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in cls.rows), encoding="utf-8")
-        subprocess.run([cls.zstd, "-q", "-f", str(cls.plain), "-o", str(cls.compressed)], check=True)
+        if cls.stdlib_zstd is not None:
+            cls.compressed.write_bytes(cls.stdlib_zstd.compress(cls.plain.read_bytes()))
+        else:
+            subprocess.run([cls.zstd, "-q", "-f", str(cls.plain), "-o", str(cls.compressed)], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -582,13 +586,24 @@ class ZstdTests(unittest.TestCase):
 
     def test_consumer_value_error_is_not_rewritten_as_decompression_error(self):
         def consume():
-            for _ in sr.iter_jsonl(self.compressed, sr.Counter()):
+            for _ in sr.iter_jsonl(self.plain, sr.Counter()):
                 raise ValueError("consumer failure")
-        with unittest.mock.patch.object(sr, "_zstd", None):
-            with self.assertRaisesRegex(ValueError, "consumer failure"):
-                consume()
+        with self.assertRaisesRegex(ValueError, "consumer failure"):
+            consume()
+
+    def test_context_reports_unavailable_decompressor(self):
+        args = argparse.Namespace(file=str(self.compressed), line=2, before=1, after=0, width=200, timezone="UTC")
+        out, err = io.StringIO(), io.StringIO()
+        with unittest.mock.patch.object(sr, "_zstd", None), unittest.mock.patch.object(sr, "_zstd_binary", return_value=None), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = sr.cmd_context(args)
+        self.assertNotEqual(code, 0)
+        self.assertIn("没能读取", err.getvalue())
+        self.assertNotIn("没有可显示的对话", out.getvalue() + err.getvalue())
 
     def test_cli_decompressor_and_context(self):
+        if not self.zstd:
+            self.skipTest("没有 zstd 命令，跳过命令行解压路径")
         with unittest.mock.patch.object(sr, "_zstd", None):
             self.assertEqual(len(list(sr.iter_jsonl(self.compressed, sr.Counter()))), 2)
         args = argparse.Namespace(file=str(self.compressed), line=2, before=1, after=0, width=200, timezone="UTC")
@@ -598,8 +613,7 @@ class ZstdTests(unittest.TestCase):
         self.assertIn("真实压缩消息", out.getvalue())
 
     def test_no_decompressor_reports_gap_and_markdown(self):
-        with unittest.mock.patch.object(sr, "_zstd", None), unittest.mock.patch.object(sr.shutil, "which", return_value=None), \
-                unittest.mock.patch.object(sr.os.path, "isfile", return_value=False):
+        with unittest.mock.patch.object(sr, "_zstd", None), unittest.mock.patch.object(sr, "_zstd_binary", return_value=None):
             coverage = sr.Counter()
             self.assertEqual(list(sr.iter_jsonl(self.compressed, coverage)), [])
         self.assertEqual(coverage["codex_zst_unread"], 1)
@@ -625,6 +639,36 @@ class ZstdTests(unittest.TestCase):
         found = sr.discover(args, datetime(2026, 10, 29, tzinfo=timezone.utc), datetime(2026, 10, 31, tzinfo=timezone.utc), coverage)
         self.assertEqual([str(path) for _, path in found], [str(plain)])
         self.assertEqual(coverage["codex_zst_duplicates_skipped"], 1)
+
+    def test_symlink_plain_does_not_hide_valid_compressed_file(self):
+        root = self.tmp / "codex-symlink"
+        folder = root / "2026" / "10" / "30"
+        folder.mkdir(parents=True)
+        plain = folder / self.plain.name
+        packed = Path(str(plain) + ".zst")
+        plain.symlink_to(self.tmp / "missing-target.jsonl")
+        shutil.copyfile(self.compressed, packed)
+        args = argparse.Namespace(source="codex", claude_root=[], codex_root=[str(root)])
+        coverage = sr.Counter()
+        found = sr.discover(args, datetime(2026, 10, 29, tzinfo=timezone.utc), datetime(2026, 10, 31, tzinfo=timezone.utc), coverage)
+        self.assertEqual([path for _, path in found], [packed])
+        self.assertEqual(len(list(sr.iter_jsonl(found[0][1], coverage))), 2)
+
+    def test_missing_plain_after_discovery_falls_back_to_compressed(self):
+        root = self.tmp / "codex-race"
+        folder = root / "2026" / "10" / "30"
+        folder.mkdir(parents=True)
+        plain = folder / self.plain.name
+        packed = Path(str(plain) + ".zst")
+        shutil.copyfile(self.plain, plain)
+        shutil.copyfile(self.compressed, packed)
+        args = argparse.Namespace(source="codex", claude_root=[], codex_root=[str(root)])
+        coverage = sr.Counter()
+        found = sr.discover(args, datetime(2026, 10, 29, tzinfo=timezone.utc), datetime(2026, 10, 31, tzinfo=timezone.utc), coverage)
+        plain.unlink()  # 模拟 discover 完成后 Codex 删除未压缩记录
+        session = sr.parse_codex_with_fallback(found[0][1], coverage)
+        self.assertEqual(session["events"][0].text, "真实压缩消息")
+        self.assertEqual(session["path"], str(packed))
 
     def test_both_decompressors_missing_records_gap_in_scan(self):
         coverage = sr.Counter(codex_zst_unread=1)

@@ -17,6 +17,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+try:
+    import compression.zstd as zstd
+except ImportError:
+    zstd = None
+
 WORK = "/Users/tester/work"
 # 假密钥运行时拼出来，仓库里不出现像真密钥的字符串
 FAKE_KEY = "sk-" + "proj-" + "Ab3Cd4" * 6
@@ -117,12 +122,14 @@ def build(root, with_zst=False):
             {"type": "event_msg", "timestamp": "2026-11-04T12:00:05.000Z", "payload": {"type": "user_message", "message": "压缩会话读取验证"}},
         ]
         plain_zst.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows_zst), encoding="utf-8")
-        binary = shutil.which("zstd") or ("/opt/homebrew/bin/zstd" if Path("/opt/homebrew/bin/zstd").is_file() else None)
-        if binary:
-            subprocess.run([binary, "-q", "-f", str(plain_zst), "-o", str(plain_zst) + ".zst"], check=True)
+        packed = Path(str(plain_zst) + ".zst")
+        if zstd is not None:
+            packed.write_bytes(zstd.compress(plain_zst.read_bytes()))
             plain_zst.unlink()
         else:
-            plain_zst.with_suffix(plain_zst.suffix + ".zst").write_bytes(b"")
+            binary = shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd") if Path(p).is_file()), None)
+            if binary:
+                subprocess.run([binary, "-q", "-f", str(plain_zst), "-o", str(packed)], check=True)
             plain_zst.unlink()
     for name, description in SKILLS.items():
         folder = root / "skills" / name
