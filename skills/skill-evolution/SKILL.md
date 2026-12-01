@@ -2,7 +2,7 @@
 name: skill-evolution
 description: 「skill 进化」：每周复盘一个时间窗口（默认上一个自然周）里常浩在 Claude Code 和 Codex 的全部会话，做两件事：一是找出反复出现、步骤多、容易出错、每次都要从头讲一遍的流程，判断该不该做成 skill、怎么做；二是看现有 skill 用下来的反馈（用了还被纠正、该触发没触发、每次都要补同一句、误触发、互相重叠），提怎么改。每条附会话出处，只出提案，不建 skill、不改 skill。用户说「看看最近哪些事该做成 skill」「skill 用得怎么样、该怎么迭代」「跑一下 skill 进化」，或每周定时复盘时使用。不适用：找 AI 该守的规则、踩过的坑、拍过板的决定（用 session-retro）；只看调用次数和去留（月度体检 monthly-health）；检查某个 skill 包合不合规（skill-governance-audit）；常浩已经点名要写某个 skill 时直接去写。
 metadata:
-  version: "1.0.1"
+  version: "1.1.0"
   governance:
     network: optional
     external-writes: none
@@ -33,7 +33,7 @@ metadata:
 
 ## 1. 定范围
 
-默认上一个完整的自然周（周一到周日）。用户说了别的时间用 `--start` / `--end`（结束日不含）或 `--days`。知道当前会话 ID 时用 `--exclude-session` 排除它。读不出就用默认值，不追问。
+默认上次复盘以来：`~/skill-evolution/` 下最新一个结果目录名里的结束日到今天（`--start <那个结束日>`）；没有上次的结果就用上一个完整的自然周（周一到周日）。用户说了别的时间用 `--start` / `--end`（结束日不含）或 `--days`。知道当前会话 ID 时用 `--exclude-session` 排除它。读不出就用默认值，不追问。
 
 ## 2. 取数
 
@@ -63,6 +63,7 @@ gh pr list -R Natsukashii1997/my-skills --state open --limit 50 --json number,ti
 2. **骨架稳吗？** 说得出它的输入、步骤、判断点、输出，而且各次走法大体一致。说不出来就是还没稳定。
 3. **值得吗？** 至少占一条：每次都要从头讲一遍背景；步骤在 3 步以上；出过错（对照 `retro/signals.md` 里同项目的纠正和连续失败）；一次要花很久。
 4. **该是 skill 吗？** 对照下表，不是 skill 的走「转交」，不硬提。
+5. **半年后还成立吗？** 只提半年后仍会用到、会改变以后做法的；会漂移的细节（某个版本号、某天的数字）不写进 skill 提案。
 
 | 这件事的特征 | 该做成 |
 |---|---|

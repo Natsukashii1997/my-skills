@@ -2,6 +2,15 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。还没过准入（闸 2），所以是 0.x。
 
+## 0.5.0 - 2026-12-01
+
+借鉴 poteto（Lauren Tan）pstack 的 reflect / automate-me（cursor/plugins，MIT）。常浩 2026-12-01 定「规则全部按推荐」（评估报告页「要你定的 · 二」第 24、25 条）。
+
+- 改动：默认时间窗口从「最近 7 天」改成「上次复盘以来」（没有上次的结果仍用 7 天）。
+- 新增：归纳提案前先筛：只提半年后仍成立、会改变以后做法的，会漂移的细节不写进规则。
+- 新增：「规则与记忆体检」一节：逐条过全局规则、项目 AGENTS.md 和记忆，按「不写下来会反复做错 + 频繁或后果严重」提修剪，可处理的少于 3 条提前结束；只出提案。借鉴 poteto pstack 的 brainmaxxing / meditate（MIT）。
+- 新增：evals 加一条体检用例。
+
 ## 0.4.0 - 2026-12-01
 
 Codex 压缩后的记录也能读（my-skills#145）。起因：Codex 会把约 8 天以前的记录压成 `rollout-*.jsonl.zst`，原来只认 `.jsonl`，复盘窗口往前超过一周多，Codex 的会话整段看不到，覆盖统计里也不报。
