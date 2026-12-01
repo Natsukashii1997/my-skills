@@ -2,7 +2,7 @@
 name: skill-evolution
 description: 「skill 进化」：每周复盘一个时间窗口（默认上一个自然周）里常浩在 Claude Code 和 Codex 的全部会话，做两件事：一是找出反复出现、步骤多、容易出错、每次都要从头讲一遍的流程，判断该不该做成 skill、怎么做；二是看现有 skill 用下来的反馈（用了还被纠正、该触发没触发、每次都要补同一句、误触发、互相重叠），提怎么改。每条附会话出处，只出提案，不建 skill、不改 skill。用户说「看看最近哪些事该做成 skill」「skill 用得怎么样、该怎么迭代」「跑一下 skill 进化」，或每周定时复盘时使用。不适用：找 AI 该守的规则、踩过的坑、拍过板的决定（用 session-retro）；只看调用次数和去留（月度体检 monthly-health）；检查某个 skill 包合不合规（skill-governance-audit）；常浩已经点名要写某个 skill 时直接去写。
 metadata:
-  version: "1.0.1"
+  version: "1.1.0"
   governance:
     network: optional
     external-writes: none
@@ -64,6 +64,8 @@ gh pr list -R Natsukashii1997/my-skills --state open --limit 50 --json number,ti
 3. **值得吗？** 至少占一条：每次都要从头讲一遍背景；步骤在 3 步以上；出过错（对照 `retro/signals.md` 里同项目的纠正和连续失败）；一次要花很久。
 4. **该是 skill 吗？** 对照下表，不是 skill 的走「转交」，不硬提。
 
+四问之外再筛一道：半年后还会做、做成了会改变以后的做法。只在这阵子成立的（某次迁移、某个临时项目）写「继续观察」。
+
 | 这件事的特征 | 该做成 |
 |---|---|
 | 步骤固定，但每次内容不同，要读上下文、要判断 | skill |
@@ -88,6 +90,8 @@ python3 "$REPO/skills/session-retro/scripts/session_retro.py" context <出处文
 
 ## 4. 看现有 skill 的使用反馈
 
+每个 skill 只看它上次修改以来的会话（`git -C <my-skills 主目录> log -1 --format=%cI -- skills/<名字>/`）：改之前的反馈多半已经修过；上次修改在窗口开始之前的，照窗口看。提改进只留半年后仍成立、会改变以后做法的；提交号、版本号、次数这类会漂移的细节写进依据，不写进建议原文。
+
 读 `sessions.md` 第二、三节和 `monthly-health.md`。找这五种问题：
 
 | 问题 | 怎么认 | 提什么 |
@@ -105,7 +109,7 @@ python3 "$REPO/skills/session-retro/scripts/session_retro.py" context <出处文
 
 ## 5. 写提案
 
-格式见 [references/proposal-format.md](references/proposal-format.md)，写之前先读。写到 `$OUT/提案.md`，然后：
+格式见 [references/proposal-format.md](references/proposal-format.md)，写之前先读。提案开头交代窗口：整体用的哪段时间；看现有 skill 的反馈时按每个 skill 上次修改以来，哪些 skill 查不到修改时间（比如不在 git 仓库里）因而照整体窗口看。写到 `$OUT/提案.md`，然后：
 
 ```sh
 python3 "$S" check "$OUT/提案.md" && chmod 600 "$OUT/提案.md"

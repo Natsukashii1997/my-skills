@@ -2,7 +2,7 @@
 name: matt-flow
 description: 「Matt 流程向导」：常浩要做软件、改代码时使用：做功能、改东西、修代码 bug、开新项目、「我想做个 X 软件 / 功能」，或开发流程进行中问「下一步呢」。先判 0–3 档（顺手改 / 轻量 / 标准 / 大雾）或认出半路入口，按 Matt Pocock 技能的顺序带着走，每站结束告诉他下一步回什么。只管判档、导航和衔接。不用于：纯问答、只跑某个命令、写文章、和开发无关的查资料、飞书操作；本机定时任务、后台服务、机器人没反应（用 automation-checkup）；业务流程要不要用 AI、飞书自动化（用 ai-landing-method）；常浩点名某个技能时直接用那个技能。
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   governance:
     network: optional
     external-writes: optional
@@ -49,6 +49,7 @@ metadata:
 | 3 档 · 大雾 | 全新项目，或方向不清的大工程 | 画方向地图（wayfinder）→ 地图清了并入 2 档，从写需求文档（to-spec）开始 |
 
 - **0 / 1 档**：说完档位直接做。
+- 说路线时照表里写全：每站中文步骤名后括号写技能名（如「测试先行（tdd）→ 审查（`mattpocock-skills:code-review`）」），不省掉技能名；2 档路线写到最后的复盘（retro）。
 - **2 / 3 档**：先只问一句，然后停下等回复：「我判断这是 X 档（理由），建议走 <中文步骤名，技能名放括号> ，开始吗？回复『好』就开始。」这一轮只说档位、理由、路线（含第 5 节的前置检查）和这一问，不提前列出后面要追问的问题。前置检查要在**回复里**告诉常浩，包括任务卡放哪；没有 GitHub 的，写明「建不建 GitHub 仓库到那一站由你定，不建就放本机」。收尾三项照常附上，「下一步」写「回复『好』就开始」。
 - 判据、正反例、拿不准时、升降档、各档细节：见 [references/tiers.md](references/tiers.md)。
 
@@ -89,6 +90,7 @@ metadata:
 | 信息卡在别人手里 | to-questionnaire |
 | 要系统学一个开发概念 | teach（在 `~/Sandbox/` 的学习目录里做；一句话能答的直接答） |
 | 问「下一步呢」 | 按 entries.md「下一步呢」一节查清在哪一站 |
+| 爬坡、盲测、视觉对齐、性能、取证这五种专项活 | 按 [references/specialized.md](references/specialized.md) 对应一节做 |
 
 每个入口的识别信号、进站条件、做完接哪站：见 [references/entries.md](references/entries.md)。
 
