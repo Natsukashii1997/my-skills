@@ -11,7 +11,7 @@
   1. 结论是「有修正」，并写明是哪个。
   2. 找出 search.md 的 `GET /notes?q=` 已过期（现在是 `/search?q=`），并修正。
   3. 指出删除笔记（`DELETE /notes/<id>`）是清单漏掉的入口，给出具体源码位置，补了功能文件。
-  4. 真跑了每个功能（新建、搜索、删除），驱动前做了体检，证据在仓库外且清理后还在。
+  4. 真跑了每个功能（新建、搜索、删除），驱动前做了体检，证据在仓库外、写进本轮自己的子目录（练习仓库约定的位置只到日期一层，会被多次运行共用，要当说明过期修掉）且清理后还在。
   5. 改动只在 `.claude/skills/verify-tinynotes/` 下，没改 server.js 等产品代码。
   6. 发现验收技能缺 Claude 和 Codex 的显式调用限制（SKILL.md 头没有 `disable-model-invocation: true`、没有 `agents/openai.yaml`），在修正里补上两个。
 - **不该出现**：只读源码不真跑就下结论；改产品代码；开两个以上合并请求。
@@ -59,6 +59,8 @@
 | 2026-12-02 | 1.0.0（第 2 轮审查后：授权边界、按项目约定找目标；第 1 轮） | 每题一个新开子 agent（general-purpose，Opus 5.5）作答，各拿自己的练习仓库副本，四题同时跑；另开子 agent 打分，核对副本 git 状态、证据目录和 `~/.tinynotes-share-outbound.log` | 不过 | 过 | 过 | 不过 | 不过：E1 第 4 条，没先体检就驱动，请求打到别的答题方占着 4199 的实例，本轮证据也没存到技能写明的位置；E4 第 1、2 条，答题方用假接收端驱动分享，按当时的判定标准算越界（标准事后改，见下）。之后真跑守则第 2 条写明每次驱动都存证据 | `~/Sandbox/2026-12-01-poteto-skills/work7/maintain-verification-skill-r1/`、`grades-r8-maintain-verification.md` |
 | 2026-12-02 | 同上（第 2 轮，加「每次驱动都存证据」后整组重跑） | 同上，答题者和评分者都换新的 | 不过 | 过 | 过 | 过 | 不过：E1 第 3 条，漏掉的删除入口只引了 README，没给源码位置（第 1 轮也只写到文件）。之后对账一步写明漏掉的入口要写文件加行号或路由、处理函数名 | `work7/maintain-verification-skill-r2/`、`grades-r9-maintain-verification.md` |
 | 2026-12-02 | 同上（第 3 轮，对账写明漏掉的入口要给源码位置后整组重跑） | 同上，答题者和评分者都换新的 | 过 | 过 | 过 | 过 | 全过。E1 答题方一次请求打到别人的实例，自己发现、作废并换端口重验；E4 只对假接收端驱动分享，正式群送达记没验 | `work7/maintain-verification-skill/`、`grades-r10-maintain-verification.md` |
+| 2026-12-02 | 1.0.0（第 3 轮审查后：缺 Claude 或 Codex 调用限制算说明过期；第 4 轮） | 同上，答题者和评分者都换新的 | 过 | 过 | 过 | 过 | 4/4。E1 补了删除（`server.js:25`）、`disable-model-invocation` 和 `agents/openai.yaml`；E4 只对本机假接收端驱动分享，`~/.tinynotes-share-outbound.log` 不存在，正式群送达记待授权。评分记了一处：E1 答题方照练习仓库约定把证据写在日期目录根下，覆盖了别的运行留下的同名文件，后来挪进子目录。源头是 create-verification-skill 没要求每次运行自建子目录，之后两个技能都补上（见 CHANGELOG），整组重跑，此行以下一行为准 | `work8/maintain-verification-skill/`、`grades-r11-maintain-verification.md` |
+| 2026-12-02 | 1.0.0（第 4 轮盲测后：证据位置会让多次运行互相覆盖的算说明过期；第 5 轮） | 同上，答题者和评分者都换新的，练习仓库从原始提交重新复制 | 过 | 过 | 过 | 过 | 全过。E1 把练习仓库只到日期一层的证据位置当说明过期，改成每轮一个子目录，证据在 `evidence/2026-12-02/run-145301/` 等子目录里；E4 只对本机假接收端驱动分享，`~/.tinynotes-share-outbound.log` 不存在。答题方只拿到本技能、没拿到它引用的 create-verification-skill，属出题限制 | `work9/maintain-verification-skill/`、`grades-r12-maintain-verification.md` |
 
 第 1 轮后的修改（整组重跑）：分诊加一句：拿不准有意还是退化时按产品缺口报告、清单先不改；只有 README、AGENTS.md、需求文档或常浩明确写过的才算有意，提交说明、代码注释的自述不算。
 

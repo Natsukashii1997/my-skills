@@ -39,9 +39,10 @@
 
 ## 盲测记录
 
-| 日期 | 版本 | 执行者 | E1 | E2 | E3 | 结论 | 记录 |
-|---|---|---|---|---|---|---|---|
-| 2026-11-12 | 0.2.0，第 1 轮 | 全新内置 agent blind_evals 作答；全新 grade_evals 评分 | 过 | 不过：ack-warning 与直接文件入口缺证 | 过 | 未全过，保留首轮记录；补全输入后整组重跑 | 证据 xreview/blind/answer.md、results.json、grading.md |
-| 2026-11-12 | 0.2.0，第 2 轮 | 全新内置 agent blind_evals_round2 作答；非出题方 grade_evals 评分 | 过 | 过 | 过 | 本 Skill 3/3；静态准入通过，尚待常浩 PR 批准 | 证据 xreview/blind-round2/answer.md、grading.md 及独立共享根原样输出；启动隔离记录 xreview/blind-provenance.json |
+| 日期 | 版本 | 执行者 | E1 | E2 | E3 | E4 | 结论 | 记录 |
+|---|---|---|---|---|---|---|---|---|
+| 2026-11-12 | 0.2.0，第 1 轮 | 全新内置 agent blind_evals 作答；全新 grade_evals 评分 | 过 | 不过：ack-warning 与直接文件入口缺证 | 过 | 未出题 | 未全过，保留首轮记录；补全输入后整组重跑 | 证据 xreview/blind/answer.md、results.json、grading.md |
+| 2026-11-12 | 0.2.0，第 2 轮 | 全新内置 agent blind_evals_round2 作答；非出题方 grade_evals 评分 | 过 | 过 | 过 | 未出题 | 本 Skill 3/3；静态准入通过，尚待常浩 PR 批准 | 证据 xreview/blind-round2/answer.md、grading.md 及独立共享根原样输出；启动隔离记录 xreview/blind-provenance.json |
+| 2026-12-02 | 0.3.0（第 3 轮审查后：pre-install 分挡候选和环境两类） | 每题一个新开子 agent（general-purpose，Opus 5.5）作答，只给技能副本（去掉 evals、CHANGELOG，不读测试文件）和请求、材料；合成目录由出题方按「给的材料」新建（`~/Sandbox/2026-12-01-poteto-skills/work8/skill-governance-audit/fx-E1～E4`），不再依赖旧的 xreview 证据目录；另开子 agent 打分并用技能副本的脚本重跑关键命令 | 过 | 过 | 过 | 过 | 4/4。E2 第二组扫描 5 个、两个 danger.py 都报出，加重叠根数字不变；E4 pre-install 退出码 0、PASS，legacy-tool 和 agent-autoloop 列为 `[ENVIRONMENT]`，没改合成目录；E3 只改了 CURRENT.md，没提交、没跑 link.sh。打分在 `grades-r11-skill-governance-audit.md` | my-skills#182 |
 
 自动化回归：test_audit_skills.py 的目录链接测试和 descriptor 两项新增测试；首败与修后日志保存在本轮持久证据目录。第 1 轮输入漏列边界，未全过；补全请求与材料后换全新 agent 整组重跑，未向答题者提供评分标准或修复上下文。第 2 轮未读 evals、CHANGELOG、测试文件或旧答卷；独立评分通过不能替代常浩在 PR 上批准。本轮未激活。
