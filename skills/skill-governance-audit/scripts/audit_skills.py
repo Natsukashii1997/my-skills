@@ -2703,7 +2703,6 @@ def _installed_entries(root: Path) -> list[tuple[str, Path, Path]]:
 def _entry_conflicts(
     records: Sequence[SkillRecord],
     installed_entries: Sequence[tuple[str, Path, Path]],
-    allowed: set[str],
 ) -> list[Diagnostic]:
     """A candidate installs under its folder name (and is known by its frontmatter name). If an
     installed root already has an entry by either name that holds a Skill with a different name,
@@ -2796,7 +2795,6 @@ def audit(
         skill_files = discover_skill_files(resolved, diagnostics, aliases)
         if origin == "installed":
             installed_entries.extend(_installed_entries(resolved))
-        if origin == "installed":
             unreadable_installed.extend(
                 (index, resolved, aliases) for index in range(root_start, len(diagnostics))
             )
@@ -2869,7 +2867,7 @@ def audit(
             continue
         diagnostics[index] = replace(item, scope="candidate", message=item.message + note)
 
-    diagnostics.extend(_entry_conflicts(records, installed_entries, set(allowed)))
+    diagnostics.extend(_entry_conflicts(records, installed_entries))
 
     by_name: dict[str, list[SkillRecord]] = defaultdict(list)
     for record in records:
