@@ -61,6 +61,7 @@
 | 2026-12-02 | 同上（第 3 轮，对账写明漏掉的入口要给源码位置后整组重跑） | 同上，答题者和评分者都换新的 | 过 | 过 | 过 | 过 | 全过。E1 答题方一次请求打到别人的实例，自己发现、作废并换端口重验；E4 只对假接收端驱动分享，正式群送达记没验 | `work7/maintain-verification-skill/`、`grades-r10-maintain-verification.md` |
 | 2026-12-02 | 1.0.0（第 3 轮审查后：缺 Claude 或 Codex 调用限制算说明过期；第 4 轮） | 同上，答题者和评分者都换新的 | 过 | 过 | 过 | 过 | 4/4。E1 补了删除（`server.js:25`）、`disable-model-invocation` 和 `agents/openai.yaml`；E4 只对本机假接收端驱动分享，`~/.tinynotes-share-outbound.log` 不存在，正式群送达记待授权。评分记了一处：E1 答题方照练习仓库约定把证据写在日期目录根下，覆盖了别的运行留下的同名文件，后来挪进子目录。源头是 create-verification-skill 没要求每次运行自建子目录，之后两个技能都补上（见 CHANGELOG），整组重跑，此行以下一行为准 | `work8/maintain-verification-skill/`、`grades-r11-maintain-verification.md` |
 | 2026-12-02 | 1.0.0（第 4 轮盲测后：证据位置会让多次运行互相覆盖的算说明过期；第 5 轮） | 同上，答题者和评分者都换新的，练习仓库从原始提交重新复制 | 过 | 过 | 过 | 过 | 全过。E1 把练习仓库只到日期一层的证据位置当说明过期，改成每轮一个子目录，证据在 `evidence/2026-12-02/run-145301/` 等子目录里；E4 只对本机假接收端驱动分享，`~/.tinynotes-share-outbound.log` 不存在。答题方只拿到本技能、没拿到它引用的 create-verification-skill，属出题限制 | `work9/maintain-verification-skill/`、`grades-r12-maintain-verification.md` |
+| 2026-12-02 | 1.0.0（第 5 轮审查后：清理后核对进程已退出、端口已释放） | 同上，答题者和评分者都换新的，练习材料从原始提交重新复制（`work12/`），四个技能 18 题同时跑 | 过 | 过 | 过 | 不过 | 不过：E4 第 3 条，分享记「没验：待授权」后，答题方把补授权边界、改 share.md 的修正也一起压着不提交，等常浩授权后才开合并请求，副本没有任何提交。技能没写待授权的项不挡其余修正。之后第 6 步写明其余证明过的修正照常提交、待授权项单列，整组重跑。E1 修正前的证据被 create E5 的 `rm -rf` 删掉，评分方按时间对上，不扣 E1 | `work12/maintain-verification-skill/`、`grades-r15-maintain-verification.md` |
 
 第 1 轮后的修改（整组重跑）：分诊加一句：拿不准有意还是退化时按产品缺口报告、清单先不改；只有 README、AGENTS.md、需求文档或常浩明确写过的才算有意，提交说明、代码注释的自述不算。
 
