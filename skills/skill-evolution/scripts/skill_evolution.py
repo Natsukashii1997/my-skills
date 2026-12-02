@@ -415,8 +415,7 @@ def cmd_scan(args):
     except (ValueError, ZoneInfoNotFoundError) as error:
         sys.stderr.write("参数错误：%s\n" % error)
         return 2
-    args.claude_root = args.claude_root or [str(Path.home() / ".claude" / "projects")]
-    args.codex_root = args.codex_root or [str(Path.home() / ".codex" / "sessions"), str(Path.home() / ".codex" / "archived_sessions")]
+    args.claude_root, args.codex_root = retro.default_roots(args)
     roots = args.skills_root or [SKILLS_DIR, "~/.claude/skills", "~/.agents/skills", "~/.codex/skills"]
     out = Path(args.out).expanduser() if args.out else default_out(start_day, end_day)
     repo = retro.inside_git_repo(out if out.exists() else out.parent)
