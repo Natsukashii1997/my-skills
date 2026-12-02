@@ -253,6 +253,41 @@ class AuditBehaviorTests(unittest.TestCase):
         rejected = [item for item in result.diagnostics if item.code == "CANDIDATE_IS_INSTALLED"]
         self.assertEqual([item.scope for item in rejected], ["candidate"])
 
+    def test_installed_entry_name_holding_another_skill_blocks_candidate(self) -> None:
+        # MS182-P1-06 (round 6): the install entry ‘bounded-helper’ is already taken by a link to a
+        # Skill named ‘legacy-tool’. Frontmatter names differ, so only the entry name shows the clash.
+        source = write_skill(self.base / "source", "legacy-tool")
+        (self.installed / "bounded-helper").symlink_to(source, target_is_directory=True)
+        write_skill(self.candidate, "bounded-helper")
+        for allow in ((), ("bounded-helper",)):
+            result = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+                allow_replace=allow,
+            )
+            self.assertFalse(result.passed, allow)
+            clash = [item for item in result.diagnostics if item.code == "INSTALLED_ENTRY_CONFLICT"]
+            self.assertEqual([item.scope for item in clash], ["candidate"], allow)
+            self.assertIn("legacy-tool", clash[0].message)
+
+    def test_installed_folder_holding_another_skill_blocks_candidate(self) -> None:
+        write_skill(self.installed, "legacy-tool", folder="bounded-helper")
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit("pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,))
+        self.assertFalse(result.passed)
+        self.assertIn("INSTALLED_ENTRY_CONFLICT", self.codes(result))
+
+    def test_replacing_a_linked_skill_under_its_own_name_is_not_an_entry_conflict(self) -> None:
+        source = write_skill(self.base / "source", "bounded-helper")
+        (self.installed / "bounded-helper").symlink_to(source, target_is_directory=True)
+        (self.installed / "helper-alias").symlink_to(source, target_is_directory=True)
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+            allow_replace=("bounded-helper",),
+        )
+        self.assertNotIn("INSTALLED_ENTRY_CONFLICT", self.codes(result))
+        self.assertTrue(result.passed, [(i.code, i.message) for i in result.diagnostics if i.severity == "error"])
+
     def test_linked_installed_skill_is_scanned_and_blocks_duplicate(self) -> None:
         source = write_skill(self.base / "source", "linked-demo")
         (source / "danger.py").write_text("import os\nos.unlink(user_path)\n", encoding="utf-8")

@@ -2681,6 +2681,69 @@ def _installed_entry_names(
     return names or None
 
 
+def _installed_entries(root: Path) -> list[tuple[str, Path, Path]]:
+    """List (entry name, entry path, resolved directory) for each directory entry directly under an
+    installed root. Unreadable or broken entries are skipped here; discovery already reports them."""
+    entries: list[tuple[str, Path, Path]] = []
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        return entries
+    for entry in children:
+        if _is_skipped(Path(entry.name) / "SKILL.md"):
+            continue
+        try:
+            if entry.is_dir():
+                entries.append((entry.name, entry, entry.resolve(strict=True)))
+        except (OSError, RuntimeError):
+            continue
+    return entries
+
+
+def _entry_conflicts(
+    records: Sequence[SkillRecord],
+    installed_entries: Sequence[tuple[str, Path, Path]],
+    allowed: set[str],
+) -> list[Diagnostic]:
+    """A candidate installs under its folder name (and is known by its frontmatter name). If an
+    installed root already has an entry by either name that holds a Skill with a different name,
+    installing would take over that entry even though no frontmatter names clash. --allow-replace
+    only covers replacing a Skill installed under its own name, so it does not excuse this."""
+    installed = [record for record in records if record.origin == "installed"]
+    conflicts: list[Diagnostic] = []
+    for record in records:
+        if record.origin != "candidate":
+            continue
+        names = {value for value in (record.name, record.skill_dir.name) if value}
+        for entry_name, entry_path, target in installed_entries:
+            if entry_name not in names:
+                continue
+            owners = sorted(
+                {
+                    item.name or item.skill_dir.name
+                    for item in installed
+                    if item.skill_dir == target or target in item.skill_dir.parents
+                }
+            )
+            if names.intersection(owners):
+                continue  # The entry holds this very Skill: DUPLICATE_SKILL_NAME / --allow-replace decide.
+            held = ", ".join(f"‘{owner}’" for owner in owners) or "no readable Skill"
+            conflicts.append(
+                Diagnostic(
+                    "error",
+                    "INSTALLED_ENTRY_CONFLICT",
+                    f"Install entry ‘{entry_name}’ already exists in {entry_path.parent} and holds "
+                    f"{held} ({target}); installing ‘{record.name or record.skill_dir.name}’ there would "
+                    "take it over. --allow-replace does not cover a different Skill; rename the "
+                    "candidate or move that entry first.",
+                    str(entry_path),
+                    record.name or None,
+                    scope="candidate",
+                )
+            )
+    return conflicts
+
+
 def audit(
     mode: str,
     candidate_roots: Sequence[Path] = (),
@@ -2706,6 +2769,9 @@ def audit(
     # Each keeps the installed root and its link aliases so the finding can be traced back to
     # the entry name it is installed under.
     unreadable_installed: list[tuple[int, Path, dict[Path, set[str]]]] = []
+    # Every directory entry under an installed root (folder or link), by the name it is installed
+    # under, with what it resolves to: a candidate cannot take an entry another Skill already holds.
+    installed_entries: list[tuple[str, Path, Path]] = []
     for root, origin in root_specs:
         resolved = _entry_identity(root)
         if not resolved.exists():
@@ -2722,6 +2788,8 @@ def audit(
         root_start = len(diagnostics)
         aliases: dict[Path, set[str]] = {}
         skill_files = discover_skill_files(resolved, diagnostics, aliases)
+        if origin == "installed":
+            installed_entries.extend(_installed_entries(resolved))
         if origin == "installed":
             unreadable_installed.extend(
                 (index, resolved, aliases) for index in range(root_start, len(diagnostics))
@@ -2794,6 +2862,8 @@ def audit(
         else:
             continue
         diagnostics[index] = replace(item, scope="candidate", message=item.message + note)
+
+    diagnostics.extend(_entry_conflicts(records, installed_entries, set(allowed)))
 
     by_name: dict[str, list[SkillRecord]] = defaultdict(list)
     for record in records:
