@@ -54,7 +54,7 @@ Run:
 python3 scripts/audit_skills.py post-install --format text
 ```
 
-Use `--format json` when another validator will consume the result. Use repeatable `--root <directory>` or `--installed-root <directory>` arguments only when the active roots differ from the defaults. If reviewed warnings remain, rerun with repeatable `--ack-warning <exact-code>`; an unacknowledged warning keeps the result and exit status at `FAIL` / `1`.
+Use `--format json` when another validator will consume the result. Use repeatable `--root <directory>` arguments only when the active roots differ from the defaults (post-install takes `--root`; `--installed-root` belongs to pre-install). If reviewed warnings remain, rerun with repeatable `--ack-warning <exact-code>`; an unacknowledged warning keeps the result and exit status at `FAIL` / `1`.
 
 Post-install repeats the structural checks and scans supported executable source for high-signal Node `fs`, Deno, and PowerShell deletion calls. It treats a simple same-source create-then-delete sequence for one file or directory as bounded cleanup; this is only a narrow noise-reduction heuristic, not proof that the path or surrounding behavior is safe. The fuller dependency, network, external-write, credential, secret, Python, and shell inventory remains a pre-install gate.
 

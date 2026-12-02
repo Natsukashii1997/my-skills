@@ -2715,9 +2715,15 @@ def _entry_conflicts(
         if record.origin != "candidate":
             continue
         names = {value for value in (record.name, record.skill_dir.name) if value}
+        try:
+            candidate_dir = record.skill_dir.resolve(strict=True)
+        except OSError:
+            candidate_dir = record.skill_dir
         for entry_name, entry_path, target in installed_entries:
             if entry_name not in names:
                 continue
+            if candidate_dir == target:
+                continue  # The candidate is this entry's own content: CANDIDATE_IS_INSTALLED reports it.
             owners = sorted(
                 {
                     item.name or item.skill_dir.name

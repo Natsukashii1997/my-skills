@@ -269,6 +269,22 @@ class AuditBehaviorTests(unittest.TestCase):
             self.assertEqual([item.scope for item in clash], ["candidate"], allow)
             self.assertIn("legacy-tool", clash[0].message)
 
+    def test_candidate_that_is_the_entry_itself_is_not_also_an_entry_conflict(self) -> None:
+        # Blind test r19 E2: auditing the installed entry's own SKILL.md (here a link to a clean
+        # descriptor) is CANDIDATE_IS_INSTALLED; the entry is not held by "another" Skill.
+        source = write_skill(self.base / "source", "linked-demo")
+        clean = write_skill(self.base / "clean", "linked-demo")
+        (source / "SKILL.md").unlink()
+        (source / "SKILL.md").symlink_to(clean / "SKILL.md")
+        (self.installed / "linked-demo").symlink_to(source, target_is_directory=True)
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.installed / "linked-demo" / "SKILL.md",),
+            installed_roots=(self.installed,),
+        )
+        self.assertFalse(result.passed)
+        self.assertIn("CANDIDATE_IS_INSTALLED", self.codes(result))
+        self.assertNotIn("INSTALLED_ENTRY_CONFLICT", self.codes(result))
+
     def test_installed_folder_holding_another_skill_blocks_candidate(self) -> None:
         write_skill(self.installed, "legacy-tool", folder="bounded-helper")
         write_skill(self.candidate, "bounded-helper")
