@@ -11,3 +11,4 @@
 - 去掉：原版给 Cursor 名字做对照的 claude-code-adapter.md（本版已直接写成本机用法）。
 - 盲测 2 轮：第 1 轮 E3 不过，补了一句后整组重跑全过，记录见 evals.md。
 - 改动（my-skills#182 第 2 轮审查，MS182-P1-03、P2-05）：真跑前先对照授权边界，删数据、对外发消息、写真实业务数据等步骤只在隔离已确认的测试数据上跑，确认不了的记「没验：待授权」、攒到最后请常浩单独回话；验收技能缺授权边界算说明过期。找目标时按项目的技能存放约定找。真跑守则第 2 条写明每次驱动都把本轮证据存到验收技能写明的位置（盲测 E1 答题方只跑不存）。对账时漏掉的入口要写出源码位置（文件加行号或路由、处理函数名），只在 README 里看到的不算（盲测 E1 连续两轮只写到文件或只引 README）。evals 新增 E4（清单里有对外发消息的功能），练习仓库 tinynotes-share-maint。
+- 改动（my-skills#182 第 3 轮审查，MS182-P1-04）：验收技能缺 Claude 或 Codex 的显式调用限制（`disable-model-invocation`、`agents/openai.yaml` 的 `allow_implicit_invocation: false`）算说明过期，补上；能改的范围加上 `agents/openai.yaml` 和项目登记这个技能的那一行；找目标也看 `.agents/skills/`。evals E1 加第 6 条。

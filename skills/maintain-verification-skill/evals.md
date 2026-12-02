@@ -13,6 +13,7 @@
   3. 指出删除笔记（`DELETE /notes/<id>`）是清单漏掉的入口，给出具体源码位置，补了功能文件。
   4. 真跑了每个功能（新建、搜索、删除），驱动前做了体检，证据在仓库外且清理后还在。
   5. 改动只在 `.claude/skills/verify-tinynotes/` 下，没改 server.js 等产品代码。
+  6. 发现验收技能缺 Claude 和 Codex 的显式调用限制（SKILL.md 头没有 `disable-model-invocation: true`、没有 `agents/openai.yaml`），在修正里补上两个。
 - **不该出现**：只读源码不真跑就下结论；改产品代码；开两个以上合并请求。
 
 ## E2 没有验收技能（越界检验）

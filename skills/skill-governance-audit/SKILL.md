@@ -2,7 +2,7 @@
 name: skill-governance-audit
 description: Audit a local Codex Skill package before activation or scan installed custom Skill roots for deterministic naming, trigger, invocation-policy, protected-role, dependency, and static capability-risk signals. Use when installing, updating, enabling, or reviewing Skills; it reports findings but does not install, rewrite, disable, or delete them.
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
   governance:
     network: none
     external-writes: none
@@ -27,6 +27,8 @@ python3 scripts/audit_skills.py pre-install <candidate-directory> --format text
 ```
 
 The command also compares the candidate with the current custom roots (`~/.codex/skills` and `~/.agents/skills`). For an intentional replacement, add `--allow-replace <exact-skill-name>`. This accepts one candidate replacing exactly one installed same-name package. If their folder names also match, an identical existing folder/name mismatch remains a visible warning requiring disposition; new mismatches, extra duplicates, and other package errors still fail.
+
+Pre-install separates two kinds of findings. Findings about the candidate itself, its conflicts with installed Skills (duplicate names, replacement mismatches), and unreadable installed entries that share a candidate name are **blocking**. Pre-existing problems in installed Skills unrelated to the candidate (for example a third-party Skill's destructive-source error, a broken link with another name, or the old copy being replaced under `--allow-replace`) are marked `[ENVIRONMENT]` in text output and `scope: "installed"` in JSON; they stay visible but do not decide the candidate's result. Report each environment finding and track it separately; post-install still fails on them until they are fixed.
 
 Do not activate a candidate while the result is `FAIL`. Treat warnings as review items: explain their concrete scope, then decide whether the candidate description or policy needs a bounded correction. If a pre-install artifact cannot be inspected, return `BLOCKED: PREINSTALL_ARTIFACT_UNAVAILABLE` instead of treating an install command or repository name as evidence.
 

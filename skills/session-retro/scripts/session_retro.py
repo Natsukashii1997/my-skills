@@ -1256,7 +1256,64 @@ def write_private(path, text):
 
 # ---------------------------------------------------------------- 命令行
 
+RETRO_DIR_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})(.*)$")
+
+
+def project_suffix(projects):
+    return ("_" + re.sub(r"[^\w\-]+", "-", "-".join(projects))) if projects else ""
+
+
+def find_last_retro(retro_dir, suffix=""):
+    """找上一次有效的复盘输出目录，返回 (开始日, 结束日, 覆盖状态, 目录) 或 None。
+
+    只认 signals.json 能读、带 coverage_status、旁边有 signals.md 的目录：扫描失败留下的空目录、
+    写了一半的目录不算，不能把复盘窗口往前推。目录名的后缀要和这次的项目后缀一致（可带 -2、-3 编号）；
+    手工改过名的目录（如 baseline-…、…-split-…）不认。
+    """
+    retro_dir = Path(retro_dir)
+    if not retro_dir.is_dir():
+        return None
+    allowed = re.compile("^" + re.escape(suffix) + r"(?:-\d+)?$")
+    best = None
+    for entry in retro_dir.iterdir():
+        match = RETRO_DIR_PATTERN.match(entry.name)
+        if not match or not entry.is_dir() or not allowed.match(match.group(3)):
+            continue
+        try:
+            start_day = date.fromisoformat(match.group(1))
+            end_day = date.fromisoformat(match.group(2))
+            with open(str(entry / "signals.json"), encoding="utf-8") as handle:
+                status = json.load(handle).get("coverage_status")
+        except (ValueError, OSError):
+            continue
+        if not status or not (entry / "signals.md").is_file():
+            continue
+        key = (end_day, start_day, entry.stat().st_mtime)
+        if best is None or key > best[0]:
+            best = (key, (start_day, end_day, status, entry))
+    return best[1] if best else None
+
+
+def since_last_start(retro_dir, suffix, today):
+    """「上次复盘以来」的开始日和一句说明。上次有缺口（partial）就把那一段重扫一遍。"""
+    last = find_last_retro(retro_dir, suffix)
+    if last is None:
+        return today - timedelta(days=6), "没有找到有效的上次复盘，用最近 7 天"
+    start_day, end_day, status, entry = last
+    if (today - end_day).days > 30:
+        return today - timedelta(days=6), "上次复盘（%s）距今超过 30 天，用最近 7 天" % entry.name
+    if status != "complete_for_found_files":
+        return start_day, "上次复盘（%s）覆盖有缺口（%s），从它的开始日重扫" % (entry.name, status)
+    return end_day, "从上次复盘（%s）的结束日开始" % entry.name
+
+
 def resolve_window(args, zone):
+    if getattr(args, "since_last", False) and not args.start:
+        today = datetime.now(zone).date()
+        start_day, reason = since_last_start(
+            Path.home() / "session-retro", project_suffix(args.project), today)
+        sys.stderr.write("窗口：%s\n" % reason)
+        args.start = start_day.isoformat()
     if args.start:
         start_day = date.fromisoformat(args.start)
         end_day = date.fromisoformat(args.end) if args.end else datetime.now(zone).date() + timedelta(days=1)
@@ -1306,7 +1363,7 @@ def cmd_scan(args):
         out = Path(args.out).expanduser()
         check = out.parent if not out.exists() else out
     else:
-        suffix = ("_" + re.sub(r"[^\w\-]+", "-", "-".join(args.project))) if args.project else ""
+        suffix = project_suffix(args.project)
         base = Path.home() / "session-retro" / ("%s_%s%s" % (start_day.isoformat(), end_day.isoformat(), suffix))
         check = base.parent
     # 先查仓库再建目录：拒绝写入时什么都没建，不用回头删
@@ -1541,6 +1598,9 @@ def build_parser():
     scan.add_argument("--days", type=int, default=7, help="最近几天（含今天），默认 7")
     scan.add_argument("--start", help="开始日期 YYYY-MM-DD（含），与 --days 二选一")
     scan.add_argument("--end", help="结束日期 YYYY-MM-DD（不含），默认明天")
+    scan.add_argument("--since-last", action="store_true",
+                      help="从上次有效复盘以来：取 ~/session-retro/ 下最近一个有完整结果的输出目录的结束日；"
+                           "上次有缺口就从它的开始日重扫；没有或超过 30 天用最近 7 天。与 --start 同时给时以 --start 为准")
     scan.add_argument("--timezone", default="Asia/Shanghai", help="IANA 时区，默认 Asia/Shanghai")
     scan.add_argument("--source", choices=("all", "claude", "codex"), default="all")
     scan.add_argument("--project", action="append", help="只看工作目录包含这段文字的会话，可重复，不区分大小写")

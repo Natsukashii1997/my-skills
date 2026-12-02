@@ -83,6 +83,89 @@ class AuditBehaviorTests(unittest.TestCase):
         self.assertTrue(result.passed)
         self.assertEqual(result.error_count, 0)
 
+    def test_unrelated_installed_error_is_environment_not_blocking_pre_install(self) -> None:
+        # my-skills#182 / #188: a pre-existing error in an unrelated installed Skill must not
+        # block every candidate; it stays visible and post-install still fails on it.
+        legacy = write_skill(self.installed, "legacy-tool")
+        (legacy / "danger.py").write_text("import os\nos.unlink(user_path)\n", encoding="utf-8")
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        self.assertTrue(result.passed)
+        self.assertEqual(result.blocking_error_count, 0)
+        self.assertGreaterEqual(result.environment_error_count, 1)
+        environment = [item for item in result.diagnostics if item.scope == "installed"]
+        self.assertIn("RISK_SIGNAL_DESTRUCTIVE_ACTION", {item.code for item in environment})
+        text = AUDIT.render_text(result)
+        self.assertIn("[ENVIRONMENT]", text)
+        self.assertTrue(text.startswith("PASS"))
+        payload = result.as_json()
+        self.assertEqual(payload["summary"]["blocking_errors"], 0)
+        self.assertGreaterEqual(payload["summary"]["environment_errors"], 1)
+        post = AUDIT.audit("post-install", installed_roots=(self.installed,))
+        self.assertFalse(post.passed)
+        self.assertNotIn("[ENVIRONMENT]", AUDIT.render_text(post))
+
+    def test_candidate_error_still_blocks_with_environment_errors_present(self) -> None:
+        legacy = write_skill(self.installed, "legacy-tool")
+        (legacy / "danger.py").write_text("import os\nos.unlink(user_path)\n", encoding="utf-8")
+        candidate = write_skill(self.candidate, "bounded-helper")
+        (candidate / "danger.py").write_text("import os\nos.unlink(user_path)\n", encoding="utf-8")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        self.assertFalse(result.passed)
+        self.assertGreaterEqual(result.blocking_error_count, 1)
+
+    def test_replaced_installed_version_errors_do_not_block_its_replacement(self) -> None:
+        old = write_skill(self.installed, "bounded-helper")
+        (old / "danger.py").write_text("import os\nos.unlink(user_path)\n", encoding="utf-8")
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+            allow_replace=("bounded-helper",),
+        )
+        self.assertTrue(result.passed)
+        without_replace = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        self.assertFalse(without_replace.passed)
+        self.assertIn("DUPLICATE_SKILL_NAME", self.codes(without_replace))
+
+    def test_unreadable_installed_entry_blocks_only_when_it_shares_a_candidate_name(self) -> None:
+        (self.installed / "agent-autoloop").symlink_to(self.base / "missing-target")
+        write_skill(self.candidate, "bounded-helper")
+        unrelated = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        broken = [item for item in unrelated.diagnostics if "agent-autoloop" in item.path]
+        self.assertTrue(broken)
+        self.assertTrue(all(item.scope == "installed" for item in broken))
+        self.assertEqual(unrelated.blocking_error_count, 0)
+        (self.installed / "bounded-helper").symlink_to(self.base / "also-missing")
+        conflicting = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        self.assertFalse(conflicting.passed)
+        self.assertTrue(
+            any(
+                item.scope == "candidate" and "bounded-helper" in item.path
+                for item in conflicting.diagnostics
+            )
+        )
+
+    def test_duplicate_between_two_installed_skills_is_environment(self) -> None:
+        write_skill(self.installed, "twin", folder="twin-a")
+        write_skill(self.installed, "twin", folder="twin-b")
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        duplicate = [item for item in result.diagnostics if item.code == "DUPLICATE_SKILL_NAME"]
+        self.assertEqual([item.scope for item in duplicate], ["installed"])
+        self.assertEqual(result.blocking_error_count, 0)
+
     def test_linked_installed_skill_is_scanned_and_blocks_duplicate(self) -> None:
         source = write_skill(self.base / "source", "linked-demo")
         (source / "danger.py").write_text("import os\nos.unlink(user_path)\n", encoding="utf-8")

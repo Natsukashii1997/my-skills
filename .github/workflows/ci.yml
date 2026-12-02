@@ -18,3 +18,18 @@ jobs:
         with:
           node-version: 24
       - run: node --test tests/*.test.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -m pip install --quiet pyyaml
+      # 带 Python 脚本、在 Linux 上能跑的技能测试（my-skills#182 审查 MS182-P2-07）；
+      # 依赖 macOS（launchd、plist、本机应用）的技能不在这里，改它们时本机跑全量。
+      - name: Python skill tests
+        run: |
+          set -e
+          for d in decision-inbox session-retro skill-evolution; do
+            echo "== $d"
+            python -B -m unittest discover -s "skills/$d/tests"
+          done
+          echo "== skill-governance-audit"
+          python -B -m unittest discover -s skills/skill-governance-audit/scripts -p 'test_*.py'

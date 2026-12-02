@@ -13,7 +13,7 @@ import stat
 import sys
 import tokenize
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -311,6 +311,10 @@ class Diagnostic:
     path: str
     skill: str | None = None
     line: int | None = None
+    # candidate: about the package being admitted (or its conflicts with installed Skills).
+    # installed: a pre-existing problem in an installed root that is unrelated to the candidate.
+    # Pre-install blocks only on non-installed findings; post-install blocks on everything.
+    scope: str = "candidate"
 
 
 @dataclass(frozen=True)
@@ -343,9 +347,20 @@ class AuditResult:
     diagnostics: list[Diagnostic]
     warning_acknowledgements: tuple[str, ...] = ()
 
+    def _blocks(self, item: Diagnostic) -> bool:
+        return self.mode != "pre-install" or item.scope != "installed"
+
     @property
     def error_count(self) -> int:
         return sum(item.severity == "error" for item in self.diagnostics)
+
+    @property
+    def blocking_error_count(self) -> int:
+        return sum(item.severity == "error" and self._blocks(item) for item in self.diagnostics)
+
+    @property
+    def environment_error_count(self) -> int:
+        return self.error_count - self.blocking_error_count
 
     @property
     def warning_count(self) -> int:
@@ -386,8 +401,16 @@ class AuditResult:
         )
 
     @property
+    def blocking_unacknowledged_warning_count(self) -> int:
+        acknowledged = set(self.acknowledged_warning_codes)
+        return sum(
+            item.severity == "warning" and item.code not in acknowledged and self._blocks(item)
+            for item in self.diagnostics
+        )
+
+    @property
     def passed(self) -> bool:
-        return self.error_count == 0 and self.unacknowledged_warning_count == 0
+        return self.blocking_error_count == 0 and self.blocking_unacknowledged_warning_count == 0
 
     def as_json(self) -> dict[str, Any]:
         severity_order = {"error": 0, "warning": 1, "info": 2}
@@ -407,6 +430,9 @@ class AuditResult:
             "summary": {
                 "skills_scanned": self.skills_scanned,
                 "errors": self.error_count,
+                "blocking_errors": self.blocking_error_count,
+                "environment_errors": self.environment_error_count,
+                "blocking_unacknowledged_warnings": self.blocking_unacknowledged_warning_count,
                 "warnings": self.warning_count,
                 "acknowledged_warnings": self.acknowledged_warning_count,
                 "unacknowledged_warnings": self.unacknowledged_warning_count,
@@ -2643,6 +2669,9 @@ def audit(
     root_specs = [(path, "candidate") for path in candidate_roots] + [
         (path, "installed") for path in installed_roots
     ]
+    # Installed-root findings that came from an entry the auditor could not read: they may
+    # hide a conflict with the candidate, so they are re-scoped once candidate names are known.
+    unreadable_installed: list[int] = []
     for root, origin in root_specs:
         resolved = _entry_identity(root)
         if not resolved.exists():
@@ -2652,10 +2681,14 @@ def audit(
                     "ROOT_NOT_FOUND",
                     f"{origin.capitalize()} root does not exist.",
                     str(resolved),
+                    scope=origin,
                 )
             )
             continue
+        root_start = len(diagnostics)
         skill_files = discover_skill_files(resolved, diagnostics)
+        if origin == "installed":
+            unreadable_installed.extend(range(root_start, len(diagnostics)))
         if origin == "candidate" and not skill_files:
             diagnostics.append(
                 Diagnostic(
@@ -2671,7 +2704,10 @@ def audit(
                 continue
             seen_files.add(real)
             record, parse_diagnostics = parse_skill(skill_file, origin)
+            record_start = len(diagnostics)
             diagnostics.extend(parse_diagnostics)
+            if record is None and origin == "installed":
+                unreadable_installed.extend(range(record_start, len(diagnostics)))
             if record is not None:
                 records.append(record)
                 diagnostics.extend(check_record(record))
@@ -2679,6 +2715,27 @@ def audit(
                     diagnostics.extend(check_candidate_risk(record))
                 else:
                     diagnostics.extend(check_installed_destructive_risk(record))
+        if origin == "installed":
+            diagnostics[root_start:] = [
+                replace(item, scope="installed") for item in diagnostics[root_start:]
+            ]
+
+    candidate_names = {
+        value
+        for record in records
+        if record.origin == "candidate"
+        for value in (record.name, record.skill_dir.name)
+        if value
+    }
+    for index in unreadable_installed:
+        item = diagnostics[index]
+        if candidate_names.intersection(Path(item.path).parts):
+            diagnostics[index] = replace(
+                item,
+                scope="candidate",
+                message=item.message
+                + " This unreadable installed entry shares a candidate name and may hide a conflict.",
+            )
 
     by_name: dict[str, list[SkillRecord]] = defaultdict(list)
     for record in records:
@@ -2714,6 +2771,7 @@ def audit(
                 f"Skill name ‘{name}’ is defined more than once: {locations}.",
                 locations,
                 skill=name,
+                scope="candidate" if candidate_count else "installed",
             )
         )
 
@@ -2750,6 +2808,14 @@ def render_text(result: AuditResult) -> str:
         "Unacknowledged warning codes: "
         + (", ".join(result.unacknowledged_warning_codes) or "(none)"),
     ]
+    if result.mode == "pre-install":
+        lines.append(
+            f"Blocking: {result.blocking_error_count} error(s), "
+            f"{result.blocking_unacknowledged_warning_count} unacknowledged warning(s). "
+            f"Environment (pre-existing problems in installed roots, unrelated to the candidate, "
+            f"not blocking): {result.environment_error_count} error(s); "
+            "track them separately and fix them through post-install."
+        )
     severity_order = {"error": 0, "warning": 1, "info": 2}
     ordered = sorted(
         result.diagnostics,
@@ -2770,8 +2836,12 @@ def render_text(result: AuditResult) -> str:
                 if item.code in result.acknowledged_warning_codes
                 else " [UNACKNOWLEDGED]"
             )
+        environment = (
+            " [ENVIRONMENT]" if result.mode == "pre-install" and item.scope == "installed" else ""
+        )
         lines.append(
-            f"- {item.severity.upper()} {item.code}{disposition}{skill}: {item.message} ({location})"
+            f"- {item.severity.upper()} {item.code}{environment}{disposition}{skill}: "
+            f"{item.message} ({location})"
         )
     return "\n".join(lines)
 

@@ -302,6 +302,86 @@ class ScanTests(FixtureCase):
         self.assertEqual(mode, 0o600)
 
 
+class SinceLastTests(unittest.TestCase):
+    """「上次复盘以来」只认有完整结果的目录（my-skills#182 第 3 轮审查 MS182-P1-05）。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.today = sr.date(2026, 12, 2)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def make(self, name, status="complete_for_found_files", md=True):
+        out = self.root / name
+        out.mkdir()
+        if status is not None:
+            (out / "signals.json").write_text(json.dumps({"coverage_status": status}), encoding="utf-8")
+        if md:
+            (out / "signals.md").write_text("# signals\n", encoding="utf-8")
+        return out
+
+    def test_no_previous_retro_uses_last_seven_days(self):
+        start, reason = sr.since_last_start(self.root, "", self.today)
+        self.assertEqual(start, sr.date(2026, 11, 26))
+        self.assertIn("没有找到", reason)
+
+    def test_failed_scan_leftovers_do_not_advance_window(self):
+        self.make("2026-11-21_2026-11-28")
+        (self.root / "2026-11-28_2026-12-01").mkdir()  # 扫描中途失败留下的空目录
+        self.make("2026-11-28_2026-12-01-2", md=False)  # 写了一半：只有 signals.json
+        self.make("2026-11-28_2026-12-01-3", status=None)  # 只有 signals.md
+        start, reason = sr.since_last_start(self.root, "", self.today)
+        self.assertEqual(start, sr.date(2026, 11, 28))
+        self.assertIn("2026-11-21_2026-11-28", reason)
+
+    def test_numbered_rerun_with_full_results_counts(self):
+        self.make("2026-11-21_2026-11-28")
+        self.make("2026-11-28_2026-12-01-2")
+        start, _ = sr.since_last_start(self.root, "", self.today)
+        self.assertEqual(start, sr.date(2026, 12, 1))
+
+    def test_partial_coverage_rescans_from_its_start(self):
+        self.make("2026-11-21_2026-11-28", status="partial")
+        start, reason = sr.since_last_start(self.root, "", self.today)
+        self.assertEqual(start, sr.date(2026, 11, 21))
+        self.assertIn("缺口", reason)
+
+    def test_older_than_thirty_days_falls_back(self):
+        self.make("2026-10-01_2026-10-08")
+        start, reason = sr.since_last_start(self.root, "", self.today)
+        self.assertEqual(start, sr.date(2026, 11, 26))
+        self.assertIn("30 天", reason)
+
+    def test_project_retros_are_kept_apart(self):
+        self.make("2026-11-21_2026-11-28")
+        self.make("2026-11-25_2026-11-30_招生")
+        self.make("baseline-2026-11-13_2026-11-30")
+        self.assertEqual(sr.since_last_start(self.root, "", self.today)[0], sr.date(2026, 11, 28))
+        self.assertEqual(sr.since_last_start(self.root, "_招生", self.today)[0], sr.date(2026, 11, 30))
+
+    def test_cli_since_last_reports_window_and_explicit_start_wins(self):
+        home = self.root / "home"
+        (home / "session-retro").mkdir(parents=True)
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        out.mkdir()
+        (out / "signals.json").write_text(json.dumps({"coverage_status": "complete_for_found_files"}), encoding="utf-8")
+        (out / "signals.md").write_text("x", encoding="utf-8")
+        args = sr.build_parser().parse_args(["scan", "--since-last", "--timezone", "Asia/Shanghai"])
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                unittest.mock.patch.object(sr, "datetime") as fake_dt, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            fake_dt.now.return_value = datetime(2026, 11, 2, 9, 0)
+            fake_dt.combine = datetime.combine
+            _, _, start_day, _ = sr.resolve_window(args, sr.ZoneInfo("Asia/Shanghai"))
+        self.assertEqual(start_day, sr.date(2026, 10, 30))
+        self.assertIn("窗口：从上次复盘", err.getvalue())
+        explicit = sr.build_parser().parse_args(
+            ["scan", "--since-last", "--start", "2026-10-01", "--end", "2026-10-02", "--timezone", "Asia/Shanghai"])
+        self.assertEqual(sr.resolve_window(explicit, sr.ZoneInfo("Asia/Shanghai"))[2], sr.date(2026, 10, 1))
+
+
 class RedactionTests(FixtureCase):
     def test_no_secrets_in_any_output(self):
         _, result, markdown = self.scan(name="redact")

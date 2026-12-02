@@ -1,5 +1,13 @@
 # skill-governance-audit 修订记录
 
+## 0.3.0 - 2026-12-02
+
+my-skills#182 第 2、3 轮审查（MS182-P1-02），常浩 2026-12-02 在 #182 会话里选「甲」：准入闸门的「0 错误」只算候选自身，已装的无关技能的既有错误登记跟踪、不挡候选；审计工具和 AGENTS.md 一起改。仍未通过闸 2，保留 0.x。
+
+- 改动：pre-install 区分「挡候选」和「环境」两类发现。候选自身的错误、未确认警告、和已装技能的冲突（重名、替换不匹配）、与候选同名却读不了的已装条目，照样挡；已装的无关技能的既有错误（含 `--allow-replace` 时被替换的旧版、两个已装技能互相重名、读不了的无关条目）标 `[ENVIRONMENT]` / `scope: "installed"`，照样列出，但不决定 PASS / FAIL。post-install 不变，所有发现都挡。
+- 新增：文本输出加一行「Blocking / Environment」小计；JSON summary 加 `blocking_errors`、`environment_errors`、`blocking_unacknowledged_warnings`，每条诊断带 `scope`。
+- 新增：5 条回归测试（无关已装错误不挡且 post-install 仍挡、候选自身错误照挡、被替换旧版不挡、同名读不了的条目挡而无关的不挡、两个已装重名算环境）；evals 新增 E4。
+
 ## 0.2.0 - 2026-11-12
 
 PR #93 交叉审查返修，工作区未提交；尚未通过闸 2，保留 0.x，不宣称正式发布。
