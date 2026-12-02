@@ -13,6 +13,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const KINDS = ['字号', '字重', '文字颜色', '底色', '渐变底', '阴影', '边框色', '边框粗细', '圆角', 'SVG 填色', 'SVG 描边'];
+export const MIN_BOARD_ELEMENTS = 5;
+export const MIN_BOARD_TEXT = 20;
 // 不比的（SKILL 第 5 步要求人工补查）：元素宽高和间距；同一个值从一个元素挪到另一个元素（比的是整页的值集合，不是逐个元素）；图片和 canvas 里画的东西。
 
 // 在页面里跑：收集 scope 下所有看得见的元素（含 ::before / ::after）实际显示的值。返回 { 种类: { 值: { n, sample } } }
@@ -108,7 +110,7 @@ export function render({ page, original, versions }) {
   return lines.join('\n') + '\n';
 }
 
-function findPlaywright() {
+export function findPlaywright() {
   if (process.env.UI_PREFLIGHT_PLAYWRIGHT) return process.env.UI_PREFLIGHT_PLAYWRIGHT.replace(/^~(?=\/)/, os.homedir());
   const work = path.join(os.homedir(), 'Documents', 'ChatGPT', '个人', 'work');
   for (const d of fs.existsSync(work) ? fs.readdirSync(work) : []) {
@@ -117,7 +119,7 @@ function findPlaywright() {
   return null;
 }
 
-async function loadChromium(from) {
+export async function loadChromium(from) {
   const req = createRequire(path.join(from, 'package.json'));
   for (const id of ['@playwright/test', 'playwright']) {
     let file;
@@ -127,6 +129,170 @@ async function loadChromium(from) {
     if (chromium) return chromium;
   }
   return null;
+}
+
+// 在页面里运行：按实际渲染状态统计画板内容，供 check.mjs 和浏览器测试共用。
+export function countBoard(id) {
+  let styleId = '__three_versions_count_pointer_events__';
+  while (document.getElementById(styleId)) styleId += '_';
+  const pointerStyle = document.createElement('style');
+  pointerStyle.id = styleId;
+  pointerStyle.textContent = '*, *::before, *::after { pointer-events: auto !important; }';
+  document.head.append(pointerStyle);
+  try {
+    const board = document.getElementById(id);
+    if (!board) return { found: false, visible: false, text: 0, elements: 0, media: 0 };
+    const styles = new WeakMap();
+    const styleOf = (el) => {
+      if (!styles.has(el)) styles.set(el, getComputedStyle(el));
+      return styles.get(el);
+    };
+    const chainToRoot = (el) => {
+      const chain = [];
+      for (let node = el; node; node = node.parentElement) chain.push(node);
+      return chain;
+    };
+    const clippedRect = (rect, chain) => {
+      let left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
+      for (const ancestor of chain) {
+        const style = styleOf(ancestor);
+        if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+        const clip = ancestor.getBoundingClientRect();
+        if (style.overflowX !== 'visible') { left = Math.max(left, clip.left); right = Math.min(right, clip.right); }
+        if (style.overflowY !== 'visible') { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom); }
+        if (right - left < 1 || bottom - top < 1) return null;
+      }
+      return { left, right, top, bottom, width: right - left, height: bottom - top };
+    };
+    const passesClipPath = (el, region, chain) => {
+      if (!chain.some((node) => styleOf(node).clipPath !== 'none')) return true;
+      const points = [
+        [(region.left + region.right) / 2, (region.top + region.bottom) / 2],
+        [region.left + 1, region.top + 1], [region.right - 1, region.top + 1],
+        [region.left + 1, region.bottom - 1], [region.right - 1, region.bottom - 1],
+      ];
+      return points.some(([x, y]) => {
+        const target = document.elementFromPoint(x, y);
+        return target && (el === target || el.contains(target));
+      });
+    };
+    const elementFacts = new Map();
+    const factsFor = (el) => {
+      if (elementFacts.has(el)) return elementFacts.get(el);
+      const chain = chainToRoot(el);
+      let blocked = false;
+      let hasClipPath = false;
+      for (const node of chain) {
+        const style = styleOf(node);
+        if (style.display === 'none' || Number(style.opacity) === 0) blocked = true;
+        if (style.clipPath !== 'none') hasClipPath = true;
+      }
+      const facts = { chain, blocked, hidden: styleOf(el).visibility === 'hidden', hasClipPath };
+      elementFacts.set(el, facts);
+      return facts;
+    };
+    const nonClipRegionCache = new Map();
+    let scrolledSinceElementRefresh = false;
+    const scrollIntoViewAndClearRegions = (el) => {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      nonClipRegionCache.clear();
+      scrolledSinceElementRefresh = true;
+    };
+    const visibleRegion = (el, { ignoreOwnVisibility = false, alreadyScrolled = false } = {}) => {
+      const facts = factsFor(el);
+      if (facts.hasClipPath && !alreadyScrolled) scrollIntoViewAndClearRegions(el);
+      if (!facts.hasClipPath && !ignoreOwnVisibility && nonClipRegionCache.has(el)) return nonClipRegionCache.get(el);
+      if (facts.blocked || (!ignoreOwnVisibility && facts.hidden)) {
+        if (!facts.hasClipPath && !ignoreOwnVisibility) nonClipRegionCache.set(el, null);
+        return null;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        if (!facts.hasClipPath && !ignoreOwnVisibility) nonClipRegionCache.set(el, null);
+        return null;
+      }
+      const region = clippedRect(rect, facts.chain.slice(1));
+      let result = region && region.width >= 1 && region.height >= 1 ? region : null;
+      if (result && facts.hasClipPath) {
+        if (!passesClipPath(el, result, facts.chain)) result = null;
+      }
+      if (!facts.hasClipPath && !ignoreOwnVisibility) nonClipRegionCache.set(el, result);
+      return result;
+    };
+    const visible = Boolean(visibleRegion(board, { ignoreOwnVisibility: true }));
+    if (!visible) return { found: true, visible: false, text: 0, elements: 0, media: 0 };
+    const candidateElements = [...board.querySelectorAll('*')];
+    const visibleElementSet = new Set();
+    const refreshVisibleElementsAfterScroll = () => {
+      if (!scrolledSinceElementRefresh) return;
+      for (const el of candidateElements) {
+        if (visibleRegion(el, { alreadyScrolled: true })) visibleElementSet.add(el);
+      }
+      scrolledSinceElementRefresh = false;
+    };
+    for (const el of candidateElements) {
+      if (visibleRegion(el)) visibleElementSet.add(el);
+      refreshVisibleElementsAfterScroll();
+    }
+    const walker = document.createTreeWalker(board, NodeFilter.SHOW_TEXT);
+    const textParts = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!parent) continue;
+      const facts = factsFor(parent);
+      if (facts.hasClipPath) scrollIntoViewAndClearRegions(parent);
+      const parentVisible = Boolean(visibleRegion(parent, { alreadyScrolled: facts.hasClipPath }));
+      refreshVisibleElementsAfterScroll();
+      if (!parentVisible) continue;
+      const value = node.textContent || '';
+      if (!value) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const chain = chainToRoot(parent);
+      const rects = [...range.getClientRects()];
+      const visibleRects = rects.map((rect) => ({ rect, clipped: clippedRect(rect, chain) }));
+      if (!facts.hasClipPath && !visibleRects.some(({ clipped }) => clipped && clipped.width >= 1 && clipped.height >= 1)) continue;
+      const allFullyVisible = !facts.hasClipPath && visibleRects.length > 0 && visibleRects.every(({ rect, clipped }) => clipped && clipped.width >= 1 && clipped.height >= 1 &&
+        rect.left >= clipped.left - 0.5 && rect.top >= clipped.top - 0.5 && rect.right <= clipped.right + 0.5 && rect.bottom <= clipped.bottom + 0.5);
+      if (allFullyVisible) {
+        textParts.push(value);
+        continue;
+      }
+      let offset = 0;
+      for (const char of value) {
+        const start = offset;
+        offset += char.length;
+        range.setStart(node, start);
+        range.setEnd(node, offset);
+        const charRects = [...range.getClientRects()];
+        const charVisible = charRects.some((rect) => {
+          const clipped = clippedRect(rect, chain);
+          if (!clipped || clipped.width < 1 || clipped.height < 1) return false;
+          if (!facts.hasClipPath) return true;
+          const target = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+          return target && (parent === target || parent.contains(target));
+        });
+        if (charVisible) textParts.push(char);
+      }
+    }
+    const text = textParts.join('').replace(/\s+/g, ' ').trim().length;
+    const elements = visibleElementSet.size;
+    const media = [...visibleElementSet].filter((el) => ['img', 'svg', 'canvas', 'video'].includes(el.localName.toLowerCase())).length;
+    return { found: true, visible: true, text, elements, media };
+  } finally {
+    pointerStyle.remove();
+  }
+}
+
+export function boardVerdict({ found, visible, text, elements, media, templateSwitched = true, version = '', minElements = MIN_BOARD_ELEMENTS, minText = MIN_BOARD_TEXT }) {
+  const note = `${text} 字、${elements} 个可见元素、${media} 个图像`;
+  if (!templateSwitched) return { pass: false, note: `模板没切到方案 ${version.toUpperCase()}` };
+  if (!found) return { pass: false, note: `没找到画板；${note}` };
+  if (!visible) return { pass: false, note: `画板不可见；${note}` };
+  const unmet = [];
+  if (elements < minElements) unmet.push(`可见元素不足 ${minElements} 个（${elements}）`);
+  if (text < minText && media < 1) unmet.push(`文字不足 ${minText} 字（${text}），且没有图像类元素`);
+  return { pass: unmet.length === 0, note: unmet.length ? `${note}；未通过：${unmet.join('；')}` : note };
 }
 
 // Artifact 发布时会给页面包上 doctype 和 head；和 check.mjs 同一个写法
