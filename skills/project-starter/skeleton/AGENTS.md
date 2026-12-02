@@ -75,7 +75,7 @@ single-context：根目录 `GLOSSARY.md` 与 `docs/adr/`，用到时再建。见
 - 验证用的备份、日志等证据放 `{{证据目录}}`，不放 `/tmp`（全局坑 G-01）；私人数据与完整日志不进仓库。
 - 本机服务只监听 127.0.0.1；新增依赖先改 `scripts/hooks.json` 的 `checkRules.allowedDeps`，并在交接里说明理由（`check-rules` 会查）。
 - 页面上的时间经统一的格式化函数按北京时间显示，不直接截取 ISO 字符串（全局坑 G-02，`check-rules` 会查）。
-- 产品界面只做电脑版：不新加窄屏断点、`grid-cols-1 md:` 这类先手机后电脑的类、汉堡菜单和底部标签栏（全局规则「产品界面只做电脑版」，`check-rules` 只查 `src`、`server` 里本分支新加的行，源码目录不同的在 `scripts/hooks.json` 的 `checkRules` 里加 `scan`）。常浩点名要手机版的，在那一行注释写「手机版已点名」。
+- 产品界面只做电脑版：不新加窄屏断点、`grid-cols-1 md:` 这类先手机后电脑的类、汉堡菜单和底部标签栏（全局规则「产品界面只做电脑版」，`check-rules` 只查 `src`、`server` 里本分支新加的行，源码目录不同的在 `scripts/hooks.json` 的 `checkRules` 里加 `scan`）。常浩点名要手机版的页面，把文件列进 `scripts/hooks.json` 的 `checkRules.mobileOk`（相对仓库根目录，`*` 不跨目录、`**` 跨任意层、`?` 一个字符），并在「说明」里写哪天点的名；项目写明支持手机的，在 `checkRules.off` 里关掉 `desktop`，在「说明」里写依据。
 
 ## AI 接入
 

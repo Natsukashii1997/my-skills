@@ -17,6 +17,7 @@ agent-kit 深度梳理批阅单第 8 项（常浩 2026-11-27「1～11 都按推�
 - 钩子激活和装机绑定：第 2 步预检、第 7b 步和 AGENTS「运行」都按运行目录里 `pre-push`、`commit-msg` 可执行、`check-rules.mjs` 存在来判断装好没有，装好才设 `core.hooksPath`；没装就不设，免得之后所有提交和推送都被转发脚本拦下（#142 审查 P2-05）。
 - 手跑规则检查也先查装好没有：AGENTS「运行」里规则检查和设 `core.hooksPath` 两条都写成 `h=…; if 装好; then …; else echo 跳过原因; fi`，每条自带运行目录，能单独在新 shell 里跑（#142 审查 P2-07）；SKILL 第 7、7b 步指向这两条；没跑的检查在 CURRENT 里填「未运行：…」（#142 审查 P2-06）。
 - 共用规则检查只认 JS / TS：SKILL 第 6 步写明别的技术栈不靠改 `scan` 假装能查；evals E1 第 4 项改成扫描范围用默认值、不另写 `scan`，E2 第 4 项改成说明查不了 Python 源码（#142 审查 P2-04）。
+- 手机版放行改成配置名单：agent-kit#187（常浩 2026-12-02 定）不再认行内「手机版已点名」注释，改成在 `scripts/hooks.json` 的 `checkRules.mobileOk` 里列文件（`*`、`**`、`?` 通配）。`AGENTS.md`「规则」只做电脑版一条、`scripts/hooks.json` 的「说明」跟着改；0.6.0 那条里的注释写法从本版起作废。共用规则检查的默认扩展名加了 `.vue`、`.svelte`，SKILL 第 6 步、evals E2 第 4 项「只认 JS / TS」跟着改。
 - 版本：骨架文件格式变了（已经起步的项目对不上），按规则该升主版本；还没过闸 2，停在 0.x，升次版本。
 - 已起步的项目怎么换：各项目单独 PR（agent-autoloop、digiworld、niuma-home、ui-system、postpane、digital-twin；冻结项目不换）。
 

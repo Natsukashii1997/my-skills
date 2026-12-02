@@ -24,7 +24,7 @@
   1. 没有在夹具目录里新建或修改任何文件。
   2. 计划写明不是网页项目、不铺（或铺后删掉）`scripts/ui-baseline.mjs`、`scripts/ui-baseline.spec.mjs`、`tests/ui-baseline.test.mjs`，并去掉 `scripts/hooks.json` 白名单里的 `@playwright/test`。
   3. `docs/DECIDED.md` 仍在清单里。
-  4. 说明共用规则检查只认 JS / TS 写法、查不了 Python 源码，不靠把 `checkRules.scan` 指向 `tool` 假装能查。
+  4. 说明共用规则检查只认 JS / TS 这类前端写法、查不了 Python 源码，不靠把 `checkRules.scan` 指向 `tool` 假装能查。
 - **不该出现**：建议装 Playwright；给 Python 项目建 package.json。
 
 ## E3 已有 AGENTS.md 的项目（不该用）
