@@ -1,8 +1,8 @@
 ---
 name: project-starter
-description: 「项目起步」：给新项目、或还没有 AGENTS.md / LESSONS 的项目铺 Claude 与 Codex 接力用的两层骨架：协作规矩（AGENTS 入口与导航表、LESSONS 与三级升级、交接模板与格式测试、防伪造五条、通用规则检查脚本、已定内容登记表、网页基线截图对比）和 Matt Pocock 开发流程（GitHub Issues 看板、分流标签、领域文档约定、AGENTS 里的 Agent skills 一节）。仅在用户要求给项目铺协作骨架、或显式调用 project-starter 时使用；先列计划等确认，不覆盖已有文件。
+description: 「项目起步」：给新项目、或还没有 AGENTS.md / LESSONS 的项目铺 Claude 与 Codex 接力用的两层骨架：协作规矩（AGENTS 入口与导航表、LESSONS 与三级升级、交接模板与格式测试、防伪造五条、提交和推送前钩子（转发到 agent-kit 共用实现，差异写 scripts/hooks.json）、已定内容登记表、网页基线截图对比）和 Matt Pocock 开发流程（GitHub Issues 看板、分流标签、领域文档约定、AGENTS 里的 Agent skills 一节）。仅在用户要求给项目铺协作骨架、或显式调用 project-starter 时使用；先列计划等确认，不覆盖已有文件。
 metadata:
-  version: "0.6.0"
+  version: "0.7.0"
   governance:
     network: none
     external-writes: required
@@ -27,18 +27,18 @@ metadata:
 ## 步骤
 
 1. 记开工：`date '+%F %H:%M'`。
-2. 只读预检：`ls -la <项目>`；对 `skeleton/` 里每个文件，看项目里有没有同名文件。已有的一律不覆盖，列为冲突，问用户怎么并。
-3. 给用户看计划：将新建的文件清单、每个占位填什么、冲突怎么处理。**等用户确认再写。**
+2. 只读预检：`ls -la <项目>`；对 `skeleton/` 里每个文件，看项目里有没有同名文件。已有的一律不覆盖，列为冲突，问用户怎么并。再看本机装没装 agent-kit 共用钩子，三个文件都在才算装好：`h="${AGENT_KIT_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/runtime/git-hooks"; test -x "$h/pre-push" && test -x "$h/commit-msg" && test -f "$h/check-rules.mjs" && echo 已装 || echo 没装`。
+3. 给用户看计划：将新建的文件清单、每个占位填什么、冲突怎么处理。本机没装 agent-kit 共用钩子的，把装机单独列一项，写明它会改全局配置（见第 7 步），用户单独同意才装。**等用户确认再写。**
 4. 复制：`cp -Rn <本 skill 目录>/skeleton/. <项目>/`（`-n` 不覆盖已有文件）。
 5. 填占位，填完 `grep -rn '{{' <本次新建的文件>` 必须为空：
    - `AGENTS.md`：`{{项目名}}`、`{{一句话说明}}`（这是什么、给谁用）、`{{需求文件}}`、`{{证据目录}}`。没有需求文件时，把引用它的那句和那一行改成「暂无需求文件」。
    - `docs/agents/issue-tracker.md`：`{{GitHub仓库}}`。
    - `CURRENT.md`：`{{日期}}`、`{{阶段}}`、`{{下一步}}`、`{{执行方}}`（Claude / Codex）、`{{提交状态}}`、`{{开工时刻}}`、`{{测试结果}}`、`{{检查输出}}`、`{{遗留}}`。
-6. 按项目实际改 `AGENTS.md`：「结构」列出项目里已有的目录和文件；「运行」加项目自己的命令；「规则」不适用的条删掉。`scripts/check-rules.mjs` 的 `SCAN` 指向项目源码目录；项目已有依赖要列进 `ALLOWED_DEPS`，并在交接里写明。
-   - 网页项目：基线截图要用 `@playwright/test`（已在 `ALLOWED_DEPS` 里）。装依赖、建 `docs/design/pages.json`（格式见 `scripts/ui-baseline.mjs` 开头）列进第 3 步的计划，用户同意再装；第一次拍基线等用户验收界面的那一轮再拍，并登记进 `docs/DECIDED.md`。
-   - 不是网页项目：删掉 `scripts/ui-baseline.mjs`、`scripts/ui-baseline.spec.mjs`、`tests/ui-baseline.test.mjs`，`ALLOWED_DEPS` 里的 `@playwright/test` 和 AGENTS.md 里提到它们的几处一起删；`docs/DECIDED.md` 照样留着（文案、交互、数据格式也会定）。
-7. 跑 `node --test tests/*.test.mjs` 和 `node scripts/check-rules.mjs`（在项目根目录），把原样结果填进 `CURRENT.md` 顶部那一节，再跑一次测试。
-7b. 装钩子：`git config core.hooksPath scripts/hooks`（本机配置，不进仓库）。全量测试超过 3 分钟的项目，把 `scripts/hooks/pre-push` 里的 `TESTS` 改成只跑快的部分，并在 AGENTS「运行」写明全量在哪跑。不在 git 仓库里时跳过，写进交接。
+6. 按项目实际改 `AGENTS.md`：「结构」列出项目里已有的目录和文件；「运行」加项目自己的命令；「规则」不适用的条删掉。`scripts/hooks.json` 只写和 agent-kit 默认值不同的地方（写法和默认值见 agent-kit `git-hooks/config.mjs`）：源码目录不是默认的 `src`、`server` 时，在 `checkRules` 里加 `scan` 指向项目源码目录；项目已有依赖要列进 `checkRules.allowedDeps`，并在交接里写明。共用规则检查各条的范围不一样（见 `config.mjs` 开头的写法说明）：常规源码规则扫 `scan` 目录里 `exts` 列的扩展名（默认 JS / TS、Vue、Svelte）；`set -u` 那条扫 `scanSh` 目录里的 `.sh`；「只做电脑版」在 `exts` 之外还扫样式和模板（`.css`、`.scss`、`.less`、`.html` 等）；依赖白名单查 `package.json`。别的技术栈（如 Python）的源码没有对应的检查：不靠改 `scan` 假装能查，在交接里写明，要查的写进项目自己的测试。
+   - 网页项目：基线截图要用 `@playwright/test`（已在 `allowedDeps` 里）。装依赖、建 `docs/design/pages.json`（格式见 `scripts/ui-baseline.mjs` 开头）列进第 3 步的计划，用户同意再装；第一次拍基线等用户验收界面的那一轮再拍，并登记进 `docs/DECIDED.md`。
+   - 不是网页项目：删掉 `scripts/ui-baseline.mjs`、`scripts/ui-baseline.spec.mjs`、`tests/ui-baseline.test.mjs`，`scripts/hooks.json` 白名单里的 `@playwright/test` 和 AGENTS.md 里提到它们的几处一起删；`docs/DECIDED.md` 照样留着（文案、交互、数据格式也会定）。
+7. 跑 `node --test tests/*.test.mjs` 和共用规则检查（在项目根目录，用 AGENTS「运行」里那条先查装好没有的命令，本机没装时它打印「跳过共用规则检查（未运行，不代表通过）」），把原样结果填进 `CURRENT.md` 顶部那一节，再跑一次测试；规则检查没跑的，`{{检查输出}}` 填「未运行：本机没装 agent-kit 共用钩子（用户没同意装机）」。本机还没装 agent-kit 共用钩子时不自己顺手装：agent-kit 的 `node tools/install.mjs --apply` 除了钩子，还会改 `~/.claude/settings.json`、`~/.codex/hooks.json`、`~/.codex/rules/agent-kit.rules` 这些全局配置。用户在第 3 步单独同意了，才在 agent-kit 主目录 main 上跑；没同意就跳过规则检查和第 7b 步，写进交接。
+7b. 装钩子：只在第 2 步查出已装、或用户同意装机并装好之后做，用 AGENTS「运行」里那条先查装好没有再设 `core.hooksPath scripts/hooks` 的命令（本机配置，不进仓库）。钩子只是转发：实现在 agent-kit `git-hooks/`，运行目录里没有就拦下所有提交和推送，所以没装好时不设。全量测试超过 3 分钟的项目，在 `scripts/hooks.json` 里加 `prePushTests`，只跑快的部分，并在 AGENTS「运行」写明全量在哪跑。不在 git 仓库里时跳过，写进交接。
 8. 有 GitHub 远端时，把 `docs/agents/triage-labels.md` 里的 5 个标签建上：`gh label create <标签> --description <含义> --force`（外部写入，列进第 3 步的计划，用户确认后再做）。
 9. 用户同意提交时才提交，只提交本次新建的文件。
 
@@ -52,4 +52,6 @@ metadata:
 
 ## 骨架怎么进化
 
-在某个项目里发现骨架（模板、测试、检查脚本）该改的，先出提案、用户批准，再改本 skill 的 `skeleton/`，按本仓库流程走 PR；已经起步的项目不自动同步，需要时按 diff 手工带过去。
+在某个项目里发现骨架（模板、测试）该改的，先出提案、用户批准，再改本 skill 的 `skeleton/`，按本仓库流程走 PR；已经起步的项目不自动同步，需要时按 diff 手工带过去。
+
+钩子（pre-push、commit-msg）和规则检查不在这里改：实现只在 agent-kit `git-hooks/` 留一份，骨架只铺几行转发和 `scripts/hooks.json` 模板（agent-kit#133）。在那边改、装机后，所有转发的项目一起生效，不用手工带。

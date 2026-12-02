@@ -4,6 +4,23 @@
 
 还没过闸 2（没做 `skill-governance-audit` 审计，也没经常浩在 PR 上按准入批准），所以停在 0.x。
 
+## 0.7.0 - 2026-11-30
+
+agent-kit 深度梳理批阅单第 8 项（常浩 2026-11-27「1～11 都按推荐」，Natsukashii1997/agent-kit#133）。
+
+- 改动（结构）：钩子（pre-push、commit-msg）和通用规则检查的实现搬到 agent-kit `git-hooks/`，只留那一份，由 agent-kit `node tools/install.mjs --apply` 装进本机运行目录。骨架的 `scripts/hooks/pre-push`、`commit-msg` 换成几行转发：找到运行目录里的实现就 exec，找不到就拦下推送和提交并提示装法。改钩子去 agent-kit 改，装机后所有转发的项目一起生效，不用再按 diff 手工带。
+- 新增：`scripts/hooks.json` 模板。各项目的差异（推送前跑的测试 `prePushTests`、规则检查扫的目录 `checkRules.scan`、依赖白名单 `checkRules.allowedDeps`、关掉的规则 `checkRules.off`）只写在这里，写法见 agent-kit `git-hooks/config.mjs`；拼错的键直接报错。
+- 删除：`scripts/check-rules.mjs`（含 0.6.0 加的 `desktop`、`nobase` 两条，搬到 agent-kit 共用那份，源码目录改读 `scripts/hooks.json` 的 `checkRules.scan`）、`scripts/hooks/commit-msg.mjs`、`tests/check-rules.test.mjs`、`tests/hooks.test.mjs`（实现和测试都在 agent-kit）。agent-autoloop 对 G-08 的改进（同文件赋过值的变量不报）已回流到 agent-kit 那一份。
+- 跟着改：`SKILL.md` 第 6、7、7b 步和「骨架怎么进化」；`AGENTS.md`「运行」「结构」「规则」；`CURRENT.md`、`docs/LESSONS.md`、`docs/templates/handoff.md`、`scripts/ui-baseline.mjs` 里指向 `check-rules.mjs` 的地方；`evals.md` 判定标准里的 `ALLOWED_DEPS`、`SCAN`；`AGENTS.md`「规则」里只做电脑版一条的「目录按项目改 `SCAN`」改成改 `scripts/hooks.json` 的 `checkRules.scan`。
+- 装机要单独同意：本机没装 agent-kit 共用钩子时，第 2 步预检查出来、第 3 步计划里单独列一项；`node tools/install.mjs --apply` 还会改 `~/.claude/settings.json`、`~/.codex/hooks.json`、`~/.codex/rules/agent-kit.rules`，用户单独同意才跑，不同意就跳过规则检查和装钩子，写进交接（#142 审查 P1-01）。
+- `scripts/hooks.json` 模板只写和默认值不同的 `checkRules.allowedDeps`，不再重复写 `prePushTests`、`checkRules.scan` 的默认值，agent-kit 改默认值时新项目跟着变（#142 审查 P3-01）。手跑规则检查的命令（SKILL 第 7 步、AGENTS「运行」、CURRENT 模板）和转发脚本一样认 `AGENT_KIT_STATE_DIR`（#142 审查 P2-02）。
+- 钩子激活和装机绑定：第 2 步预检、第 7b 步和 AGENTS「运行」都按运行目录里 `pre-push`、`commit-msg` 可执行、`check-rules.mjs` 存在来判断装好没有，装好才设 `core.hooksPath`；没装就不设，免得之后所有提交和推送都被转发脚本拦下（#142 审查 P2-05）。
+- 手跑规则检查也先查装好没有：AGENTS「运行」里规则检查和设 `core.hooksPath` 两条都写成 `h=…; if 装好; then …; else echo 跳过原因; fi`，每条自带运行目录，能单独在新 shell 里跑（#142 审查 P2-07）；SKILL 第 7、7b 步指向这两条；没跑的检查在 CURRENT 里填「未运行：…」（#142 审查 P2-06）。
+- 共用规则检查只认 JS / TS：SKILL 第 6 步写明别的技术栈不靠改 `scan` 假装能查；evals E1 第 4 项改成扫描范围用默认值、不另写 `scan`，E2 第 4 项改成说明查不了 Python 源码（#142 审查 P2-04）。
+- 手机版放行改成配置名单：agent-kit#187（常浩 2026-12-02 定）不再认行内「手机版已点名」注释，改成在 `scripts/hooks.json` 的 `checkRules.mobileOk` 里列文件（`*`、`**`、`?` 通配）。`AGENTS.md`「规则」只做电脑版一条、`scripts/hooks.json` 的「说明」跟着改；0.6.0 那条里的注释写法从本版起作废。共用规则检查的默认扩展名加了 `.vue`、`.svelte`；SKILL 第 6 步改成按规则分别写扫描范围（常规源码规则看 `exts`，`set -u` 那条看 `scanSh` 里的 `.sh`，「只做电脑版」另扫样式和模板，依赖白名单看 `package.json`），evals E2 第 4 项改成「没有查 Python 源码的规则」（#142 审查 P2-08）。
+- 版本：骨架文件格式变了（已经起步的项目对不上），按规则该升主版本；还没过闸 2，停在 0.x，升次版本。
+- 已起步的项目怎么换：各项目单独 PR（agent-autoloop、digiworld、niuma-home、ui-system、postpane、digital-twin；冻结项目不换）。
+
 ## 0.6.0 - 2026-11-29
 
 agent-kit 全局指令瘦身 D、E、F 节（常浩 2026-11-29 在问答框逐节选「改」）。
