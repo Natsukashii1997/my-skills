@@ -904,6 +904,8 @@ class Scanner(object):
         return True
 
     def run(self):
+        # 开始读文件之前记下：只有这时已经过完的日子，才能保证当天的消息都已写进文件、被这次扫描读到
+        self.scan_started_at = datetime.now(self.zone).isoformat(timespec="seconds")
         files = discover(self.args, self.start, self.end, self.coverage)
         started = clock.monotonic()
         for number, (source, path) in enumerate(files, 1):
@@ -1123,6 +1125,7 @@ class Scanner(object):
         result = {
             "schema_version": SCHEMA_VERSION,
             "tool": "session-retro",
+            "scan_started_at": self.scan_started_at,
             "generated_at": datetime.now(self.zone).isoformat(timespec="seconds"),
             "window": {"timezone": self.zone.key, "start": self.start.astimezone(self.zone).isoformat(),
                        "end_exclusive": self.end.astimezone(self.zone).isoformat()},
@@ -1295,13 +1298,14 @@ def existing_roots(args):
     return [str(Path(root).expanduser().resolve()) for root in roots if Path(root).expanduser().is_dir()]
 
 
-def write_complete_manifest(out, start_day, end_day, filters, status, generated_at, excluded_days):
+def write_complete_manifest(out, start_day, end_day, filters, status, scan_started_at, generated_at, excluded_days):
     manifest = {
         "tool": "session-retro",
         "schema_version": SCHEMA_VERSION,
         "window": {"start_day": start_day.isoformat(), "end_day": end_day.isoformat()},
         "filters": filters,
         "coverage_status": status,
+        "scan_started_at": scan_started_at,
         "generated_at": generated_at,
         "excluded_days": sorted(excluded_days),
         "files": dict((name, file_digest(out / name)) for name in RESULT_FILES),
@@ -1323,7 +1327,7 @@ def read_complete_retro(entry, filters):
 
     返回 None：没写完、和清单对不上、或清单结构不对（这些目录直接跳过，不报错）；
     返回 "mismatch"：写完了，但范围身份（来源、项目、时区、来源目录）和这次不同；
-    否则返回 (开始日, 结束日, 覆盖状态, 生成日, 被排除会话的日子)。
+    否则返回 (开始日, 结束日, 覆盖状态, 开始扫描那天, 被排除会话的日子)。
     """
     try:
         with open(str(entry / COMPLETE_NAME), encoding="utf-8") as handle:
@@ -1338,7 +1342,7 @@ def read_complete_retro(entry, filters):
             return None
         start_day = date.fromisoformat(window["start_day"])
         end_day = date.fromisoformat(window["end_day"])
-        generated_day = datetime.fromisoformat(manifest["generated_at"]).date()
+        started_day = datetime.fromisoformat(manifest["scan_started_at"]).date()
         excluded_days = set(date.fromisoformat(day) for day in excluded)
         status = manifest.get("coverage_status")
     except (ValueError, OSError, KeyError, TypeError, AttributeError):
@@ -1347,11 +1351,11 @@ def read_complete_retro(entry, filters):
         return None
     if manifest.get("filters") != filters:
         return "mismatch"
-    return start_day, end_day, status, generated_day, excluded_days
+    return start_day, end_day, status, started_day, excluded_days
 
 
 def find_retros(retro_dir, suffix, filters):
-    """列出以前每次有效复盘的 (开始日, 结束日, 覆盖状态, 生成日, 被排除会话的日子, 目录)，以及写完了但范围身份
+    """列出以前每次有效复盘的 (开始日, 结束日, 覆盖状态, 开始扫描那天, 被排除会话的日子, 目录)，以及写完了但范围身份
     不同、接不上的目录个数。
 
     只认写完了的目录（见 COMPLETE_NAME）；目录名的后缀要和这次的项目后缀一致（可带 -2、-3 编号），手工改过名的
@@ -1381,8 +1385,9 @@ def _days(start_day, end_day):
 def since_last_start(retro_dir, suffix, today, filters):
     """「上次复盘以来」的开始日和一句说明。
 
-    一天算被盖住，要有一次完整复盘的窗口包含它、生成时这天已经过完（生成日之前），而且那次没有排除这天有消息的
-    会话。消息按自带时间分日，一天过完以后不会再有这天的新消息，所以「生成在这天之后」就说明那天的数据都看到了。
+    一天算被盖住，要有一次完整复盘的窗口包含它、开始扫描时这天已经过完（开始扫描那天之前），而且那次没有排除这天
+    有消息的会话。消息按自带时间分日，一天过完以后不会再有这天的新消息，所以「开始读文件时这天已过完」就说明那天的
+    数据都在文件里、被读到了；只看生成（扫描结束）时间不够，跨午夜的扫描会漏掉开始读之后才追加的消息。
     最近 30 天内有效复盘的窗口里，没被盖住的日子从最早的一天重扫；都盖住了，就从完整复盘的最晚结束日接上。
     """
     horizon = today - timedelta(days=30)
@@ -1394,18 +1399,18 @@ def since_last_start(retro_dir, suffix, today, filters):
                                                "不能接上，用最近 7 天；要补更早的用 --start" % mismatched)
         return today - timedelta(days=6), "没有找到最近 30 天内有效的上次复盘，用最近 7 天"
     covered = set()
-    for start_day, end_day, status, generated_day, excluded_days, _ in retros:
+    for start_day, end_day, status, started_day, excluded_days, _ in retros:
         if status == "complete_for_found_files":
-            covered |= _days(start_day, min(end_day, generated_day)) - excluded_days
+            covered |= _days(start_day, min(end_day, started_day)) - excluded_days
     open_days = {}
-    for start_day, end_day, status, generated_day, excluded_days, entry in retros:
+    for start_day, end_day, status, started_day, excluded_days, entry in retros:
         for day in sorted(_days(start_day, end_day) - covered):
             if status != "complete_for_found_files":
                 why = "覆盖有缺口"
             elif day in excluded_days:
                 why = "排除了这天有消息的会话"
             else:
-                why = "生成时这天还没过完"
+                why = "开始扫描时这天还没过完"
             open_days.setdefault(day, (why, entry.name))
     open_days = dict((day, value) for day, value in open_days.items() if day <= today)
     if open_days:
@@ -1500,7 +1505,7 @@ def cmd_scan(args):
     write_private(out / "signals.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     write_private(out / "signals.md", render_markdown(result))
     write_complete_manifest(out, start_day, end_day, scan_filters(args.source, args.project, zone.key, existing_roots(args)),
-                            result["coverage_status"], result["generated_at"], result["excluded_days"])
+                            result["coverage_status"], result["scan_started_at"], result["generated_at"], result["excluded_days"])
     signals = result["signals"]
     sys.stdout.write("已写入 %s\n用户原话 %d 条，拒绝/中断 %d 条，连续失败 %d 组；覆盖状态 %s\n" % (
         short_path(out), len(signals["user_messages"]), len(signals["rejections"]), len(signals["repeated_failures"]), result["coverage_status"]))
@@ -1628,18 +1633,19 @@ def check_proposal(text, shorts):
         # 每处写到次数的地方记成（位置、次数、括号），位置取数字处
         strict.append([(m.start(1), int(m.group(1)), m.group(2)) for m in list(quoted.finditer(text)) + list(bare.finditer(text))])
         named.append(re.compile("[「“\"『](?:%s)[」”\"』]" % alt))
-    # 隔开写的次数：每个数字位置只归离它最近的那一组，两组一样近就谁也不归；紧跟写法认过的位置不再分
+    # 隔开写的次数：紧跟写法认过的位置不再分；只有一组认领的归它，几组都认领的只归和它在同一分句（中间没有逗号、顿号）
+    # 的那一组，还分不出来就谁也不归，宁可少查也不错报
     taken = set(h[0] for hits in strict for h in hits)
     claims = {}
     for index, item in enumerate(shorts):
-        for pos, count, paren, distance in loose_counts(text, named[index], item["count"], taken):
-            claims.setdefault(pos, []).append((distance, index, (pos, count, paren)))
+        for pos, count, paren, same_clause in loose_counts(text, named[index], item["count"], taken):
+            claims.setdefault(pos, []).append((same_clause, index, (pos, count, paren)))
     loose = [[] for _ in shorts]
     for cands in claims.values():
-        cands.sort(key=lambda c: c[0])
-        if len(cands) > 1 and cands[0][0] == cands[1][0]:
-            continue
-        loose[cands[0][1]].append(cands[0][2])
+        near = [c for c in cands if c[0]]
+        winners = near if near else cands
+        if len(winners) == 1:
+            loose[winners[0][1]].append(winners[0][2])
     for index, item in enumerate(shorts):
         hits = sorted(strict[index] + loose[index])
         if not hits:
@@ -1663,18 +1669,24 @@ def check_proposal(text, shorts):
 
 
 LOOSE_SPAN = 25  # 名字和次数隔开写时，两者之间最多隔几个字
+SENTENCE_ENDS = "。；;\n"
+CLAUSE_ENDS = "，,、"
+QUOTES = "「」“”『』\""  # 和 check_proposal 里名字两边认的引号一致：不跨过别的带引号的名字
 
 
 def loose_counts(text, quoted_name, count, taken):
     """对话回复常把名字和次数隔开写：「你回「合并」放行，共 40 次」「40 次替 AI 回「合并」」。
-    在同一句里（不跨句号、分号、换行，不跨别的「…」）找紧挨着的「N 次」，只收 N 等于这一组全窗口次数的，
-    「等于按钮 / 等于推荐 N 次」是统计说明，「N 次以上」「N 次/周」是别的计量，都不算。taken 是紧跟写法已经认过的数字位置（所有组的）。
-    返回 [(位置, 次数, 括号, 离名字隔几个字)]，一个位置只出一条，取最近的那次名字。"""
+    在同一句里（不跨句号、分号、换行，也不跨别的带引号的名字）找「N 次」，只收 N 等于这一组全窗口次数的；写在名字前面的
+    次数还要和名字在同一分句（不跨逗号、顿号）。「等于按钮 / 等于推荐 N 次」是统计说明，「N 次以上」「N 次/周」是别的计量，
+    都不算。taken 是所有组紧跟写法已经认过的数字位置。
+    返回 [(位置, 次数, 括号, 是否和名字在同一分句)]，一个位置只出一条（同一分句的那次名字优先）。"""
     number = re.compile("(?:共|合计|总共)?\\s*(\\d+)\\s*次(?!以上|以下|左右|多|/|每)\\s*([（(][^）)\n]*[）)])?")
     found = {}
     for m in quoted_name.finditer(text):
-        lo = max(m.start() - LOOSE_SPAN, 0, *(text.rfind(c, 0, m.start()) + 1 for c in "。；;\n」”『「“"))
-        hi_cands = [text.find(c, m.end()) for c in "。；;\n「“『"]
+        quote_lo = max(text.rfind(c, 0, m.start()) + 1 for c in SENTENCE_ENDS + QUOTES)
+        clause_lo = max(text.rfind(c, 0, m.start()) + 1 for c in CLAUSE_ENDS)
+        lo = max(m.start() - LOOSE_SPAN, 0, quote_lo, clause_lo)
+        hi_cands = [text.find(c, m.end()) for c in SENTENCE_ENDS + QUOTES]
         hi = min([m.end() + LOOSE_SPAN] + [x for x in hi_cands if x != -1])
         for side, span in enumerate(((lo, m.start()), (m.end(), hi))):
             for n in number.finditer(text, *span):
@@ -1685,9 +1697,9 @@ def loose_counts(text, quoted_name, count, taken):
                     continue
                 if re.search("[」”\"』][ \\t：:]{0,2}(?:共|合计|总共)?\\s*$", text[max(pos - 12, 0):pos]):
                     continue  # 紧跟在别的引号名字后面，是那一组的次数
-                distance = n.start(1) - m.end() if side else m.start() - n.end()
-                if pos not in found or distance < found[pos][3]:
-                    found[pos] = (pos, count, n.group(2), distance)
+                same_clause = not side or not any(c in text[m.end():n.start(1)] for c in CLAUSE_ENDS)
+                if pos not in found or (same_clause and not found[pos][3]):
+                    found[pos] = (pos, count, n.group(2), same_clause)
     return list(found.values())
 
 

@@ -229,6 +229,8 @@ class ScanTests(FixtureCase):
         manifest = json.loads((self.tmp / "codex" / sr.COMPLETE_NAME).read_text(encoding="utf-8"))
         self.assertEqual(manifest["excluded_days"], result["excluded_days"])
         self.assertEqual(manifest["generated_at"], result["generated_at"])
+        self.assertEqual(manifest["scan_started_at"], result["scan_started_at"])
+        self.assertLessEqual(result["scan_started_at"], result["generated_at"])
         self.assertEqual(manifest["filters"]["timezone"], "Asia/Shanghai")
 
     def test_existing_rules_are_flagged(self):
@@ -321,8 +323,8 @@ class SinceLastTests(unittest.TestCase):
         self.temp.cleanup()
 
     def make(self, name, status="complete_for_found_files", md=True, manifest=True, projects=(), window=None,
-             generated=None, excluded=(), timezone="Asia/Shanghai", roots=()):
-        """照扫描的写法造一个输出目录：两份结果，最后写完整性清单。默认在窗口结束后才生成（每天都过完了）。"""
+             started=None, generated=None, excluded=(), timezone="Asia/Shanghai", roots=()):
+        """照扫描的写法造一个输出目录：两份结果，最后写完整性清单。默认在窗口结束后才开始扫描（每天都过完了）。"""
         out = self.root / name
         out.mkdir()
         days = re.search(r"(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})", name).groups()
@@ -332,9 +334,9 @@ class SinceLastTests(unittest.TestCase):
         if md:
             (out / "signals.md").write_text("# signals %s\n" % name, encoding="utf-8")
         if manifest:
-            generated = generated or "%sT00:30:00+08:00" % end_day.isoformat()
+            started = started or "%sT00:30:00+08:00" % end_day.isoformat()
             sr.write_complete_manifest(out, start_day, end_day, sr.scan_filters("all", list(projects), timezone, roots),
-                                       status, generated, list(excluded))
+                                       status, started, generated or started, list(excluded))
         return out
 
     def start(self, suffix="", projects=(), timezone="Asia/Shanghai", roots=()):
@@ -342,16 +344,24 @@ class SinceLastTests(unittest.TestCase):
 
     # 第 6 轮审查 MS182-P1-05：日期区间被盖住，不等于那天的数据都扫到了
     def test_day_still_running_when_a_complete_retro_was_generated_is_not_covered(self):
-        self.make("2026-11-21_2026-11-29", generated="2026-11-28T15:00:00+08:00")
+        self.make("2026-11-21_2026-11-29", started="2026-11-28T15:00:00+08:00")
         start, reason = self.start()
         self.assertEqual(start, sr.date(2026, 11, 28))
         self.assertIn("还没过完", reason)
 
     def test_old_complete_then_later_partial_while_files_kept_growing(self):
         # 完整复盘在 11-27 白天生成：11-27 当天后来追加的消息它没看到，后来的 partial 也没补上
-        self.make("2026-11-21_2026-11-28", generated="2026-11-27T10:00:00+08:00")
-        self.make("2026-11-24_2026-12-01", status="partial", generated="2026-12-01T09:00:00+08:00")
+        self.make("2026-11-21_2026-11-28", started="2026-11-27T10:00:00+08:00")
+        self.make("2026-11-24_2026-12-01", status="partial", started="2026-12-01T09:00:00+08:00")
         self.assertEqual(self.start()[0], sr.date(2026, 11, 27))
+
+    def test_scan_that_crossed_midnight_does_not_cover_the_day_it_started_on(self):
+        # 第 7 轮审查 MS182-P1-05：11-27 23:50 开始读、11-28 00:05 写完。开始读之后 11-27 还可能追加消息，
+        # 生成时间已经是 11-28，但 11-27 不能算盖住
+        self.make("2026-11-21_2026-11-28", started="2026-11-27T23:50:00+08:00", generated="2026-11-28T00:05:00+08:00")
+        start, reason = self.start()
+        self.assertEqual(start, sr.date(2026, 11, 27))
+        self.assertIn("开始扫描时这天还没过完", reason)
 
     def test_days_with_excluded_sessions_are_not_covered(self):
         self.make("2026-11-21_2026-11-28", excluded=["2026-11-24"])
@@ -375,7 +385,7 @@ class SinceLastTests(unittest.TestCase):
     def test_malformed_manifest_is_skipped_not_fatal(self):
         # 第 6 轮审查 MS182-P2-12：合法 JSON、结构不对的清单跳过，不让 --since-last 整体退出
         self.make("2026-11-21_2026-11-28")
-        for number, broken in enumerate(({"files": []}, {"window": []}, {"generated_at": 5}, {"excluded_days": "x"}, []), 2):
+        for number, broken in enumerate(({"files": []}, {"window": []}, {"scan_started_at": 5}, {"scan_started_at": None}, {"excluded_days": "x"}, []), 2):
             out = self.make("2026-11-28_2026-12-01-%d" % number)
             manifest = json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8"))
             if isinstance(broken, dict):
@@ -498,7 +508,7 @@ class SinceLastTests(unittest.TestCase):
         (out / "signals.md").write_text("x", encoding="utf-8")
         sr.write_complete_manifest(out, sr.date(2026, 11, 25), sr.date(2026, 11, 30),
                                    sr.scan_filters("claude", [], "Asia/Shanghai", ()), "complete_for_found_files",
-                                   "2026-11-30T01:00:00+08:00", [])
+                                   "2026-11-30T01:00:00+08:00", "2026-11-30T01:00:00+08:00", [])
         self.assertEqual(self.start()[0], sr.date(2026, 11, 26))
 
     def test_cli_scan_writes_manifest_and_since_last_resumes_from_it(self):
@@ -669,8 +679,8 @@ class OriginTests(FixtureCase):
         self.assertEqual(code, 2)
         self.assertIn("--short-min", err)
 
-    def test_loose_count_goes_to_the_nearest_group_only(self):
-        # 第 6 轮审查 P2-11：两组全窗口次数相同时，隔开写的次数只归离它最近的那一组，一样近就谁也不归
+    def test_loose_count_goes_to_one_group_only(self):
+        # 第 6 轮审查 P2-11：两组全窗口次数相同时，隔开写的次数只归一组，分不出来就谁也不归
         shorts = [{"id": "S1", "text": "合并", "count": 40, "channels": {"输入框": 40}},
                   {"id": "S2", "text": "继续", "count": 40, "channels": {"输入框": 30, "驿窗侧栏": 10}}]
         seen, problems = sr.check_proposal("- 你回「合并」放行 40 次（输入框 40），后面说到「继续」另算\n", shorts)
@@ -681,6 +691,20 @@ class OriginTests(FixtureCase):
         self.assertEqual(sr.check_proposal("- 「合并」放40次放「继续」\n", shorts), ([], []))
         # 紧跟写法认过的位置不再分给别的组
         self.assertEqual(sr.check_proposal("- 先说「继续」，再说「合并」40 次（输入框 40）\n", shorts), (["S1"], []))
+        # 第 7 轮审查 MS182-P2-11：次数夹在两个名字中间时不按远近归。写在名字前面的次数不跨逗号；两组都在同一分句、分不出来的
+        # 谁也不归；所有被认作名字两边的引号（含 ASCII 双引号、『』）都是边界
+        for quote in ("「」", '""', "『』"):
+            left, right = quote
+            other = "- %s继续%s重复发生 40 次，另提%s合并%s\n" % (left, right, left, right)
+            seen, problems = sr.check_proposal(other, shorts)
+            self.assertEqual((seen, [p["id"] for p in problems]), (["S2"], ["S2"]), quote)
+            both = "- %s继续%s重复发生 40 次又提%s合并%s\n" % (left, right, left, right)
+            self.assertEqual(sr.check_proposal(both, shorts), ([], []), quote)
+            later = "- 先说%s继续%s，再讲很久以后 40 次（输入框 40）回%s合并%s\n" % (left, right, left, right)
+            self.assertEqual(sr.check_proposal(later, shorts), (["S1"], []), quote)
+            # 前一个名字往后找次数，碰到下一个带引号的名字就停：40 次只归紧挨着它的「继续」
+            stop = "- %s合并%s那周和%s继续%s一起 40 次\n" % (left, right, left, right)
+            self.assertEqual(sr.check_proposal(stop, shorts)[0], ["S2"], quote)
 
     def test_check_proposal_split(self):
         # 盲测 E2 三轮都卡在「合并」次数没带来源拆分；改成机检。样例的写法取自前几轮真实提案
