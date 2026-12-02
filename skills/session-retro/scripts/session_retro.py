@@ -1579,25 +1579,55 @@ def check_proposal(text, shorts):
         tail = "(?:共|合计|总共)?\\s*(\\d+)(?:\\s*次%s|(?=\\s*(?:[（(，,、。；;|)）\\]\n]|$)))\\s*([（(][^）)\n]*[）)])?" % edge
         quoted = re.compile("[「“\"『](?:%s)[」”\"』][ \\t：:]{0,2}" % alt + tail)
         bare = re.compile("(?<![\\w\u4e00-\u9fff])(?:%s)[ \\t：:]{0,2}" % alt + tail)  # 「合并 40」这种不加引号的写法
-        hits = sorted(list(quoted.finditer(text)) + list(bare.finditer(text)), key=lambda m: m.start())
+        # 每处写到次数的地方记成（位置、次数、括号），位置取数字处
+        hits = [(m.start(1), int(m.group(1)), m.group(2)) for m in list(quoted.finditer(text)) + list(bare.finditer(text))]
+        hits += loose_counts(text, re.compile("[「“\"『](?:%s)[」”\"』]" % alt), item["count"], {h[0] for h in hits})
+        hits.sort()
         if not hits:
             continue
         seen.append(item["id"])
-        full = [m for m in hits if int(m.group(1)) == item["count"]]
+        full = [h for h in hits if h[1] == item["count"]]
         canon = "「%s」%d 次（%s）" % (item["text"], item["count"], "、".join("%s %d" % (k, v) for k, v in item["channels"].items()))
-        line_of = lambda m: text.count("\n", 0, m.start()) + 1
+        line_of = lambda pos: text.count("\n", 0, pos) + 1
         if not full:
             continue  # 只提到、没写全窗口次数（比如只写分段次数），不强求
         first = full[0]
-        if parse_split(first.group(2), item) == (None, None):  # 「（20 次等于推荐）」这种括号不算拆分
-            problems.append({"id": item["id"], "line": line_of(first), "problem": "第一次写全窗口次数没带来源拆分", "expected": canon})
-        for m in full:
-            got, problem = parse_split(m.group(2), item)
+        if parse_split(first[2], item) == (None, None):  # 「（20 次等于推荐）」这种括号不算拆分
+            problems.append({"id": item["id"], "line": line_of(first[0]), "problem": "第一次写全窗口次数没带来源拆分", "expected": canon})
+        for pos, _, paren in full:
+            got, problem = parse_split(paren, item)
             if problem:
-                problems.append({"id": item["id"], "line": line_of(m), "problem": problem, "expected": canon})
+                problems.append({"id": item["id"], "line": line_of(pos), "problem": problem, "expected": canon})
             elif got is not None and got != item["channels"]:
-                problems.append({"id": item["id"], "line": line_of(m), "problem": "来源拆分和 signals 对不上：%s" % m.group(2), "expected": canon})
+                problems.append({"id": item["id"], "line": line_of(pos), "problem": "来源拆分和 signals 对不上：%s" % paren, "expected": canon})
     return seen, problems
+
+
+LOOSE_SPAN = 25  # 名字和次数隔开写时，两者之间最多隔几个字
+
+
+def loose_counts(text, quoted_name, count, taken):
+    """对话回复常把名字和次数隔开写：「你回「合并」放行，共 40 次」「40 次替 AI 回「合并」」。
+    在同一句里（不跨句号、分号、换行，不跨别的「…」）找紧挨着的「N 次」，只收 N 等于这一组全窗口次数的，
+    「等于按钮 / 等于推荐 N 次」是统计说明，「N 次以上」「N 次/周」是别的计量，都不算。taken 是紧跟写法已经认过的数字位置。"""
+    number = re.compile("(?:共|合计|总共)?\\s*(\\d+)\\s*次(?!以上|以下|左右|多|/|每)\\s*([（(][^）)\n]*[）)])?")
+    found = []
+    for m in quoted_name.finditer(text):
+        lo = max(m.start() - LOOSE_SPAN, 0, *(text.rfind(c, 0, m.start()) + 1 for c in "。；;\n」”『「“"))
+        hi_cands = [text.find(c, m.end()) for c in "。；;\n「“『"]
+        hi = min([m.end() + LOOSE_SPAN] + [x for x in hi_cands if x != -1])
+        for span in ((lo, m.start()), (m.end(), hi)):
+            for n in number.finditer(text, *span):
+                pos = n.start(1)
+                if pos in taken or int(n.group(1)) != count or "等于" in text[max(pos - 8, 0):pos]:
+                    continue
+                if n.start(1) > 0 and text[n.start(1) - 1].isdigit():
+                    continue
+                if re.search("[」”\"』][ \\t：:]{0,2}(?:共|合计|总共)?\\s*$", text[max(pos - 12, 0):pos]):
+                    continue  # 紧跟在别的引号名字后面，是那一组的次数
+                found.append((pos, count, n.group(2)))
+                taken = taken | {pos}
+    return found
 
 
 D_FIELDS = ("重复信号", "常浩在替 AI 做什么", "建议做法", "落点", "怎么量")
