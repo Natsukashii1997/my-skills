@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -1249,9 +1250,41 @@ def inside_git_repo(path):
 
 
 def write_private(path, text):
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    """整份写进同目录的临时文件，落盘后原子换上：读的人只会看到旧的整份或新的整份，看不到写了一半的。"""
+    path = Path(path)
+    temp = path.with_name(".%s.tmp-%d" % (path.name, os.getpid()))
+    fd = os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(str(temp), str(path))
+
+
+# 一次扫描的两份结果都换上之后，最后才写这份清单：记下窗口、筛选条件、覆盖状态和两份结果的摘要。
+# 「上次复盘以来」只认清单在、而且两份结果和清单里的摘要一致的目录，没写完、写坏、新旧混在一起的都不算。
+COMPLETE_NAME = "complete.json"
+RESULT_FILES = ("signals.json", "signals.md")
+
+
+def file_digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def scan_filters(source, projects):
+    return {"source": source, "projects": sorted(projects or [])}
+
+
+def write_complete_manifest(out, start_day, end_day, filters, status):
+    manifest = {
+        "tool": "session-retro",
+        "schema_version": SCHEMA_VERSION,
+        "window": {"start_day": start_day.isoformat(), "end_day": end_day.isoformat()},
+        "filters": filters,
+        "coverage_status": status,
+        "files": dict((name, file_digest(out / name)) for name in RESULT_FILES),
+    }
+    write_private(out / COMPLETE_NAME, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
 
 
 # ---------------------------------------------------------------- 命令行
@@ -1263,55 +1296,91 @@ def project_suffix(projects):
     return ("_" + re.sub(r"[^\w\-]+", "-", "-".join(projects))) if projects else ""
 
 
-def find_last_retro(retro_dir, suffix=""):
-    """找上一次有效的复盘输出目录，返回 (开始日, 结束日, 覆盖状态, 目录) 或 None。
+def read_complete_retro(entry, filters):
+    """目录里有完整、和清单一致、筛选条件和这次相同的结果，返回 (开始日, 结束日, 覆盖状态)，否则 None。"""
+    try:
+        with open(str(entry / COMPLETE_NAME), encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        if not isinstance(manifest, dict) or manifest.get("tool") != "session-retro":
+            return None
+        if manifest.get("filters") != filters:
+            return None
+        files = manifest.get("files") or {}
+        if any(files.get(name) != file_digest(entry / name) for name in RESULT_FILES):
+            return None
+        window = manifest["window"]
+        start_day = date.fromisoformat(window["start_day"])
+        end_day = date.fromisoformat(window["end_day"])
+        status = manifest.get("coverage_status")
+    except (ValueError, OSError, KeyError, TypeError):
+        return None
+    if not status or start_day >= end_day:
+        return None
+    return start_day, end_day, status
 
-    只认 signals.json 能读、带 coverage_status、旁边有 signals.md 的目录：扫描失败留下的空目录、
-    写了一半的目录不算，不能把复盘窗口往前推。目录名的后缀要和这次的项目后缀一致（可带 -2、-3 编号）；
-    手工改过名的目录（如 baseline-…、…-split-…）不认。
+
+def find_retros(retro_dir, suffix, filters):
+    """列出以前每次有效复盘的 (开始日, 结束日, 覆盖状态, 目录)。
+
+    只认写完了的目录（见 COMPLETE_NAME），筛选条件（来源、项目）要和这次完全一样；目录名的后缀要和这次的
+    项目后缀一致（可带 -2、-3 编号），手工改过名的目录（如 baseline-…、…-split-…）不认。
     """
     retro_dir = Path(retro_dir)
     if not retro_dir.is_dir():
-        return None
+        return []
     allowed = re.compile("^" + re.escape(suffix) + r"(?:-\d+)?$")
-    best = None
-    for entry in retro_dir.iterdir():
+    found = []
+    for entry in sorted(retro_dir.iterdir()):
         match = RETRO_DIR_PATTERN.match(entry.name)
         if not match or not entry.is_dir() or not allowed.match(match.group(3)):
             continue
-        try:
-            start_day = date.fromisoformat(match.group(1))
-            end_day = date.fromisoformat(match.group(2))
-            with open(str(entry / "signals.json"), encoding="utf-8") as handle:
-                status = json.load(handle).get("coverage_status")
-        except (ValueError, OSError):
-            continue
-        if not status or not (entry / "signals.md").is_file():
-            continue
-        key = (end_day, start_day, entry.stat().st_mtime)
-        if best is None or key > best[0]:
-            best = (key, (start_day, end_day, status, entry))
-    return best[1] if best else None
+        retro = read_complete_retro(entry, filters)
+        if retro is not None:
+            found.append(retro + (entry,))
+    return found
 
 
-def since_last_start(retro_dir, suffix, today):
-    """「上次复盘以来」的开始日和一句说明。上次有缺口（partial）就把那一段重扫一遍。"""
-    last = find_last_retro(retro_dir, suffix)
-    if last is None:
-        return today - timedelta(days=6), "没有找到有效的上次复盘，用最近 7 天"
-    start_day, end_day, status, entry = last
-    if (today - end_day).days > 30:
-        return today - timedelta(days=6), "上次复盘（%s）距今超过 30 天，用最近 7 天" % entry.name
-    if status != "complete_for_found_files":
-        return start_day, "上次复盘（%s）覆盖有缺口（%s），从它的开始日重扫" % (entry.name, status)
-    return end_day, "从上次复盘（%s）的结束日开始" % entry.name
+def _days(start_day, end_day):
+    return set(start_day + timedelta(days=n) for n in range((end_day - start_day).days))
+
+
+def since_last_start(retro_dir, suffix, today, filters=None):
+    """「上次复盘以来」的开始日和一句说明。
+
+    最近 30 天内的有效复盘里：有缺口（partial）的那几天，只要后来没有哪次完整复盘盖住，就从最早没盖住的
+    那天重扫；都盖住了，就从完整复盘的最晚结束日接上。
+    """
+    filters = filters if filters is not None else scan_filters("all", [])
+    horizon = today - timedelta(days=30)
+    retros = [item for item in find_retros(retro_dir, suffix, filters) if item[1] > horizon]
+    if not retros:
+        return today - timedelta(days=6), "没有找到最近 30 天内有效的上次复盘，用最近 7 天"
+    covered = set()
+    for start_day, end_day, status, _ in retros:
+        if status == "complete_for_found_files":
+            covered |= _days(start_day, end_day)
+    gaps = {}
+    for start_day, end_day, status, entry in retros:
+        if status != "complete_for_found_files":
+            for day in _days(start_day, end_day) - covered:
+                gaps.setdefault(day, entry.name)
+    if gaps:
+        first = min(gaps)
+        start = max(first, horizon)
+        reason = "上次复盘（%s）覆盖有缺口，%s 起没有被后来的完整复盘盖住，从这天重扫" % (gaps[first], first.isoformat())
+        if start != first:
+            reason += "（只往回补到 30 天前的 %s）" % start.isoformat()
+        return min(start, today), reason
+    last = max((item for item in retros if item[2] == "complete_for_found_files"), key=lambda item: (item[1], item[0]))
+    return min(last[1], today), "从上次复盘（%s）的结束日开始" % last[3].name
 
 
 def resolve_window(args, zone):
     if getattr(args, "since_last", False) and not args.start:
         today = datetime.now(zone).date()
         start_day, reason = since_last_start(
-            Path.home() / "session-retro", project_suffix(args.project), today)
+            Path.home() / "session-retro", project_suffix(args.project), today,
+            scan_filters(args.source, args.project))
         sys.stderr.write("窗口：%s\n" % reason)
         args.start = start_day.isoformat()
     if args.start:
@@ -1385,6 +1454,7 @@ def cmd_scan(args):
         pass
     write_private(out / "signals.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     write_private(out / "signals.md", render_markdown(result))
+    write_complete_manifest(out, start_day, end_day, scan_filters(args.source, args.project), result["coverage_status"])
     signals = result["signals"]
     sys.stdout.write("已写入 %s\n用户原话 %d 条，拒绝/中断 %d 条，连续失败 %d 组；覆盖状态 %s\n" % (
         short_path(out), len(signals["user_messages"]), len(signals["rejections"]), len(signals["repeated_failures"]), result["coverage_status"]))

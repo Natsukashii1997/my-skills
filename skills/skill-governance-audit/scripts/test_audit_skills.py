@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -165,6 +166,92 @@ class AuditBehaviorTests(unittest.TestCase):
         duplicate = [item for item in result.diagnostics if item.code == "DUPLICATE_SKILL_NAME"]
         self.assertEqual([item.scope for item in duplicate], ["installed"])
         self.assertEqual(result.blocking_error_count, 0)
+
+    def test_installed_warning_still_needs_acknowledgement_pre_install(self) -> None:
+        # MS182-P1-06: only pre-existing installed *errors* are exempt; warnings are not.
+        write_skill(self.installed, "odd-name", folder="other-folder")
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        warning = [item for item in result.diagnostics if item.code == "FOLDER_NAME_MISMATCH"]
+        self.assertEqual([item.scope for item in warning], ["installed"])
+        self.assertFalse(result.passed)
+        self.assertEqual(result.blocking_unacknowledged_warning_count, 1)
+        self.assertNotIn("[ENVIRONMENT]", AUDIT.render_text(result))
+        acknowledged = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+            ack_warnings=("FOLDER_NAME_MISMATCH",),
+        )
+        self.assertTrue(acknowledged.passed)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions")
+    def test_unenumerable_installed_root_blocks_pre_install(self) -> None:
+        # MS182-P1-02: when an installed root cannot be listed, a same-name Skill inside it
+        # cannot be ruled out, so the finding is not an unrelated environment problem.
+        write_skill(self.candidate, "bounded-helper")
+        locked = self.base / "locked"
+        write_skill(locked, "bounded-helper")
+        locked.chmod(0)
+        try:
+            result = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,),
+                installed_roots=(self.installed, locked),
+            )
+        finally:
+            locked.chmod(0o755)
+        self.assertFalse(result.passed)
+        blocking = [
+            item for item in result.diagnostics
+            if item.code == "SKILL_DISCOVERY_ERROR" and item.scope == "candidate"
+        ]
+        self.assertTrue(blocking)
+        self.assertIn("cannot be ruled out", blocking[0].message)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions")
+    def test_unreadable_link_target_is_traced_back_to_its_installed_alias(self) -> None:
+        # MS182-P1-02: the link is named after the candidate but its target folder is not; the
+        # finding is reported on the target path and must still be tied to the alias.
+        write_skill(self.candidate, "bounded-helper")
+        target = write_skill(self.base / "source", "bounded-helper", folder="vendored-copy")
+        (self.installed / "bounded-helper").symlink_to(target, target_is_directory=True)
+        (target / "SKILL.md").chmod(0)
+        try:
+            result = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+            )
+        finally:
+            (target / "SKILL.md").chmod(0o644)
+        unreadable = [item for item in result.diagnostics if item.code == "UNREADABLE_SKILL"]
+        self.assertTrue(unreadable)
+        self.assertNotIn("bounded-helper", Path(unreadable[0].path).parts)
+        self.assertEqual(unreadable[0].scope, "candidate")
+        self.assertFalse(result.passed)
+        (self.installed / "bounded-helper").unlink()
+        (self.installed / "other-tool").symlink_to(target, target_is_directory=True)
+        (target / "SKILL.md").chmod(0)
+        try:
+            unrelated = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+            )
+        finally:
+            (target / "SKILL.md").chmod(0o644)
+        unreadable = [item for item in unrelated.diagnostics if item.code == "UNREADABLE_SKILL"]
+        self.assertEqual([item.scope for item in unreadable], ["installed"])
+        self.assertTrue(unrelated.passed)
+
+    def test_candidate_linking_to_an_installed_skill_is_rejected(self) -> None:
+        # MS182-P1-02: a candidate that only links to an installed copy must not be audited as
+        # a new package while the installed entry silently drops out of conflict checks.
+        installed = write_skill(self.installed, "legacy-tool")
+        (self.candidate / "legacy-tool").symlink_to(installed, target_is_directory=True)
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+            allow_replace=("legacy-tool",),
+        )
+        self.assertFalse(result.passed)
+        rejected = [item for item in result.diagnostics if item.code == "CANDIDATE_IS_INSTALLED"]
+        self.assertEqual([item.scope for item in rejected], ["candidate"])
 
     def test_linked_installed_skill_is_scanned_and_blocks_duplicate(self) -> None:
         source = write_skill(self.base / "source", "linked-demo")

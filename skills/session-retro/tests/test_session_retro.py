@@ -8,6 +8,7 @@ import argparse
 import contextlib
 import io
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -264,7 +265,7 @@ class ScanTests(FixtureCase):
             self.assertEqual(list(busy.iterdir()), [])
             fourth = home / "session-retro" / "2026-10-30_2026-11-01-4"
             self.assertTrue((fourth / "signals.json").exists())
-            self.assertEqual(sorted(p.name for p in fourth.iterdir()), ["signals.json", "signals.md"])
+            self.assertEqual(sorted(p.name for p in fourth.iterdir()), ["complete.json", "signals.json", "signals.md"])
         finally:
             if old_home is None:
                 os.environ.pop("HOME", None)
@@ -303,7 +304,7 @@ class ScanTests(FixtureCase):
 
 
 class SinceLastTests(unittest.TestCase):
-    """「上次复盘以来」只认有完整结果的目录（my-skills#182 第 3 轮审查 MS182-P1-05）。"""
+    """「上次复盘以来」只认写完了的结果，按覆盖区间找缺口（my-skills#182 第 3、5 轮审查 MS182-P1-05、P1-07、P2-09）。"""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -313,61 +314,148 @@ class SinceLastTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def make(self, name, status="complete_for_found_files", md=True):
+    def make(self, name, status="complete_for_found_files", md=True, manifest=True, projects=(), window=None):
+        """照扫描的写法造一个输出目录：两份结果，最后写完整性清单。"""
         out = self.root / name
         out.mkdir()
+        days = re.search(r"(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})", name).groups()
+        start_day, end_day = window or [sr.date.fromisoformat(part) for part in days]
         if status is not None:
-            (out / "signals.json").write_text(json.dumps({"coverage_status": status}), encoding="utf-8")
+            (out / "signals.json").write_text(json.dumps({"coverage_status": status, "name": name}), encoding="utf-8")
         if md:
-            (out / "signals.md").write_text("# signals\n", encoding="utf-8")
+            (out / "signals.md").write_text("# signals %s\n" % name, encoding="utf-8")
+        if manifest:
+            sr.write_complete_manifest(out, start_day, end_day, sr.scan_filters("all", list(projects)), status)
         return out
 
+    def start(self, suffix="", projects=()):
+        return sr.since_last_start(self.root, suffix, self.today, sr.scan_filters("all", list(projects)))
+
     def test_no_previous_retro_uses_last_seven_days(self):
-        start, reason = sr.since_last_start(self.root, "", self.today)
+        start, reason = self.start()
         self.assertEqual(start, sr.date(2026, 11, 26))
         self.assertIn("没有找到", reason)
 
     def test_failed_scan_leftovers_do_not_advance_window(self):
         self.make("2026-11-21_2026-11-28")
         (self.root / "2026-11-28_2026-12-01").mkdir()  # 扫描中途失败留下的空目录
-        self.make("2026-11-28_2026-12-01-2", md=False)  # 写了一半：只有 signals.json
-        self.make("2026-11-28_2026-12-01-3", status=None)  # 只有 signals.md
-        start, reason = sr.since_last_start(self.root, "", self.today)
+        self.make("2026-11-28_2026-12-01-2", md=False, manifest=False)  # 写了一半：只有 signals.json
+        self.make("2026-11-28_2026-12-01-3", status=None, manifest=False)  # 只有 signals.md
+        self.make("2026-11-28_2026-12-01-4", manifest=False)  # 两份都在，但清单没写上
+        start, reason = self.start()
         self.assertEqual(start, sr.date(2026, 11, 28))
         self.assertIn("2026-11-21_2026-11-28", reason)
+
+    def test_results_that_do_not_match_the_manifest_do_not_count(self):
+        self.make("2026-11-21_2026-11-28")
+        empty_md = self.make("2026-11-28_2026-12-01")
+        (empty_md / "signals.md").write_text("", encoding="utf-8")  # JSON 完整、Markdown 为空
+        cut_md = self.make("2026-11-28_2026-12-01-2")
+        (cut_md / "signals.md").write_text("# sig", encoding="utf-8")  # Markdown 只写了一部分
+        mixed = self.make("2026-11-28_2026-12-01-3")
+        (mixed / "signals.json").write_text(json.dumps({"coverage_status": "partial"}), encoding="utf-8")  # 新 JSON + 旧 Markdown
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 28))
+
+    def test_interrupted_scan_into_existing_out_dir_does_not_advance(self):
+        # 用 --out 覆盖一个原来有效的目录，写 Markdown 时中断：旧清单还在，但摘要对不上，不再算数
+        self.make("2026-11-21_2026-11-28")
+        out = self.make("2026-11-28_2026-12-01")
+        real_write = sr.write_private
+
+        def failing(path, text):
+            if Path(path).name == "signals.md":
+                raise OSError("disk full")
+            real_write(path, text)
+
+        args = sr.build_parser().parse_args(
+            ["scan", "--start", "2026-11-28", "--end", "2026-12-01", "--out", str(out), "--allow-in-repo",
+             "--claude-root", str(self.root / "none"), "--codex-root", str(self.root / "none"), "--no-default-rules"])
+        with unittest.mock.patch.object(sr, "write_private", failing), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(OSError):
+                sr.cmd_scan(args)
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 28))
+        self.assertNotIn("disk", (out / "signals.md").read_text(encoding="utf-8"))  # 旧 Markdown 没被写成半份
 
     def test_numbered_rerun_with_full_results_counts(self):
         self.make("2026-11-21_2026-11-28")
         self.make("2026-11-28_2026-12-01-2")
-        start, _ = sr.since_last_start(self.root, "", self.today)
-        self.assertEqual(start, sr.date(2026, 12, 1))
+        self.assertEqual(self.start()[0], sr.date(2026, 12, 1))
 
     def test_partial_coverage_rescans_from_its_start(self):
         self.make("2026-11-21_2026-11-28", status="partial")
-        start, reason = sr.since_last_start(self.root, "", self.today)
+        start, reason = self.start()
         self.assertEqual(start, sr.date(2026, 11, 21))
         self.assertIn("缺口", reason)
 
+    def test_later_complete_retro_does_not_hide_an_uncovered_partial(self):
+        # 同一结束日：后一次完整复盘开始得更晚，11-21 到 11-27 仍没盖住
+        self.make("2026-11-21_2026-12-01", status="partial")
+        self.make("2026-11-28_2026-12-01")
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 21))
+
+    def test_partial_before_a_later_complete_retro_with_another_end_day(self):
+        self.make("2026-11-21_2026-11-28", status="partial")
+        self.make("2026-11-28_2026-12-01")
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 21))
+
+    def test_partial_fully_covered_by_a_complete_retro_is_closed(self):
+        self.make("2026-11-21_2026-11-25", status="partial")
+        self.make("2026-11-20_2026-12-01")
+        self.assertEqual(self.start()[0], sr.date(2026, 12, 1))
+        self.make("2026-11-28_2026-12-01-2", status="partial")  # 同一结束日、开始更晚的 partial 也被盖住
+        self.assertEqual(self.start()[0], sr.date(2026, 12, 1))
+
+    def test_only_the_uncovered_part_of_a_partial_is_rescanned(self):
+        self.make("2026-11-21_2026-11-28")
+        self.make("2026-11-24_2026-12-01", status="partial")
+        start, reason = self.start()
+        self.assertEqual(start, sr.date(2026, 11, 28))
+        self.assertIn("2026-11-24_2026-12-01", reason)
+
     def test_older_than_thirty_days_falls_back(self):
         self.make("2026-10-01_2026-10-08")
-        start, reason = sr.since_last_start(self.root, "", self.today)
+        start, reason = self.start()
         self.assertEqual(start, sr.date(2026, 11, 26))
         self.assertIn("30 天", reason)
 
+    def test_retro_that_ran_today_resumes_today(self):
+        self.make("2026-11-26_2026-12-03")  # 结束日是不含的明天
+        self.assertEqual(self.start()[0], self.today)
+
     def test_project_retros_are_kept_apart(self):
         self.make("2026-11-21_2026-11-28")
-        self.make("2026-11-25_2026-11-30_招生")
+        self.make("2026-11-25_2026-11-30_招生", projects=("招生",))
         self.make("baseline-2026-11-13_2026-11-30")
-        self.assertEqual(sr.since_last_start(self.root, "", self.today)[0], sr.date(2026, 11, 28))
-        self.assertEqual(sr.since_last_start(self.root, "_招生", self.today)[0], sr.date(2026, 11, 30))
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 28))
+        self.assertEqual(self.start("_招生", ("招生",))[0], sr.date(2026, 11, 30))
 
-    def test_cli_since_last_reports_window_and_explicit_start_wins(self):
+    def test_projects_with_the_same_suffix_are_kept_apart(self):
+        # --project "team/a" 和 --project "team-a" 目录后缀都是 _team-a，靠清单里的原始筛选条件分开
+        self.assertEqual(sr.project_suffix(["team/a"]), sr.project_suffix(["team-a"]))
+        self.make("2026-11-25_2026-11-30_team-a", projects=("team/a",))
+        self.assertEqual(self.start("_team-a", ("team-a",))[0], sr.date(2026, 11, 26))
+        self.assertEqual(self.start("_team-a", ("team/a",))[0], sr.date(2026, 11, 30))
+
+    def test_source_filter_must_match(self):
+        out = self.root / "2026-11-25_2026-11-30"
+        out.mkdir()
+        (out / "signals.json").write_text("{}", encoding="utf-8")
+        (out / "signals.md").write_text("x", encoding="utf-8")
+        sr.write_complete_manifest(out, sr.date(2026, 11, 25), sr.date(2026, 11, 30),
+                                   sr.scan_filters("claude", []), "complete_for_found_files")
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 26))
+
+    def test_cli_scan_writes_manifest_and_since_last_resumes_from_it(self):
         home = self.root / "home"
         (home / "session-retro").mkdir(parents=True)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(self.root / "none"), "--codex-root", str(self.root / "none"), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            sr.cmd_scan(sr.build_parser().parse_args(argv))
         out = home / "session-retro" / "2026-10-28_2026-10-30"
-        out.mkdir()
-        (out / "signals.json").write_text(json.dumps({"coverage_status": "complete_for_found_files"}), encoding="utf-8")
-        (out / "signals.md").write_text("x", encoding="utf-8")
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["complete.json", "signals.json", "signals.md"])
         args = sr.build_parser().parse_args(["scan", "--since-last", "--timezone", "Asia/Shanghai"])
         with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
                 unittest.mock.patch.object(sr, "datetime") as fake_dt, \
