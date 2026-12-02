@@ -1707,8 +1707,42 @@ D_FIELDS = ("重复信号", "常浩在替 AI 做什么", "建议做法", "落点
 D_HEADING = re.compile(r"(?m)^#{2,4}\s*(D\d+)\b")
 
 
-def check_d_items(text):
-    """D 类每条要有五项；重复信号要列 S / L 编号，有 S 组的，等于按钮、等于推荐都要写出次数（为 0 也写）。"""
+def check_total(signal, shorts):
+    """合组的「合计 N 次，其中等于按钮 X、等于推荐 Y」要等于它那一段列出的各 S 组相加。
+    一条里可以分几段小计：每个「合计」加的是上一个合计那句之后、它之前写到的编号；前面没写编号的（「2 组合计 9 次」
+    后面分行列），加它之后到下一个合计之前的编号。段里有 L 组（没有按钮数据）、或有 signals 里没有的编号时不核。
+    返回 [(问题说明, 应写成)]。"""
+    by_id = dict((item["id"], item) for item in shorts)
+    totals = list(re.finditer(r"合计\s*(\d+)\s*次?", signal))
+    labels = ("合计", "等于按钮", "等于推荐")
+    problems, start = [], 0
+    for i, total in enumerate(totals):
+        # 等于按钮、等于推荐取合计后面同一句里第一次写到的数
+        stop = re.search("[。；;\n]", signal[total.end():])
+        end = total.end() + stop.start() if stop else len(signal)
+        rest = signal[total.end():end]
+        segment = signal[start:total.start()]
+        if not re.search(r"\b[SL]\d+", segment):
+            segment = signal[end:totals[i + 1].start() if i + 1 < len(totals) else len(signal)]
+        start = end
+        ids = list(dict.fromkeys(re.findall(r"\bS\d+\b", segment)))
+        if not ids or re.search(r"\bL\d+", segment) or any(x not in by_id for x in ids):
+            continue
+        want = [sum(by_id[x][k] for x in ids) for k in ("count", "equal_button", "equal_recommended")]
+        got = [int(total.group(1))]
+        for label in labels[1:]:
+            m = re.search(r"%s\s*[:：]?\s*(\d+)|(\d+)\s*次?\s*%s" % (label, label), rest)
+            got.append(int(m.group(1) or m.group(2)) if m else None)
+        wrong = ["%s写 %d、相加是 %d" % (labels[k], got[k], want[k]) for k in range(3) if got[k] is not None and got[k] != want[k]]
+        if wrong:
+            problems.append(("合组的数加不出来（按 %s 相加）：%s" % ("、".join(ids), "；".join(wrong)),
+                             "合计 %d 次，其中等于按钮 %d、等于推荐 %d" % tuple(want)))
+    return problems
+
+
+def check_d_items(text, shorts=()):
+    """D 类每条要有五项；重复信号要列 S / L 编号，有 S 组的，等于按钮、等于推荐都要写出次数（为 0 也写）；
+    合组的合计要能由列出的各组相加核对。"""
     problems = []
     heads = list(D_HEADING.finditer(text))
     for m in heads:
@@ -1738,6 +1772,8 @@ def check_d_items(text):
             if lack:
                 problems.append({"id": m.group(1), "line": line, "problem": "重复信号没写「%s」几次" % "」「".join(lack),
                                  "expected": "重复信号里写等于按钮几次、等于推荐几次，为 0 也写"})
+            for problem, expected in check_total(signal, shorts):
+                problems.append({"id": m.group(1), "line": line, "problem": problem, "expected": expected})
     return problems
 
 
@@ -1751,7 +1787,7 @@ def cmd_check(args):
         sys.stderr.write("读不了提案或 signals.json：%s\n" % error)
         return 2
     seen, problems = check_proposal(text, shorts)
-    problems += check_d_items(text)
+    problems += check_d_items(text, shorts)
     lines = ["提到的 S 组：%s" % ("、".join(seen) or "无")]
     for item in problems:
         lines.append("- 第 %d 行 %s：%s。应写成：%s" % (item["line"], item["id"], item["problem"], item["expected"]))
@@ -1806,7 +1842,7 @@ def build_parser():
     add_rule_args(match)
     match.set_defaults(func=cmd_match)
 
-    check = sub.add_parser("check", help="查提案或对话回复草稿：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有")
+    check = sub.add_parser("check", help="查提案或对话回复草稿：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有、合组合计能不能由列出的各组相加得到")
     check.add_argument("proposal", help="提案.md 路径")
     check.add_argument("--signals", help="signals.json 路径，默认和提案同目录")
     check.set_defaults(func=cmd_check)

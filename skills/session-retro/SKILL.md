@@ -119,7 +119,7 @@ python3 <本 skill 目录>/scripts/session_retro.py match --text "提案原文 1
 
 ## 5. 交付
 
-1. 把提案写成输出目录下的 `提案.md`，写完回读，核对：出处是否都对得上 `signals.md`（标了「（context）」的，用 `context` 能查到）；用 `check` 子命令查重复次数的来源拆分和 D 类五项（见下），不通过就照它给的「应写成」改，改到通过；有没有混进密钥，编号是否连续。写完把 `提案.md` 设成仅本人可读（`chmod 600`），和 `signals.*` 一致。
+1. 把提案写成输出目录下的 `提案.md`，写完回读，核对：出处是否都对得上 `signals.md`（标了「（context）」的，用 `context` 能查到）；用 `check` 子命令查重复次数的来源拆分、D 类五项和合组合计的加法（见下），不通过就照它给的「应写成」改，改到通过；有没有混进密钥，编号是否连续。写完把 `提案.md` 设成仅本人可读（`chmod 600`），和 `signals.*` 一致。
 
    ```sh
    python3 <本 skill 目录>/scripts/session_retro.py check <输出目录>/提案.md

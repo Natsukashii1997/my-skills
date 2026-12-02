@@ -786,6 +786,33 @@ class OriginTests(FixtureCase):
         code, _, err = run_cli(["check", str(self.tmp / "nowhere" / "提案.md")])
         self.assertEqual(code, 2)
 
+    def test_group_total_must_add_up(self):
+        # 第 22 轮盲测 E2：合组「合计 155 次」而列出的各组相加是 154，check 原先不核加法
+        def short(id_, count, button, rec):
+            return {"id": id_, "text": id_, "count": count, "equal_button": button, "equal_recommended": rec, "channels": {}}
+        shorts = [short("S1", 87, 82, 82), short("S7", 12, 0, 0), short("S21", 6, 6, 6), short("S27", 5, 5, 4), short("S9", 9, 1, 1)]
+        def check(signal):
+            return sr.check_d_items("### D1 放行 · 多次\n- 重复信号：" + signal + "\n- 常浩在替 AI 做什么：点头\n"
+                                    "- 建议做法：〔改规则〕\n- 落点：全局指令\n- 怎么量：下期次数\n", shorts)
+        self.assertEqual(check("S1 87 次、S7 12 次、S21 6 次、S27 5 次。合计 110 次，其中等于按钮 93、等于推荐 92"), [])
+        bad = check("S1 87 次、S7 12 次、S21 6 次、S27 5 次。合计 111 次，其中等于按钮 93、等于推荐 92（S7 等于按钮 0）")
+        self.assertEqual(len(bad), 1)
+        self.assertIn("合计写 111、相加是 110", bad[0]["problem"])
+        self.assertEqual(bad[0]["expected"], "合计 110 次，其中等于按钮 93、等于推荐 92")
+        self.assertIn("等于推荐写 91、相加是 92", check("S1、S7、S21、S27 合计 110 次，等于按钮 93、等于推荐 91")[0]["problem"])
+        self.assertIn("等于按钮写 90", check("S1、S7、S21、S27 合计 110 次，其中 90 次等于按钮、92 次等于推荐")[0]["problem"])
+        # 一条里分段小计：每个合计只加它那一段的编号；后面顺带提到的编号不算
+        self.assertEqual(check("S1 87 次、S7 12 次，合并类合计 99 次，等于按钮 82、等于推荐 82；另含 S21、S27，两组合计 11 次，"
+                               "等于按钮 11、等于推荐 10。S9 另说"), [])
+        self.assertEqual(len(check("S1、S7 合计 99 次，等于按钮 82、等于推荐 82；另含 S21、S27，两组合计 12 次，等于按钮 11、等于推荐 10")), 1)
+        # 编号写在合计后面的子项里
+        self.assertEqual(check("2 组合计 99 次，等于按钮 82、等于推荐 82\n  - S1 87 次\n  - S7 12 次"), [])
+        self.assertEqual(len(check("2 组合计 98 次，等于按钮 82、等于推荐 82\n  - S1 87 次\n  - S7 12 次")), 1)
+        # 有 L 组、有 signals 里没有的编号、单组不写合计：不核
+        self.assertEqual(check("S1、L2 合计 200 次，等于按钮 82、等于推荐 82"), [])
+        self.assertEqual(check("S1、S99 合计 200 次，等于按钮 82、等于推荐 82"), [])
+        self.assertEqual(check("S1 87 次，等于按钮 82、等于推荐 82"), [])
+
     def test_parse_split_project_names(self):
         # ChatGPT 审查第 4 轮 P2-07：projects 只存前 5 个，第 6 个项目名不能被当成认不出的来源
         names = ["proj-%s" % x for x in "abcdef"]
