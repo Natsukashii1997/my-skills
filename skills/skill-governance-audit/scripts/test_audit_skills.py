@@ -285,6 +285,26 @@ class AuditBehaviorTests(unittest.TestCase):
         self.assertIn("CANDIDATE_IS_INSTALLED", self.codes(result))
         self.assertNotIn("INSTALLED_ENTRY_CONFLICT", self.codes(result))
 
+    def test_installed_entry_whose_skill_name_cannot_be_confirmed_blocks_candidate(self) -> None:
+        # MS182-P1-06 (round 7): the installed ‘bounded-helper’ folder has no frontmatter name, so its
+        # MISSING_NAME error is an exempt environment error and no name clash is visible. Its folder name
+        # alone is no proof it holds the same Skill, so taking the entry over must stay blocked whatever
+        # warnings are acknowledged and whether or not --allow-replace names the candidate.
+        legacy = write_skill(self.installed, "bounded-helper")
+        text = (legacy / "SKILL.md").read_text(encoding="utf-8")
+        (legacy / "SKILL.md").write_text(text.replace("name: bounded-helper\n", "", 1), encoding="utf-8")
+        write_skill(self.candidate, "bounded-helper")
+        plain = AUDIT.audit("pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,))
+        self.assertIn("MISSING_NAME", self.codes(plain))
+        warnings = tuple(sorted({item.code for item in plain.diagnostics if item.severity == "warning"}))
+        for options in ({}, {"ack_warnings": warnings}, {"allow_replace": ("bounded-helper",), "ack_warnings": warnings}):
+            result = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,), **options
+            )
+            self.assertFalse(result.passed, options)
+            clash = [item for item in result.diagnostics if item.code == "INSTALLED_ENTRY_CONFLICT"]
+            self.assertEqual([item.scope for item in clash], ["candidate"], options)
+
     def test_installed_folder_holding_another_skill_blocks_candidate(self) -> None:
         write_skill(self.installed, "legacy-tool", folder="bounded-helper")
         write_skill(self.candidate, "bounded-helper")

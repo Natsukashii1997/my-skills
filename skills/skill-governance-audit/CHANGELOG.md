@@ -11,6 +11,7 @@ my-skills#182 第 2、3 轮审查（MS182-P1-02），常浩 2026-12-02 在 #182 
 - 新增（#182 第 6 轮审查 MS182-P1-06）：已装目录里的入口名（文件夹或链接名）也参与冲突检查。入口名和候选的技能名或文件夹名相同、却装着另一个技能（比如链接 `helper -> source/legacy-tool`）的，报 `INSTALLED_ENTRY_CONFLICT` 挡住候选，`--allow-replace` 不豁免；同一个技能按原名原样替换不算冲突。3 条回归测试。
 - 修正（#182 第 19 轮盲测 E2 暴露）：候选就是某个已装入口自己的内容时（比如直接审查已装入口里的 SKILL.md），只报 `CANDIDATE_IS_INSTALLED`，不再同时报 `INSTALLED_ENTRY_CONFLICT`。1 条回归测试。
 - 修正（同轮 E1 暴露，main 上就有）：post-install 一节写着可以用 `--installed-root`，脚本实际只认 `--root`（`--installed-root` 是 pre-install 的参数），说明改成和脚本一致。
+- 修正（#182 第 7 轮审查 MS182-P1-06）：入口冲突里「入口装的就是这个技能」只认 frontmatter 名字：入口里唯一的技能名字和候选一样才跳过。已装技能缺名字或名字读不出时，不再拿目录名顶替（原来缺名字的已装技能按目录名算作同一技能，它的 `MISSING_NAME` 又属豁免的环境错误，候选能 PASS）。回归测试覆盖不确认警告、确认警告、加 `--allow-replace` 三种情况。
 
 ## 0.2.0 - 2026-11-12
 

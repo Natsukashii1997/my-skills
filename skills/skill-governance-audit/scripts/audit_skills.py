@@ -2705,9 +2705,11 @@ def _entry_conflicts(
     installed_entries: Sequence[tuple[str, Path, Path]],
 ) -> list[Diagnostic]:
     """A candidate installs under its folder name (and is known by its frontmatter name). If an
-    installed root already has an entry by either name that holds a Skill with a different name,
-    installing would take over that entry even though no frontmatter names clash. --allow-replace
-    only covers replacing a Skill installed under its own name, so it does not excuse this."""
+    installed root already has an entry by either name that is not confirmed to hold this very Skill
+    (its only Skill carries the candidate's frontmatter name), installing would take over that entry
+    even though no frontmatter names clash. An installed Skill without a readable name is never taken
+    to be the same Skill on the strength of its folder name. --allow-replace only covers replacing a
+    Skill installed under its own name, so it does not excuse this."""
     installed = [record for record in records if record.origin == "installed"]
     conflicts: list[Diagnostic] = []
     for record in records:
@@ -2723,16 +2725,18 @@ def _entry_conflicts(
                 continue
             if candidate_dir == target:
                 continue  # The candidate is this entry's own content: CANDIDATE_IS_INSTALLED reports it.
-            owners = sorted(
-                {
-                    item.name or item.skill_dir.name
-                    for item in installed
-                    if item.skill_dir == target or target in item.skill_dir.parents
-                }
-            )
-            if names.intersection(owners):
+            held_records = [
+                item for item in installed if item.skill_dir == target or target in item.skill_dir.parents
+            ]
+            owners = sorted({item.name for item in held_records if item.name})
+            unnamed = any(not item.name for item in held_records)
+            if record.name and owners == [record.name] and not unnamed:
                 continue  # The entry holds this very Skill: DUPLICATE_SKILL_NAME / --allow-replace decide.
-            held = ", ".join(f"‘{owner}’" for owner in owners) or "no readable Skill"
+            # Only a confirmed frontmatter name proves identity; a folder name alone does not.
+            held = ", ".join(f"‘{owner}’" for owner in owners)
+            if unnamed:
+                held = ", ".join(filter(None, (held, "a Skill whose name cannot be confirmed")))
+            held = held or "no readable Skill"
             conflicts.append(
                 Diagnostic(
                     "error",
