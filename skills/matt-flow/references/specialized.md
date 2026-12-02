@@ -2,7 +2,7 @@
 
 五种活不走 0–3 档的站序，有自己的做法：爬坡、盲测、视觉对齐、性能、取证。认出来就说一句「按 X 专项做」，照下面的步骤走；做完照 SKILL.md 第 6 节写下一站卡片。分支、提交、PR、对外写入照 SKILL.md 第 7 节；子 agent 简报第一行写「先读 agent-kit `docs/子agent须知.md`」。
 
-出处：改编自 poteto（Lauren Tan）pstack `poteto-mode/playbooks/` 的 hillclimb、eval、visual-parity、perf-issue、trace-forensics（cursor/plugins，MIT）。只借做法，模型名、Cursor 专有工具、自己合并的规矩不借。
+出处：改编自 poteto（Lauren Tan）pstack `poteto-mode/playbooks/` 的 hillclimb、eval、visual-parity、perf-issue、trace-forensics（cursor/plugins，MIT，Copyright (c) 2026 Lauren Tan，许可证原文见同目录 [pstack-LICENSE](pstack-LICENSE)；只覆盖本文件改编的部分，matt-flow 其余内容不在内）。只借做法，模型名、Cursor 专有工具、自己合并的规矩不借。
 
 | 专项 | 怎么认出来 | 不是它的 |
 |---|---|---|

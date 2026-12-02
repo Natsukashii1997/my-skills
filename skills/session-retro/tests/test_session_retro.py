@@ -256,16 +256,40 @@ class ScanTests(FixtureCase):
             _, _, err = run_cli(argv)
             self.assertEqual(first.read_text(encoding="utf-8"), "上次的结果")
             self.assertTrue((home / "session-retro" / "2026-10-30_2026-11-01-2" / "signals.json").exists())
-            self.assertIn("已有上次的扫描结果", err)
-            # 别的扫描正占着 -3（占位文件还在），这次跳到 -4；写完交还占位
+            self.assertIn("已存在", err)
+            # 别的扫描正占着 -3（目录已建、还没写结果），这次跳到 -4，不碰 -3
             busy = home / "session-retro" / "2026-10-30_2026-11-01-3"
             busy.mkdir()
-            (busy / sr.RESERVE_MARK).write_text("", encoding="utf-8")
             run_cli(argv)
-            self.assertFalse((busy / "signals.json").exists())
+            self.assertEqual(list(busy.iterdir()), [])
             fourth = home / "session-retro" / "2026-10-30_2026-11-01-4"
             self.assertTrue((fourth / "signals.json").exists())
-            self.assertFalse((fourth / sr.RESERVE_MARK).exists())
+            self.assertEqual(sorted(p.name for p in fourth.iterdir()), ["signals.json", "signals.md"])
+        finally:
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
+
+    def test_reserve_out_dir_is_exclusive(self):
+        # 两个扫描同时预留同一个窗口：建目录是原子的，各拿到不同的目录
+        base = self.tmp / "retro" / "2026-10-30_2026-11-01"
+        first = sr.reserve_out_dir(base)
+        second = sr.reserve_out_dir(base)
+        self.assertEqual(first, base)
+        self.assertEqual(second.name, "2026-10-30_2026-11-01-2")
+
+    def test_refuses_default_out_inside_git_repo_without_creating_dirs(self):
+        home = self.tmp / "repohome"
+        (home / ".git").mkdir(parents=True)
+        old_home = os.environ.get("HOME")
+        os.environ["HOME"] = str(home)
+        try:
+            argv = ["scan"] + WINDOW + ["--claude-root", self.claude_root, "--codex-root", self.codex_root, "--no-default-rules"]
+            code, _, err = run_cli(argv)
+            self.assertEqual(code, 2)
+            self.assertIn("拒绝写入", err)
+            self.assertFalse((home / "session-retro").exists())
         finally:
             if old_home is None:
                 os.environ.pop("HOME", None)

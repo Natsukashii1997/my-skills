@@ -1275,28 +1275,22 @@ def add_rule_args(parser):
     parser.add_argument("--no-default-rules", action="store_true", help="不读默认规则文件（~/.claude/CLAUDE.md、~/.codex/AGENTS.md、agent-kit/LESSONS.md、各项目 CLAUDE.md/AGENTS.md/docs/LESSONS.md）")
 
 
-RESERVE_MARK = ".session-retro-scanning"
-
-
 def reserve_out_dir(base):
-    """从 base、base-2、base-3……里选第一个没有上次结果、也没被别的扫描占着的目录，独占创建占位文件。"""
+    """从 base、base-2、base-3……里选第一个还不存在的目录，独占新建它。
+
+    建目录本身是原子的：两个扫描同时跑，只有一个能建成同一个目录，另一个自动换下一个编号。
+    已经存在的目录（上次的结果、别的扫描正在写、上次扫描失败留下的空目录）一律跳过，不覆盖也不删。
+    """
+    base.parent.mkdir(parents=True, exist_ok=True)
     number = 1
     while True:
         out = base if number == 1 else base.with_name("%s-%d" % (base.name, number))
         number += 1
-        if (out / "signals.json").exists():
-            continue
-        out.mkdir(parents=True, exist_ok=True)
-        mark = out / RESERVE_MARK
         try:
-            with open(str(mark), "x"):
-                pass
+            out.mkdir(mode=0o700)
         except FileExistsError:
             continue
-        if (out / "signals.json").exists():  # 别的扫描刚写完、刚交还占位
-            mark.unlink()
-            continue
-        return out, mark
+        return out
 
 
 def cmd_scan(args):
@@ -1308,35 +1302,32 @@ def cmd_scan(args):
     except (ValueError, ZoneInfoNotFoundError) as error:
         sys.stderr.write("参数错误：%s\n" % error)
         return 2
-    reserved = None  # 默认目录的占位文件，写完结果再交还
     if args.out:
         out = Path(args.out).expanduser()
+        check = out.parent if not out.exists() else out
     else:
         suffix = ("_" + re.sub(r"[^\w\-]+", "-", "-".join(args.project))) if args.project else ""
         base = Path.home() / "session-retro" / ("%s_%s%s" % (start_day.isoformat(), end_day.isoformat(), suffix))
-        # 同一窗口复盘过的目录里有上次的信号和据此写的提案（引用行号），默认不覆盖，另起一个目录；
-        # 用独占创建的占位文件预留目录，两个扫描同时跑也不会选中同一个
-        out, reserved = reserve_out_dir(base)
-        if out != base:
-            sys.stderr.write("%s 里已有上次的扫描结果（或别的扫描正在写），这次写到 %s（要覆盖请用 --out 指定）\n" % (short_path(base), short_path(out)))
-    repo = inside_git_repo(out.parent if not out.exists() else out)
+        check = base.parent
+    # 先查仓库再建目录：拒绝写入时什么都没建，不用回头删
+    repo = inside_git_repo(check if check.exists() else check.parent)
     if repo and not args.allow_in_repo:
-        sys.stderr.write("拒绝写入：%s 在 git 仓库 %s 里，结果可能被误提交。换一个目录，或加 --allow-in-repo。\n" % (out, repo))
-        if reserved:
-            reserved.unlink()
+        sys.stderr.write("拒绝写入：%s 在 git 仓库 %s 里，结果可能被误提交。换一个目录，或加 --allow-in-repo。\n" % (out if args.out else base, repo))
         return 2
+    if not args.out:
+        # 同一窗口复盘过的目录里有上次的信号和据此写的提案（引用行号），默认不覆盖，另起一个目录；
+        # 独占新建目录来预留，两个扫描同时跑也不会选中同一个
+        out = reserve_out_dir(base)
+        if out != base:
+            sys.stderr.write("%s 已存在（上次的扫描结果、别的扫描正在写，或上次扫描没写完），这次写到 %s（要覆盖请用 --out 指定）\n" % (short_path(base), short_path(out)))
+    result = Scanner(args, start, end, zone).run()
+    out.mkdir(parents=True, exist_ok=True)
     try:
-        result = Scanner(args, start, end, zone).run()
-        out.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(str(out), 0o700)
-        except OSError:
-            pass
-        write_private(out / "signals.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
-        write_private(out / "signals.md", render_markdown(result))
-    finally:
-        if reserved and reserved.exists():
-            reserved.unlink()  # 不管写没写成，都交还占位
+        os.chmod(str(out), 0o700)
+    except OSError:
+        pass
+    write_private(out / "signals.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    write_private(out / "signals.md", render_markdown(result))
     signals = result["signals"]
     sys.stdout.write("已写入 %s\n用户原话 %d 条，拒绝/中断 %d 条，连续失败 %d 组；覆盖状态 %s\n" % (
         short_path(out), len(signals["user_messages"]), len(signals["rejections"]), len(signals["repeated_failures"]), result["coverage_status"]))
