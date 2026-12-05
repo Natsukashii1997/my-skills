@@ -528,12 +528,75 @@ class SinceLastTests(unittest.TestCase):
             fake_dt.now.return_value = datetime(2026, 11, 2, 9, 0)
             fake_dt.combine = datetime.combine
             fake_dt.fromisoformat = datetime.fromisoformat
-            _, _, start_day, _ = sr.resolve_window(args, sr.ZoneInfo("Asia/Shanghai"))
+            _, _, start_day, _ = sr.resolve_window(args, sr.ZoneInfo("Asia/Shanghai"), [])
         self.assertEqual(start_day, sr.date(2026, 10, 30))
         self.assertIn("窗口：从上次复盘", err.getvalue())
         explicit = sr.build_parser().parse_args(
             ["scan", "--since-last", "--start", "2026-10-01", "--end", "2026-10-02", "--timezone", "Asia/Shanghai"])
-        self.assertEqual(sr.resolve_window(explicit, sr.ZoneInfo("Asia/Shanghai"))[2], sr.date(2026, 10, 1))
+        self.assertEqual(sr.resolve_window(explicit, sr.ZoneInfo("Asia/Shanghai"), [])[2], sr.date(2026, 10, 1))
+
+    # 第 8 轮审查 MS182-P1-05：窗口接续、实际读取、完整性清单要用同一份来源目录快照
+    def scan_with_hook(self, hook_on):
+        """claude 目录一开始就有，codex 目录在 hook_on 指定的时刻才出现（里面有一份窗口内的会话）。"""
+        home, claude, codex = self.root / "home", self.root / "claude", self.root / "codex"
+        claude.mkdir()
+        (home / "session-retro").mkdir(parents=True)
+
+        def appear():
+            (codex / "2026" / "10" / "29").mkdir(parents=True)
+            (codex / "2026" / "10" / "29" / "rollout-2026-10-29T10-00-00-x.jsonl").write_text("{}\n", encoding="utf-8")
+
+        original = getattr(sr, hook_on) if hook_on != "Scanner.run" else sr.Scanner.run
+        def hooked(*a, **k):
+            if hook_on == "discover":
+                found = original(*a, **k)  # 扫描已经在读文件，这时目录才出现
+                appear()
+                return found
+            appear()
+            return original(*a, **k)
+        target = (sr.Scanner, "run") if hook_on == "Scanner.run" else (sr, hook_on)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(claude), "--codex-root", str(codex), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), unittest.mock.patch.object(*target, hooked), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            sr.cmd_scan(sr.build_parser().parse_args(argv))
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        return out, json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8")), \
+            json.loads((out / "signals.json").read_text(encoding="utf-8")), str(claude.resolve()), str(codex.resolve())
+
+    def test_root_that_appears_after_the_snapshot_is_neither_read_nor_claimed(self):
+        for hook_on in ("resolve_window", "Scanner.run", "discover"):  # 定完窗口后、开始扫描前、扫描途中
+            with self.subTest(hook_on=hook_on):
+                self.setUp()
+                try:
+                    out, manifest, result, claude, codex = self.scan_with_hook(hook_on)
+                    self.assertEqual(manifest["filters"]["roots"], [claude])
+                    self.assertEqual(result["coverage"].get("files_found", 0), 0)  # 新目录里的会话这次没读
+                    self.assertEqual(manifest["coverage_status"], "complete_for_found_files")
+                    # 下一次扫描看到两个目录，身份和这份清单对不上，不能接着它往后扫
+                    retros, mismatched = sr.find_retros(out.parent, "", sr.scan_filters("all", [], "Asia/Shanghai", [claude, codex]))
+                    self.assertEqual((retros, mismatched), ([], 1))
+                    self.assertEqual(len(sr.find_retros(out.parent, "", sr.scan_filters("all", [], "Asia/Shanghai", [claude]))[0]), 1)
+                finally:
+                    self.tearDown()
+
+    def test_root_in_snapshot_that_vanishes_mid_scan_makes_the_scan_partial(self):
+        home, claude = self.root / "home", self.root / "claude"
+        claude.mkdir()
+        (home / "session-retro").mkdir(parents=True)
+        original = sr.discover
+        def vanish(*a, **k):
+            claude.rmdir()
+            return original(*a, **k)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--source", "claude", "--claude-root", str(claude), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), unittest.mock.patch.object(sr, "discover", vanish), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = sr.cmd_scan(sr.build_parser().parse_args(argv))
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        self.assertEqual(code, 3)
+        self.assertEqual(json.loads((out / "signals.json").read_text(encoding="utf-8"))["coverage_status"], "partial")
+        self.assertEqual(json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8"))["coverage_status"], "partial")
 
 
 class RedactionTests(FixtureCase):
@@ -808,6 +871,24 @@ class OriginTests(FixtureCase):
         # 编号写在合计后面的子项里
         self.assertEqual(check("2 组合计 99 次，等于按钮 82、等于推荐 82\n  - S1 87 次\n  - S7 12 次"), [])
         self.assertEqual(len(check("2 组合计 98 次，等于按钮 82、等于推荐 82\n  - S1 87 次\n  - S7 12 次")), 1)
+        # 第 8 轮审查 MS182-P2-14：连续几段都把编号写在合计后面，或前后混排，各段编号互不串
+        trailing = ("2 组合计 99 次，等于按钮 82、等于推荐 82\n  - S1 87 次\n  - S7 12 次\n"
+                    "2 组合计 11 次，等于按钮 11、等于推荐 10\n  - S21 6 次\n  - S27 5 次")
+        self.assertEqual(check(trailing), [])
+        self.assertEqual(len(check(trailing.replace("等于推荐 10", "等于推荐 8"))), 1)
+        self.assertEqual(check("2 组合计 99 次，等于按钮 82、等于推荐 82\n  - S1 87 次\n  - S7 12 次\n"
+                               "S21、S27 合计 11 次，等于按钮 11、等于推荐 10"), [])
+        self.assertEqual(check("S1、S7 合计 99 次，等于按钮 82、等于推荐 82；2 组合计 11 次，等于按钮 11、等于推荐 10\n"
+                               "  - S21 6 次\n  - S27 5 次"), [])
+        # 第 8 轮审查 MS182-P2-15：每段合计都要写等于按钮、等于推荐，缺哪个报哪个，并给出完整的正确写法
+        first = "S1、S7 合计 99 次，等于按钮 82、等于推荐 82；"
+        for tail, needle in (("S21、S27 合计 11 次", "没写等于按钮、等于推荐几次"),
+                             ("S21、S27 合计 11 次，等于按钮 11", "没写等于推荐几次"),
+                             ("S21、S27 合计 11 次，等于按钮 11、等于推荐 8", "等于推荐写 8、相加是 10")):
+            problems = check(first + tail)
+            self.assertEqual(len(problems), 1, tail)
+            self.assertIn(needle, problems[0]["problem"])
+            self.assertEqual(problems[0]["expected"], "合计 11 次，其中等于按钮 11、等于推荐 10")
         # 有 L 组、有 signals 里没有的编号、单组不写合计：不核
         self.assertEqual(check("S1、L2 合计 200 次，等于按钮 82、等于推荐 82"), [])
         self.assertEqual(check("S1、S99 合计 200 次，等于按钮 82、等于推荐 82"), [])

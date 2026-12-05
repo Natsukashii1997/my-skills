@@ -1290,12 +1290,14 @@ def default_roots(args):
     return claude, codex
 
 
-def existing_roots(args):
-    """这次扫描实际会读的来源目录（按 --source 取，只算存在的）。"""
+def snapshot_roots(args):
+    """这次扫描要读的来源目录快照（按 --source 取，只留此刻存在的），返回 (claude, codex)。
+    一次扫描只取一次：窗口接续、实际读取、完整性清单都用这一份，扫描途中新出现的目录这次不读、也不记进身份，
+    留给下一次扫描按「来源目录变了」断开接续。"""
     claude, codex = default_roots(args)
-    roots = (list(claude) if args.source in ("all", "claude") else []) + \
-            (list(codex) if args.source in ("all", "codex") else [])
-    return [str(Path(root).expanduser().resolve()) for root in roots if Path(root).expanduser().is_dir()]
+    pick = lambda roots: [str(Path(root).expanduser().resolve()) for root in roots if Path(root).expanduser().is_dir()]
+    return (pick(claude) if args.source in ("all", "claude") else [],
+            pick(codex) if args.source in ("all", "codex") else [])
 
 
 def write_complete_manifest(out, start_day, end_day, filters, status, scan_started_at, generated_at, excluded_days):
@@ -1425,12 +1427,12 @@ def since_last_start(retro_dir, suffix, today, filters):
     return min(last[1], today), "从上次复盘（%s）的结束日开始" % last[5].name
 
 
-def resolve_window(args, zone):
+def resolve_window(args, zone, roots):
     if getattr(args, "since_last", False) and not args.start:
         today = datetime.now(zone).date()
         start_day, reason = since_last_start(
             Path.home() / "session-retro", project_suffix(args.project), today,
-            scan_filters(args.source, args.project, zone.key, existing_roots(args)))
+            scan_filters(args.source, args.project, zone.key, roots))
         sys.stderr.write("窗口：%s\n" % reason)
         args.start = start_day.isoformat()
     if args.start:
@@ -1472,7 +1474,10 @@ def reserve_out_dir(base):
 def cmd_scan(args):
     try:
         zone = ZoneInfo(args.timezone)
-        start, end, start_day, end_day = resolve_window(args, zone)
+        # 来源目录在定窗口之前取一次快照，之后只读这几个目录，清单也只记它们（my-skills#182 第 8 轮审查 MS182-P1-05）
+        args.claude_root, args.codex_root = snapshot_roots(args)
+        roots = args.claude_root + args.codex_root
+        start, end, start_day, end_day = resolve_window(args, zone, roots)
         if args.min_streak < 2 or args.max_items < 1 or args.short_min < 1 or (args.days is not None and args.days < 1):
             raise ValueError("--min-streak 至少 2，--max-items、--short-min、--days 至少 1")
     except (ValueError, ZoneInfoNotFoundError) as error:
@@ -1497,6 +1502,9 @@ def cmd_scan(args):
         if out != base:
             sys.stderr.write("%s 已存在（上次的扫描结果、别的扫描正在写，或上次扫描没写完），这次写到 %s（要覆盖请用 --out 指定）\n" % (short_path(base), short_path(out)))
     result = Scanner(args, start, end, zone).run()
+    if result["coverage"].get("roots_missing"):
+        # 快照里的目录都存在过，读的时候没了，说明扫描途中被挪走或删掉：这次没读全，不能当完整复盘
+        result["coverage_status"] = "partial"
     out.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(str(out), 0o700)
@@ -1504,7 +1512,7 @@ def cmd_scan(args):
         pass
     write_private(out / "signals.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     write_private(out / "signals.md", render_markdown(result))
-    write_complete_manifest(out, start_day, end_day, scan_filters(args.source, args.project, zone.key, existing_roots(args)),
+    write_complete_manifest(out, start_day, end_day, scan_filters(args.source, args.project, zone.key, roots),
                             result["coverage_status"], result["scan_started_at"], result["generated_at"], result["excluded_days"])
     signals = result["signals"]
     sys.stdout.write("已写入 %s\n用户原话 %d 条，拒绝/中断 %d 条，连续失败 %d 组；覆盖状态 %s\n" % (
@@ -1708,23 +1716,31 @@ D_HEADING = re.compile(r"(?m)^#{2,4}\s*(D\d+)\b")
 
 
 def check_total(signal, shorts):
-    """合组的「合计 N 次，其中等于按钮 X、等于推荐 Y」要等于它那一段列出的各 S 组相加。
-    一条里可以分几段小计：每个「合计」加的是上一个合计那句之后、它之前写到的编号；前面没写编号的（「2 组合计 9 次」
-    后面分行列），加它之后到下一个合计之前的编号。段里有 L 组（没有按钮数据）、或有 signals 里没有的编号时不核。
-    返回 [(问题说明, 应写成)]。"""
+    """合组的「合计 N 次，其中等于按钮 X、等于推荐 Y」要等于它那一段列出的各 S 组相加，三个数都要写。
+    一条里可以分几段小计，各段的编号互不重叠，按出现顺序分：
+    - 合计前面（上一段用完之后）写了编号的，加这些编号；
+    - 前面没写的（「2 组合计 9 次」后面分行列），加它后面的编号，到下一个合计为止；下一个合计所在那一行、它前面
+      也写了编号的，那一行起归下一个合计。
+    段里有 L 组（没有按钮数据）、或有 signals 里没有的编号时不核。返回 [(问题说明, 应写成)]。"""
     by_id = dict((item["id"], item) for item in shorts)
     totals = list(re.finditer(r"合计\s*(\d+)\s*次?", signal))
     labels = ("合计", "等于按钮", "等于推荐")
+    has_ids = lambda text: re.search(r"\b[SL]\d+", text)
     problems, start = [], 0
     for i, total in enumerate(totals):
-        # 等于按钮、等于推荐取合计后面同一句里第一次写到的数
+        # 等于按钮、等于推荐取合计后面同一句里写到的数
         stop = re.search("[。；;\n]", signal[total.end():])
         end = total.end() + stop.start() if stop else len(signal)
         rest = signal[total.end():end]
         segment = signal[start:total.start()]
-        if not re.search(r"\b[SL]\d+", segment):
-            segment = signal[end:totals[i + 1].start() if i + 1 < len(totals) else len(signal)]
-        start = end
+        start = max(start, end)
+        if not has_ids(segment):
+            cut = len(signal)
+            if i + 1 < len(totals):
+                nxt = totals[i + 1].start()
+                line = signal.rfind("\n", 0, nxt) + 1
+                cut = line if line > end and has_ids(signal[line:nxt]) else nxt
+            segment, start = signal[end:cut], max(start, cut)
         ids = list(dict.fromkeys(re.findall(r"\bS\d+\b", segment)))
         if not ids or re.search(r"\bL\d+", segment) or any(x not in by_id for x in ids):
             continue
@@ -1734,8 +1750,11 @@ def check_total(signal, shorts):
             m = re.search(r"%s\s*[:：]?\s*(\d+)|(\d+)\s*次?\s*%s" % (label, label), rest)
             got.append(int(m.group(1) or m.group(2)) if m else None)
         wrong = ["%s写 %d、相加是 %d" % (labels[k], got[k], want[k]) for k in range(3) if got[k] is not None and got[k] != want[k]]
+        lack = [labels[k] for k in (1, 2) if got[k] is None]
+        if lack:
+            wrong.append("合计 %d 次后面没写%s几次" % (got[0], "、".join(lack)))
         if wrong:
-            problems.append(("合组的数加不出来（按 %s 相加）：%s" % ("、".join(ids), "；".join(wrong)),
+            problems.append(("合组的数加不出来或没写全（按 %s 相加）：%s" % ("、".join(ids), "；".join(wrong)),
                              "合计 %d 次，其中等于按钮 %d、等于推荐 %d" % tuple(want)))
     return problems
 
