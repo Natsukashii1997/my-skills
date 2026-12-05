@@ -38,3 +38,13 @@ skill-evolution	~/.claude/skills
 skill-evolution	~/.agents/skills
 session-cleanup	~/.claude/skills
 idle-quota	~/.claude/skills
+in-your-own-words	~/.claude/skills
+in-your-own-words	~/.agents/skills
+sharpen	~/.claude/skills
+sharpen	~/.agents/skills
+create-verification-skill	~/.claude/skills
+create-verification-skill	~/.agents/skills
+maintain-verification-skill	~/.claude/skills
+maintain-verification-skill	~/.agents/skills
+correct	~/.claude/skills
+correct	~/.agents/skills

@@ -1,0 +1,5 @@
+interface:
+  display_name: "挖深提问"
+  short_description: "答四问后把提问改写成更深的版本，不做任务"
+policy:
+  allow_implicit_invocation: false

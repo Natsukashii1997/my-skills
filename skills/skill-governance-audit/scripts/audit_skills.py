@@ -13,7 +13,7 @@ import stat
 import sys
 import tokenize
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -311,6 +311,10 @@ class Diagnostic:
     path: str
     skill: str | None = None
     line: int | None = None
+    # candidate: about the package being admitted (or its conflicts with installed Skills).
+    # installed: a pre-existing problem in an installed root that is unrelated to the candidate.
+    # Pre-install blocks only on non-installed findings; post-install blocks on everything.
+    scope: str = "candidate"
 
 
 @dataclass(frozen=True)
@@ -343,9 +347,22 @@ class AuditResult:
     diagnostics: list[Diagnostic]
     warning_acknowledgements: tuple[str, ...] = ()
 
+    def _blocks(self, item: Diagnostic) -> bool:
+        # Pre-install exempts only pre-existing installed *errors*; every warning, wherever it
+        # comes from, still has to be acknowledged by its exact code.
+        return self.mode != "pre-install" or item.scope != "installed" or item.severity != "error"
+
     @property
     def error_count(self) -> int:
         return sum(item.severity == "error" for item in self.diagnostics)
+
+    @property
+    def blocking_error_count(self) -> int:
+        return sum(item.severity == "error" and self._blocks(item) for item in self.diagnostics)
+
+    @property
+    def environment_error_count(self) -> int:
+        return self.error_count - self.blocking_error_count
 
     @property
     def warning_count(self) -> int:
@@ -386,8 +403,16 @@ class AuditResult:
         )
 
     @property
+    def blocking_unacknowledged_warning_count(self) -> int:
+        acknowledged = set(self.acknowledged_warning_codes)
+        return sum(
+            item.severity == "warning" and item.code not in acknowledged and self._blocks(item)
+            for item in self.diagnostics
+        )
+
+    @property
     def passed(self) -> bool:
-        return self.error_count == 0 and self.unacknowledged_warning_count == 0
+        return self.blocking_error_count == 0 and self.blocking_unacknowledged_warning_count == 0
 
     def as_json(self) -> dict[str, Any]:
         severity_order = {"error": 0, "warning": 1, "info": 2}
@@ -407,6 +432,9 @@ class AuditResult:
             "summary": {
                 "skills_scanned": self.skills_scanned,
                 "errors": self.error_count,
+                "blocking_errors": self.blocking_error_count,
+                "environment_errors": self.environment_error_count,
+                "blocking_unacknowledged_warnings": self.blocking_unacknowledged_warning_count,
                 "warnings": self.warning_count,
                 "acknowledged_warnings": self.acknowledged_warning_count,
                 "unacknowledged_warnings": self.unacknowledged_warning_count,
@@ -493,7 +521,17 @@ def _entry_identity(path: Path) -> Path:
     return path.resolve()
 
 
-def discover_skill_files(root: Path, diagnostics: list[Diagnostic] | None = None) -> list[Path]:
+def discover_skill_files(
+    root: Path,
+    diagnostics: list[Diagnostic] | None = None,
+    aliases: dict[Path, set[str]] | None = None,
+) -> list[Path]:
+    """Find SKILL.md files under root, following root-level directory links one level.
+
+    When ``aliases`` is given, it receives each followed link target mapped to the entry
+    names under root that point at it, so findings reported on a target path can be traced
+    back to the name the Skill is installed under.
+    """
     root = _entry_identity(root)
     if root.is_file():
         return [root] if root.name == "SKILL.md" else []
@@ -520,6 +558,8 @@ def discover_skill_files(root: Path, diagnostics: list[Diagnostic] | None = None
                 target = entry.resolve(strict=True)
                 if target.is_dir():
                     search_roots.add(target)
+                    if aliases is not None:
+                        aliases.setdefault(target, set()).add(entry.name)
             except (OSError, RuntimeError) as exc:
                 discovery_error(entry, exc)
     except OSError as exc:
@@ -2624,6 +2664,95 @@ def check_record(record: SkillRecord) -> list[Diagnostic]:
     return diagnostics
 
 
+def _installed_entry_names(
+    path: Path, root: Path, aliases: dict[Path, set[str]]
+) -> set[str] | None:
+    """Return the entry names under an installed root that a finding's path belongs to.
+
+    None means the path is the root itself (or lies outside it and every link target), so
+    the finding cannot be tied to any one installed Skill.
+    """
+    names: set[str] = set()
+    for target, entry_names in aliases.items():
+        if path == target or target in path.parents:
+            names.update(entry_names)
+    if path != root and root in path.parents:
+        names.add(path.relative_to(root).parts[0])
+    return names or None
+
+
+def _installed_entries(root: Path) -> list[tuple[str, Path, Path]]:
+    """List (entry name, entry path, resolved directory) for each directory entry directly under an
+    installed root. Unreadable or broken entries are skipped here; discovery already reports them."""
+    entries: list[tuple[str, Path, Path]] = []
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        return entries
+    for entry in children:
+        if _is_skipped(Path(entry.name) / "SKILL.md"):
+            continue
+        try:
+            if entry.is_dir():
+                entries.append((entry.name, entry, entry.resolve(strict=True)))
+        except (OSError, RuntimeError):
+            continue
+    return entries
+
+
+def _entry_conflicts(
+    records: Sequence[SkillRecord],
+    installed_entries: Sequence[tuple[str, Path, Path]],
+) -> list[Diagnostic]:
+    """A candidate installs under its folder name (and is known by its frontmatter name). If an
+    installed root already has an entry by either name that is not confirmed to hold this very Skill
+    (its only Skill carries the candidate's frontmatter name), installing would take over that entry
+    even though no frontmatter names clash. An installed Skill without a readable name is never taken
+    to be the same Skill on the strength of its folder name. --allow-replace only covers replacing a
+    Skill installed under its own name, so it does not excuse this."""
+    installed = [record for record in records if record.origin == "installed"]
+    conflicts: list[Diagnostic] = []
+    for record in records:
+        if record.origin != "candidate":
+            continue
+        names = {value for value in (record.name, record.skill_dir.name) if value}
+        try:
+            candidate_dir = record.skill_dir.resolve(strict=True)
+        except OSError:
+            candidate_dir = record.skill_dir
+        for entry_name, entry_path, target in installed_entries:
+            if entry_name not in names:
+                continue
+            if candidate_dir == target:
+                continue  # The candidate is this entry's own content: CANDIDATE_IS_INSTALLED reports it.
+            held_records = [
+                item for item in installed if item.skill_dir == target or target in item.skill_dir.parents
+            ]
+            owners = sorted({item.name for item in held_records if item.name})
+            unnamed = any(not item.name for item in held_records)
+            if record.name and owners == [record.name] and not unnamed:
+                continue  # The entry holds this very Skill: DUPLICATE_SKILL_NAME / --allow-replace decide.
+            # Only a confirmed frontmatter name proves identity; a folder name alone does not.
+            held = ", ".join(f"‘{owner}’" for owner in owners)
+            if unnamed:
+                held = ", ".join(filter(None, (held, "a Skill whose name cannot be confirmed")))
+            held = held or "no readable Skill"
+            conflicts.append(
+                Diagnostic(
+                    "error",
+                    "INSTALLED_ENTRY_CONFLICT",
+                    f"Install entry ‘{entry_name}’ already exists in {entry_path.parent} and holds "
+                    f"{held} ({target}); installing ‘{record.name or record.skill_dir.name}’ there would "
+                    "take it over. --allow-replace does not cover a different Skill; rename the "
+                    "candidate or move that entry first.",
+                    str(entry_path),
+                    record.name or None,
+                    scope="candidate",
+                )
+            )
+    return conflicts
+
+
 def audit(
     mode: str,
     candidate_roots: Sequence[Path] = (),
@@ -2639,10 +2768,19 @@ def audit(
     )
     scanned_roots = [str(_entry_identity(path)) for path in (*candidate_roots, *installed_roots)]
 
-    seen_files: set[str] = set()
+    # Real SKILL.md path -> origin of the root it was first found under.
+    seen_files: dict[str, str] = {}
     root_specs = [(path, "candidate") for path in candidate_roots] + [
         (path, "installed") for path in installed_roots
     ]
+    # Installed-root findings that came from an entry the auditor could not read: they may
+    # hide a conflict with the candidate, so they are re-scoped once candidate names are known.
+    # Each keeps the installed root and its link aliases so the finding can be traced back to
+    # the entry name it is installed under.
+    unreadable_installed: list[tuple[int, Path, dict[Path, set[str]]]] = []
+    # Every directory entry under an installed root (folder or link), by the name it is installed
+    # under, with what it resolves to: a candidate cannot take an entry another Skill already holds.
+    installed_entries: list[tuple[str, Path, Path]] = []
     for root, origin in root_specs:
         resolved = _entry_identity(root)
         if not resolved.exists():
@@ -2652,10 +2790,18 @@ def audit(
                     "ROOT_NOT_FOUND",
                     f"{origin.capitalize()} root does not exist.",
                     str(resolved),
+                    scope=origin,
                 )
             )
             continue
-        skill_files = discover_skill_files(resolved, diagnostics)
+        root_start = len(diagnostics)
+        aliases: dict[Path, set[str]] = {}
+        skill_files = discover_skill_files(resolved, diagnostics, aliases)
+        if origin == "installed":
+            installed_entries.extend(_installed_entries(resolved))
+            unreadable_installed.extend(
+                (index, resolved, aliases) for index in range(root_start, len(diagnostics))
+            )
         if origin == "candidate" and not skill_files:
             diagnostics.append(
                 Diagnostic(
@@ -2668,10 +2814,29 @@ def audit(
         for skill_file in skill_files:
             real = str(_entry_identity(skill_file))
             if real in seen_files:
+                if origin == "installed" and seen_files[real] == "candidate":
+                    # The candidate path is (or links to) an installed copy: it would otherwise
+                    # be audited as new and hide the installed entry from conflict checks.
+                    diagnostics.append(
+                        Diagnostic(
+                            "error",
+                            "CANDIDATE_IS_INSTALLED",
+                            "Candidate resolves to a Skill that is already installed in "
+                            f"{resolved}; audit the source package before linking it, or use "
+                            "post-install for what is already installed.",
+                            real,
+                            scope="candidate",
+                        )
+                    )
                 continue
-            seen_files.add(real)
+            seen_files[real] = origin
             record, parse_diagnostics = parse_skill(skill_file, origin)
+            record_start = len(diagnostics)
             diagnostics.extend(parse_diagnostics)
+            if record is None and origin == "installed":
+                unreadable_installed.extend(
+                    (index, resolved, aliases) for index in range(record_start, len(diagnostics))
+                )
             if record is not None:
                 records.append(record)
                 diagnostics.extend(check_record(record))
@@ -2679,6 +2844,34 @@ def audit(
                     diagnostics.extend(check_candidate_risk(record))
                 else:
                     diagnostics.extend(check_installed_destructive_risk(record))
+        if origin == "installed":
+            diagnostics[root_start:] = [
+                item if item.code == "CANDIDATE_IS_INSTALLED" else replace(item, scope="installed")
+                for item in diagnostics[root_start:]
+            ]
+
+    candidate_names = {
+        value
+        for record in records
+        if record.origin == "candidate"
+        for value in (record.name, record.skill_dir.name)
+        if value
+    }
+    for index, root, aliases in unreadable_installed:
+        item = diagnostics[index]
+        entries = _installed_entry_names(Path(item.path), root, aliases)
+        if entries is None:
+            note = (
+                " The auditor cannot tell which installed Skill this belongs to, so a conflict"
+                " with the candidate cannot be ruled out."
+            )
+        elif candidate_names.intersection(entries):
+            note = " This unreadable installed entry shares a candidate name and may hide a conflict."
+        else:
+            continue
+        diagnostics[index] = replace(item, scope="candidate", message=item.message + note)
+
+    diagnostics.extend(_entry_conflicts(records, installed_entries))
 
     by_name: dict[str, list[SkillRecord]] = defaultdict(list)
     for record in records:
@@ -2714,6 +2907,7 @@ def audit(
                 f"Skill name ‘{name}’ is defined more than once: {locations}.",
                 locations,
                 skill=name,
+                scope="candidate" if candidate_count else "installed",
             )
         )
 
@@ -2750,6 +2944,14 @@ def render_text(result: AuditResult) -> str:
         "Unacknowledged warning codes: "
         + (", ".join(result.unacknowledged_warning_codes) or "(none)"),
     ]
+    if result.mode == "pre-install":
+        lines.append(
+            f"Blocking: {result.blocking_error_count} error(s), "
+            f"{result.blocking_unacknowledged_warning_count} unacknowledged warning(s). "
+            f"Environment (pre-existing problems in installed roots, unrelated to the candidate, "
+            f"not blocking): {result.environment_error_count} error(s); "
+            "track them separately and fix them through post-install."
+        )
     severity_order = {"error": 0, "warning": 1, "info": 2}
     ordered = sorted(
         result.diagnostics,
@@ -2770,8 +2972,12 @@ def render_text(result: AuditResult) -> str:
                 if item.code in result.acknowledged_warning_codes
                 else " [UNACKNOWLEDGED]"
             )
+        environment = (
+            " [ENVIRONMENT]" if not result._blocks(item) else ""
+        )
         lines.append(
-            f"- {item.severity.upper()} {item.code}{disposition}{skill}: {item.message} ({location})"
+            f"- {item.severity.upper()} {item.code}{environment}{disposition}{skill}: "
+            f"{item.message} ({location})"
         )
     return "\n".join(lines)
 

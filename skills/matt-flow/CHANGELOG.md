@@ -2,6 +2,19 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本规则见 `templates/CHANGELOG.md`；每次升版本后重跑 evals。
 
+## 2.2.0 - 2026-12-02
+
+在 2.1.1 之上，借鉴 poteto（Lauren Tan）pstack 的做法（my-skills#176，常浩 2026-12-01 回「规则全部按推荐」，评估报告「要你定的 · 二」第 23 条）。加了入口和步骤，旧用法照样能用，升次版本。
+
+- 新增：专项半路入口 `references/specialized.md`：爬坡、盲测、视觉对齐、性能、取证五种活，剧本改编自 pstack `poteto-mode/playbooks/` 的 hillclimb、eval、visual-parity、perf-issue、trace-forensics（MIT），套上本机约定；SKILL.md 第 4 节和 entries.md 各加一行。
+- 新增：3 档动手前先取基线（验证工具先搭、在改前状态记基线）；关卡本身错了单独一个提交改，不绕过（出自 figure-it-out）。
+- 新增：1 档修 bug 时复现的失败测试单独先提交，修复在下一个提交（出自 bug-fix 剧本）。
+- 新增：evals E17（性能专项）、E18（复现测试先提交）；原编号 E16、E17，合并 main 时 2.1.1 已占 E16，顺延。
+- 改动：说路线时每站写中文名加技能名、2 档写到复盘；1 档停下确认写入时状态写〔等你决定〕（盲测暴露的含糊处）。
+- 改动（my-skills#182 审查后）：交出合并时写一句「查过硬清单：没碰」，碰到了写明哪一项、停下单独问；下一站是开工实现的，「下一步」写上撞卡检查；纯问答、只跑命令的照做就停，不提站名；2 / 3 档第一轮的前置检查点名缺的文件（如 AGENTS.md）和任务卡放 `.scratch/`。evals：E16 原第 3 条请求里引不出来，改成新加的 E16b 用真实请求测。
+- 盲测 4 轮（第 1 轮出题脚本有误作废），第 4 轮 E 组 19 条全过（T 组输入不完整、作废）；合并 main 并按 #182 审查收紧后又整组重跑 3 轮，最后一轮 E 组 21 条全过，记录见 evals.md。
+- 改动（my-skills#182 第 2 轮审查，MS182-P2-01、P2-03）：`references/specialized.md` 改编自 pstack，同目录补上游 MIT 许可证原文 `pstack-LICENSE`，出处一行写明只覆盖该文件；evals 里 2.2.0 各轮 T 组结果标作废（清单没显示 matt-flow 的说明，输入不完整，my-skills#187），T 组沿用 2.1.0 第 2 轮的 8/8（description 没改）。这两处不改技能行为，E 组不重跑。
+
 ## 2.1.1 - 2026-12-02
 
 - 站点规则第 3 条：合并从「任何 GitHub 写入都单独确认」里移出，改走工程流程第 5 节，只在碰硬清单时单独确认（施工方案第 4 节，常浩回「开工并放开例外」；agent-kit#203、my-skills#184 审查意见）。evals 新增 E16。

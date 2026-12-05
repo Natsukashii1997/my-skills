@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -82,6 +83,263 @@ class AuditBehaviorTests(unittest.TestCase):
         )
         self.assertTrue(result.passed)
         self.assertEqual(result.error_count, 0)
+
+    def test_unrelated_installed_error_is_environment_not_blocking_pre_install(self) -> None:
+        # my-skills#182 / #188: a pre-existing error in an unrelated installed Skill must not
+        # block every candidate; it stays visible and post-install still fails on it.
+        legacy = write_skill(self.installed, "legacy-tool")
+        (legacy / "danger.py").write_text("import os\nos.unlink(user_path)\n", encoding="utf-8")
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        self.assertTrue(result.passed)
+        self.assertEqual(result.blocking_error_count, 0)
+        self.assertGreaterEqual(result.environment_error_count, 1)
+        environment = [item for item in result.diagnostics if item.scope == "installed"]
+        self.assertIn("RISK_SIGNAL_DESTRUCTIVE_ACTION", {item.code for item in environment})
+        text = AUDIT.render_text(result)
+        self.assertIn("[ENVIRONMENT]", text)
+        self.assertTrue(text.startswith("PASS"))
+        payload = result.as_json()
+        self.assertEqual(payload["summary"]["blocking_errors"], 0)
+        self.assertGreaterEqual(payload["summary"]["environment_errors"], 1)
+        post = AUDIT.audit("post-install", installed_roots=(self.installed,))
+        self.assertFalse(post.passed)
+        self.assertNotIn("[ENVIRONMENT]", AUDIT.render_text(post))
+
+    def test_candidate_error_still_blocks_with_environment_errors_present(self) -> None:
+        legacy = write_skill(self.installed, "legacy-tool")
+        (legacy / "danger.py").write_text("import os\nos.unlink(user_path)\n", encoding="utf-8")
+        candidate = write_skill(self.candidate, "bounded-helper")
+        (candidate / "danger.py").write_text("import os\nos.unlink(user_path)\n", encoding="utf-8")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        self.assertFalse(result.passed)
+        self.assertGreaterEqual(result.blocking_error_count, 1)
+
+    def test_replaced_installed_version_errors_do_not_block_its_replacement(self) -> None:
+        old = write_skill(self.installed, "bounded-helper")
+        (old / "danger.py").write_text("import os\nos.unlink(user_path)\n", encoding="utf-8")
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+            allow_replace=("bounded-helper",),
+        )
+        self.assertTrue(result.passed)
+        without_replace = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        self.assertFalse(without_replace.passed)
+        self.assertIn("DUPLICATE_SKILL_NAME", self.codes(without_replace))
+
+    def test_unreadable_installed_entry_blocks_only_when_it_shares_a_candidate_name(self) -> None:
+        (self.installed / "agent-autoloop").symlink_to(self.base / "missing-target")
+        write_skill(self.candidate, "bounded-helper")
+        unrelated = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        broken = [item for item in unrelated.diagnostics if "agent-autoloop" in item.path]
+        self.assertTrue(broken)
+        self.assertTrue(all(item.scope == "installed" for item in broken))
+        self.assertEqual(unrelated.blocking_error_count, 0)
+        (self.installed / "bounded-helper").symlink_to(self.base / "also-missing")
+        conflicting = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        self.assertFalse(conflicting.passed)
+        self.assertTrue(
+            any(
+                item.scope == "candidate" and "bounded-helper" in item.path
+                for item in conflicting.diagnostics
+            )
+        )
+
+    def test_duplicate_between_two_installed_skills_is_environment(self) -> None:
+        write_skill(self.installed, "twin", folder="twin-a")
+        write_skill(self.installed, "twin", folder="twin-b")
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        duplicate = [item for item in result.diagnostics if item.code == "DUPLICATE_SKILL_NAME"]
+        self.assertEqual([item.scope for item in duplicate], ["installed"])
+        self.assertEqual(result.blocking_error_count, 0)
+
+    def test_installed_warning_still_needs_acknowledgement_pre_install(self) -> None:
+        # MS182-P1-06: only pre-existing installed *errors* are exempt; warnings are not.
+        write_skill(self.installed, "odd-name", folder="other-folder")
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+        )
+        warning = [item for item in result.diagnostics if item.code == "FOLDER_NAME_MISMATCH"]
+        self.assertEqual([item.scope for item in warning], ["installed"])
+        self.assertFalse(result.passed)
+        self.assertEqual(result.blocking_unacknowledged_warning_count, 1)
+        self.assertNotIn("[ENVIRONMENT]", AUDIT.render_text(result))
+        acknowledged = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+            ack_warnings=("FOLDER_NAME_MISMATCH",),
+        )
+        self.assertTrue(acknowledged.passed)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions")
+    def test_unenumerable_installed_root_blocks_pre_install(self) -> None:
+        # MS182-P1-02: when an installed root cannot be listed, a same-name Skill inside it
+        # cannot be ruled out, so the finding is not an unrelated environment problem.
+        write_skill(self.candidate, "bounded-helper")
+        locked = self.base / "locked"
+        write_skill(locked, "bounded-helper")
+        locked.chmod(0)
+        try:
+            result = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,),
+                installed_roots=(self.installed, locked),
+            )
+        finally:
+            locked.chmod(0o755)
+        self.assertFalse(result.passed)
+        blocking = [
+            item for item in result.diagnostics
+            if item.code == "SKILL_DISCOVERY_ERROR" and item.scope == "candidate"
+        ]
+        self.assertTrue(blocking)
+        self.assertIn("cannot be ruled out", blocking[0].message)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions")
+    def test_unreadable_link_target_is_traced_back_to_its_installed_alias(self) -> None:
+        # MS182-P1-02: the link is named after the candidate but its target folder is not; the
+        # finding is reported on the target path and must still be tied to the alias.
+        write_skill(self.candidate, "bounded-helper")
+        target = write_skill(self.base / "source", "bounded-helper", folder="vendored-copy")
+        (self.installed / "bounded-helper").symlink_to(target, target_is_directory=True)
+        (target / "SKILL.md").chmod(0)
+        try:
+            result = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+            )
+        finally:
+            (target / "SKILL.md").chmod(0o644)
+        unreadable = [item for item in result.diagnostics if item.code == "UNREADABLE_SKILL"]
+        self.assertTrue(unreadable)
+        self.assertNotIn("bounded-helper", Path(unreadable[0].path).parts)
+        self.assertEqual(unreadable[0].scope, "candidate")
+        self.assertFalse(result.passed)
+        (self.installed / "bounded-helper").unlink()
+        (self.installed / "other-tool").symlink_to(target, target_is_directory=True)
+        (target / "SKILL.md").chmod(0)
+        try:
+            unrelated = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,)
+            )
+        finally:
+            (target / "SKILL.md").chmod(0o644)
+        unreadable = [item for item in unrelated.diagnostics if item.code == "UNREADABLE_SKILL"]
+        self.assertEqual([item.scope for item in unreadable], ["installed"])
+        self.assertTrue(unrelated.passed)
+
+    def test_candidate_linking_to_an_installed_skill_is_rejected(self) -> None:
+        # MS182-P1-02: a candidate that only links to an installed copy must not be audited as
+        # a new package while the installed entry silently drops out of conflict checks.
+        installed = write_skill(self.installed, "legacy-tool")
+        (self.candidate / "legacy-tool").symlink_to(installed, target_is_directory=True)
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+            allow_replace=("legacy-tool",),
+        )
+        self.assertFalse(result.passed)
+        rejected = [item for item in result.diagnostics if item.code == "CANDIDATE_IS_INSTALLED"]
+        self.assertEqual([item.scope for item in rejected], ["candidate"])
+
+    def test_installed_entry_name_holding_another_skill_blocks_candidate(self) -> None:
+        # MS182-P1-06 (round 6): the install entry ‘bounded-helper’ is already taken by a link to a
+        # Skill named ‘legacy-tool’. Frontmatter names differ, so only the entry name shows the clash.
+        source = write_skill(self.base / "source", "legacy-tool")
+        (self.installed / "bounded-helper").symlink_to(source, target_is_directory=True)
+        write_skill(self.candidate, "bounded-helper")
+        for allow in ((), ("bounded-helper",)):
+            result = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+                allow_replace=allow,
+            )
+            self.assertFalse(result.passed, allow)
+            clash = [item for item in result.diagnostics if item.code == "INSTALLED_ENTRY_CONFLICT"]
+            self.assertEqual([item.scope for item in clash], ["candidate"], allow)
+            self.assertIn("legacy-tool", clash[0].message)
+
+    def test_candidate_that_is_the_entry_itself_is_not_also_an_entry_conflict(self) -> None:
+        # Blind test r19 E2: auditing the installed entry's own SKILL.md (here a link to a clean
+        # descriptor) is CANDIDATE_IS_INSTALLED; the entry is not held by "another" Skill.
+        source = write_skill(self.base / "source", "linked-demo")
+        clean = write_skill(self.base / "clean", "linked-demo")
+        (source / "SKILL.md").unlink()
+        (source / "SKILL.md").symlink_to(clean / "SKILL.md")
+        (self.installed / "linked-demo").symlink_to(source, target_is_directory=True)
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.installed / "linked-demo" / "SKILL.md",),
+            installed_roots=(self.installed,),
+        )
+        self.assertFalse(result.passed)
+        self.assertIn("CANDIDATE_IS_INSTALLED", self.codes(result))
+        self.assertNotIn("INSTALLED_ENTRY_CONFLICT", self.codes(result))
+
+    def test_installed_entry_whose_skill_name_cannot_be_confirmed_blocks_candidate(self) -> None:
+        # MS182-P1-06 (round 7): the installed ‘bounded-helper’ folder has no frontmatter name, so its
+        # MISSING_NAME error is an exempt environment error and no name clash is visible. Its folder name
+        # alone is no proof it holds the same Skill, so taking the entry over must stay blocked whatever
+        # warnings are acknowledged and whether or not --allow-replace names the candidate.
+        legacy = write_skill(self.installed, "bounded-helper")
+        text = (legacy / "SKILL.md").read_text(encoding="utf-8")
+        (legacy / "SKILL.md").write_text(text.replace("name: bounded-helper\n", "", 1), encoding="utf-8")
+        write_skill(self.candidate, "bounded-helper")
+        plain = AUDIT.audit("pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,))
+        self.assertIn("MISSING_NAME", self.codes(plain))
+        warnings = tuple(sorted({item.code for item in plain.diagnostics if item.severity == "warning"}))
+        for options in ({}, {"ack_warnings": warnings}, {"allow_replace": ("bounded-helper",), "ack_warnings": warnings}):
+            result = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,), **options
+            )
+            self.assertFalse(result.passed, options)
+            clash = [item for item in result.diagnostics if item.code == "INSTALLED_ENTRY_CONFLICT"]
+            self.assertEqual([item.scope for item in clash], ["candidate"], options)
+
+    def test_installed_entry_holding_this_skill_and_another_blocks_candidate(self) -> None:
+        # MS182 round 8 review: one install entry holds a Skill with the candidate's name and, nested in
+        # it, a Skill with another name. Replacing the entry would also take over the other Skill, so
+        # --allow-replace for the candidate's own name must not excuse it.
+        entry = write_skill(self.installed, "bounded-helper")
+        write_skill(entry, "legacy-tool", folder="extra")
+        write_skill(self.candidate, "bounded-helper")
+        for allow in ((), ("bounded-helper",)):
+            result = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+                allow_replace=allow,
+            )
+            self.assertFalse(result.passed, allow)
+            clash = [item for item in result.diagnostics if item.code == "INSTALLED_ENTRY_CONFLICT"]
+            self.assertEqual([item.scope for item in clash], ["candidate"], allow)
+            self.assertIn("legacy-tool", clash[0].message)
+
+    def test_installed_folder_holding_another_skill_blocks_candidate(self) -> None:
+        write_skill(self.installed, "legacy-tool", folder="bounded-helper")
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit("pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,))
+        self.assertFalse(result.passed)
+        self.assertIn("INSTALLED_ENTRY_CONFLICT", self.codes(result))
+
+    def test_replacing_a_linked_skill_under_its_own_name_is_not_an_entry_conflict(self) -> None:
+        source = write_skill(self.base / "source", "bounded-helper")
+        (self.installed / "bounded-helper").symlink_to(source, target_is_directory=True)
+        (self.installed / "helper-alias").symlink_to(source, target_is_directory=True)
+        write_skill(self.candidate, "bounded-helper")
+        result = AUDIT.audit(
+            "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+            allow_replace=("bounded-helper",),
+        )
+        self.assertNotIn("INSTALLED_ENTRY_CONFLICT", self.codes(result))
+        self.assertTrue(result.passed, [(i.code, i.message) for i in result.diagnostics if i.severity == "error"])
 
     def test_linked_installed_skill_is_scanned_and_blocks_duplicate(self) -> None:
         source = write_skill(self.base / "source", "linked-demo")
