@@ -604,13 +604,13 @@ class SinceLastTests(unittest.TestCase):
                 json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8")), (out / "signals.md").read_text(encoding="utf-8"))
 
     def test_codex_subdir_removed_while_walking_makes_scan_partial(self):
-        real_walk = os.walk
-        def walk(top, **kw):
-            for item in real_walk(top, **kw):
-                yield item
-                if Path(item[0]).name == "10" and "29" in item[1]:
-                    shutil.rmtree(str(Path(item[0]) / "29"))  # 上一层已经列出 29，还没进去
-        code, result, manifest, markdown = self.scan_trees([(sr.os, "walk", walk)])
+        real_list = sr._list_dir
+        def list_dir(path, coverage):
+            listed = real_list(path, coverage)
+            if Path(path).name == "10" and listed and "29" in listed[0]:
+                shutil.rmtree(str(Path(path) / "29"))  # 上一层已经列出 29，还没进去
+            return listed
+        code, result, manifest, markdown = self.scan_trees([(sr, "_list_dir", list_dir)])
         self.assertEqual(code, 3)
         self.assertEqual((result["coverage_status"], manifest["coverage_status"]), ("partial", "partial"))
         self.assertTrue(any(x.endswith("29") for x in result["coverage"]["dirs_unreadable"]), result["coverage"])
@@ -644,6 +644,55 @@ class SinceLastTests(unittest.TestCase):
         self.assertEqual(manifest["coverage_status"], "partial")
         self.assertEqual(len(result["coverage"]["roots_changed"]), 1)
         self.assertIn("扫描途中被换掉", markdown)
+
+    # 第 10 轮审查 MS182-P1-05：条目已经列出，判断它是不是目录时出错，或判断前就没了，不能悄悄当成「不是目录」
+    def entry_patch(self, behave):
+        real_scandir = os.scandir
+
+        class Entry(object):
+            def __init__(self, entry):
+                self.entry, self.name, self.path = entry, entry.name, entry.path
+
+            def is_dir(self, follow_symlinks=True):
+                return behave(self) if self.name in ("proj", "29") else self.entry.is_dir(follow_symlinks=follow_symlinks)
+
+        @contextlib.contextmanager
+        def scandir(path):
+            with real_scandir(path) as entries:
+                yield [Entry(entry) for entry in entries]
+        return [(sr.os, "scandir", scandir)]
+
+    def test_entry_type_check_error_makes_scan_partial(self):
+        def behave(entry):
+            raise PermissionError(13, "Permission denied", entry.path)
+        code, result, manifest, _ = self.scan_trees(self.entry_patch(behave))
+        self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+        self.assertEqual(sorted(Path(x).name for x in result["coverage"]["dirs_unreadable"]), ["29", "proj"])
+
+    def test_entry_gone_before_type_check_makes_scan_partial(self):
+        def behave(entry):
+            shutil.rmtree(entry.path)
+            return False  # DirEntry.is_dir 遇到 FileNotFoundError 就返回 False
+        code, result, manifest, _ = self.scan_trees(self.entry_patch(behave))
+        self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+        self.assertEqual(sorted(Path(x).name for x in result["coverage"]["dirs_unreadable"]), ["29", "proj"])
+
+    def test_snapshot_takes_path_and_identity_from_one_stat(self):
+        root = self.root / "claude"
+        root.mkdir()
+        args = sr.build_parser().parse_args(["scan", "--source", "claude", "--claude-root", str(root)])
+        args.claude_root, args.codex_root = sr.default_roots(args)
+        calls = []
+        real_stat = os.stat
+        def counting_stat(path, *a, **k):
+            calls.append(str(path))
+            return real_stat(path, *a, **k)
+        with unittest.mock.patch.object(sr.os, "stat", counting_stat):
+            claude, codex, identities = sr.snapshot_roots(args)
+        self.assertEqual((claude, codex), ([str(root.resolve())], []))
+        self.assertEqual(calls, [str(root.resolve())])  # 是不是目录和身份出自同一次 stat
+        st = os.stat(str(root))
+        self.assertEqual(identities, {str(root.resolve()): (st.st_dev, st.st_ino)})
 
     def test_untouched_trees_stay_complete(self):
         code, result, manifest, _ = self.scan_trees()
@@ -974,6 +1023,14 @@ class OriginTests(FixtureCase):
         self.assertEqual(len(borrowed), 1)
         self.assertIn("按 S1 相加", borrowed[0]["problem"])
         self.assertIn("没写等于按钮、等于推荐几次", borrowed[0]["problem"])
+        # 第 10 轮审查 MS182-P2-14：感叹号、问号、英文句点也是句子边界；「a.md」里的点不是
+        for sep in ("！", "？", "!", "?", ". "):
+            good = "S1 合计 87 次，等于按钮 82、等于推荐 82%sS7 合计 12 次，等于按钮 0、等于推荐 0" % sep
+            self.assertEqual(check(good), [], sep)
+            bad = check(good.replace("S7 合计 12 次", "S7 合计 13 次"))
+            self.assertEqual(len(bad), 1, sep)
+            self.assertIn("按 S7 相加", bad[0]["problem"])
+        self.assertEqual(check("S1、S7 合计 99 次（见 a.md），等于按钮 82、等于推荐 82"), [])
         # 混有 L 组或 signals 里没有的编号：报「核不了」，要求拆开写；只有 L 组的段、单组不写合计：不核
         for mixed, needle in (("S1、L2 合计 200 次，等于按钮 82、等于推荐 82", "混有 L 组 L2"),
                               ("S1、S99 合计 200 次，等于按钮 82、等于推荐 82", "signals 里没有 S99")):

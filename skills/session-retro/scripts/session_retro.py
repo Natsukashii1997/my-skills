@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time as clock
@@ -715,6 +716,30 @@ def _unreadable(coverage, path):
     coverage.setdefault("dirs_unreadable", []).append(short_path(Path(path)))
 
 
+def _list_dir(path, coverage):
+    """列一层目录，返回 (子目录名, 其余条目名)，都排好序，不跟随链接；列不出返回 None。
+    不用 Path.is_dir / os.walk 判断条目类型：它们遇到错误会悄悄当成「不是目录」跳过。这里列目录出错、判断类型
+    出错、条目列出后判断前就没了，都记进 dirs_unreadable。"""
+    try:
+        with os.scandir(path) as entries:
+            entries = list(entries)
+    except OSError:
+        _unreadable(coverage, path)
+        return None
+    dirs, others = [], []
+    for entry in entries:
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                dirs.append(entry.name)
+                continue
+            os.lstat(entry.path)  # DirEntry.is_dir 遇到 FileNotFoundError 返回 False，这里确认条目还在
+        except OSError:
+            _unreadable(coverage, entry.path)
+            continue
+        others.append(entry.name)
+    return sorted(dirs), sorted(others)
+
+
 def discover(args, start, end, coverage):
     """按修改时间和文件名日期剪枝：最后修改早于窗口起点的文件不可能有窗口内事件。
     列目录出的错一律记进 dirs_unreadable（不静默跳过），扫描结果因此是 partial。"""
@@ -726,32 +751,30 @@ def discover(args, start, end, coverage):
             if not root.is_dir():
                 coverage["roots_missing"].append(short_path(root))
                 continue
-            try:
-                projects = sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink())
-            except OSError:
-                _unreadable(coverage, root)
-                continue
-            for project in projects:
-                try:  # 只取一层，子代理目录不进入；用 scandir 而不是 glob，读不了会报错而不是返回空
-                    with os.scandir(project) as entries:
-                        names = sorted(e.name for e in entries if e.name.endswith(".jsonl") and not e.name.startswith("."))
-                except OSError:
-                    _unreadable(coverage, project)
-                    continue
-                found.extend(("claude", project / name) for name in names)
+            listed = _list_dir(root, coverage)
+            for name in (listed[0] if listed else []):
+                project = root / name
+                inner = _list_dir(project, coverage)  # 只取一层，子代理目录不进入
+                for file_name in (inner[1] if inner else []):
+                    if file_name.endswith(".jsonl") and not file_name.startswith("."):
+                        found.append(("claude", project / file_name))
     if args.source in ("all", "codex"):
         for root in args.codex_root:
             root = Path(root).expanduser()
             if not root.is_dir():
                 coverage["roots_missing"].append(short_path(root))
                 continue
-            # os.walk 默认吞掉列目录的错（子目录途中被删、没权限），这里收集起来
-            walk_error = lambda error, root=root: _unreadable(coverage, error.filename or root)
-            for folder, dirs, names in os.walk(root, followlinks=False, onerror=walk_error):
-                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
-                for name in sorted(names):
+            stack = [root]  # 先序深度优先，顺序和 os.walk 自顶向下一致
+            while stack:
+                folder = stack.pop()
+                listed = _list_dir(folder, coverage)
+                if listed is None:
+                    continue
+                dirs, names = listed
+                for name in names:
                     if name.startswith("rollout-") and (name.endswith(".jsonl") or name.endswith(".jsonl.zst")):
-                        found.append(("codex", Path(folder) / name))
+                        found.append(("codex", folder / name))
+                stack.extend(folder / d for d in reversed([d for d in dirs if not d.startswith(".")]))
     kept = []
     latest_start_date = (end + timedelta(days=1)).date()
     for source, path in found:
@@ -1313,13 +1336,26 @@ def default_roots(args):
 
 
 def snapshot_roots(args):
-    """这次扫描要读的来源目录快照（按 --source 取，只留此刻存在的），返回 (claude, codex)。
+    """这次扫描要读的来源目录快照（按 --source 取，只留此刻存在的），返回 (claude, codex, 身份)。
     一次扫描只取一次：窗口接续、实际读取、完整性清单都用这一份，扫描途中新出现的目录这次不读、也不记进身份，
-    留给下一次扫描按「来源目录变了」断开接续。"""
+    留给下一次扫描按「来源目录变了」断开接续。是不是目录和身份（设备号、inode）出自同一次 stat，中间没有空档。"""
     claude, codex = default_roots(args)
-    pick = lambda roots: [str(Path(root).expanduser().resolve()) for root in roots if Path(root).expanduser().is_dir()]
+    identities = {}
+
+    def pick(roots):
+        kept = []
+        for root in roots:
+            path = str(Path(root).expanduser().resolve())
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                kept.append(path)
+                identities[path] = (st.st_dev, st.st_ino)
+        return kept
     return (pick(claude) if args.source in ("all", "claude") else [],
-            pick(codex) if args.source in ("all", "codex") else [])
+            pick(codex) if args.source in ("all", "codex") else [], identities)
 
 
 def root_identity(root):
@@ -1506,9 +1542,8 @@ def cmd_scan(args):
     try:
         zone = ZoneInfo(args.timezone)
         # 来源目录在定窗口之前取一次快照，之后只读这几个目录，清单也只记它们（my-skills#182 第 8 轮审查 MS182-P1-05）
-        args.claude_root, args.codex_root = snapshot_roots(args)
+        args.claude_root, args.codex_root, identities = snapshot_roots(args)
         roots = args.claude_root + args.codex_root
-        identities = dict((root, root_identity(root)) for root in roots)
         start, end, start_day, end_day = resolve_window(args, zone, roots)
         if args.min_streak < 2 or args.max_items < 1 or args.short_min < 1 or (args.days is not None and args.days < 1):
             raise ValueError("--min-streak 至少 2，--max-items、--short-min、--days 至少 1")
@@ -1712,7 +1747,9 @@ def check_proposal(text, shorts):
 
 
 LOOSE_SPAN = 25  # 名字和次数隔开写时，两者之间最多隔几个字
-SENTENCE_ENDS = "。；;\n"
+SENTENCE_ENDS = "。！？；;!?\n"
+# 句子边界只在这里定义一次：上面这些字符，加上后面跟空白或在行尾的英文句点（「a.md」里的点不算）
+SENTENCE_BREAK = re.compile("[%s]|\\.(?=\\s|$)" % re.escape(SENTENCE_ENDS))
 CLAUSE_ENDS = "，,、"
 QUOTES = "「」“”『』\""  # 和 check_proposal 里名字两边认的引号一致：不跨过别的带引号的名字
 
@@ -1755,7 +1792,7 @@ def check_total(signal, shorts):
     一条里可以分几段小计，按出现顺序分段，一个编号只能算进一段：
     - 合计前面（上一段用完之后）写了编号的，加这些编号；
     - 前面没写的（「2 组合计 9 次」后面分行列），加它后面的编号，到下一个合计为止；下一个合计所在那一句（从它前面
-      最近的句号、分号或换行算起）里写了编号的，那一句归下一个合计。
+      最近的句子边界算起，见 SENTENCE_BREAK）里写了编号的，那一句归下一个合计。
     每个合计的等于按钮、等于推荐只在它自己这一句里、下一个合计之前找，不借后面合计的数。
     段里混有 L 组（没有按钮数据）或 signals 里没有的编号的，报「核不了，拆开写」；只有 L 组的段不核。
     返回 [(问题说明, 应写成)]。"""
@@ -1766,7 +1803,7 @@ def check_total(signal, shorts):
     problems, start, consumed = [], 0, set()
     for i, total in enumerate(totals):
         nxt = totals[i + 1].start() if i + 1 < len(totals) else len(signal)
-        stop = re.search("[。；;\n]", signal[total.end():nxt])
+        stop = SENTENCE_BREAK.search(signal[total.end():nxt])
         end = total.end() + stop.start() if stop else nxt
         rest = signal[total.end():end]
         segment = signal[start:total.start()]
@@ -1774,7 +1811,7 @@ def check_total(signal, shorts):
         if not has_ids(segment):
             cut = len(signal)
             if i + 1 < len(totals):
-                bounds = [m.end() for m in re.finditer("[。；;\n]", signal[end:nxt])]
+                bounds = [m.end() for m in SENTENCE_BREAK.finditer(signal[end:nxt])]
                 last = end + bounds[-1] if bounds else None
                 cut = last if last is not None and has_ids(signal[last:nxt]) else nxt
             segment, start = signal[end:cut], max(start, cut)
