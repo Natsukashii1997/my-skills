@@ -326,6 +326,8 @@ class Scan(object):
         gaps = [k for k in ("malformed_lines", "oversized_lines_skipped", "files_unreadable") if coverage.get(k)]
         if coverage.get("roots_missing"):
             gaps.append("roots_missing")
+        if coverage.get("dirs_unreadable"):
+            gaps.append("dirs_unreadable")
         if coverage.get("codex_zst_unread"):
             gaps.append("codex_zst_unread")
         return {"schema": SCHEMA_VERSION, "projects": order, "sessions": [i for p in order for i in per_project[p]],

@@ -710,8 +710,14 @@ def parse_codex(path, coverage):
 ROLLOUT_DATE = re.compile(r"rollout-(\d{4})-(\d{2})-(\d{2})T")
 
 
+def _unreadable(coverage, path):
+    """列目录出错（读的时候没了、没权限）记成缺口：这次没读全，不能当完整复盘。"""
+    coverage.setdefault("dirs_unreadable", []).append(short_path(Path(path)))
+
+
 def discover(args, start, end, coverage):
-    """按修改时间和文件名日期剪枝：最后修改早于窗口起点的文件不可能有窗口内事件。"""
+    """按修改时间和文件名日期剪枝：最后修改早于窗口起点的文件不可能有窗口内事件。
+    列目录出的错一律记进 dirs_unreadable（不静默跳过），扫描结果因此是 partial。"""
     start_epoch = start.timestamp()
     found = []
     if args.source in ("all", "claude"):
@@ -720,16 +726,28 @@ def discover(args, start, end, coverage):
             if not root.is_dir():
                 coverage["roots_missing"].append(short_path(root))
                 continue
-            for project in sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink()):
-                for path in sorted(project.glob("*.jsonl")):  # 只取一层，子代理目录不进入
-                    found.append(("claude", path))
+            try:
+                projects = sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink())
+            except OSError:
+                _unreadable(coverage, root)
+                continue
+            for project in projects:
+                try:  # 只取一层，子代理目录不进入；用 scandir 而不是 glob，读不了会报错而不是返回空
+                    with os.scandir(project) as entries:
+                        names = sorted(e.name for e in entries if e.name.endswith(".jsonl") and not e.name.startswith("."))
+                except OSError:
+                    _unreadable(coverage, project)
+                    continue
+                found.extend(("claude", project / name) for name in names)
     if args.source in ("all", "codex"):
         for root in args.codex_root:
             root = Path(root).expanduser()
             if not root.is_dir():
                 coverage["roots_missing"].append(short_path(root))
                 continue
-            for folder, dirs, names in os.walk(root, followlinks=False):
+            # os.walk 默认吞掉列目录的错（子目录途中被删、没权限），这里收集起来
+            walk_error = lambda error, root=root: _unreadable(coverage, error.filename or root)
+            for folder, dirs, names in os.walk(root, followlinks=False, onerror=walk_error):
                 dirs[:] = sorted(d for d in dirs if not d.startswith("."))
                 for name in sorted(names):
                     if name.startswith("rollout-") and (name.endswith(".jsonl") or name.endswith(".jsonl.zst")):
@@ -1121,7 +1139,7 @@ class Scanner(object):
         for prefix, items in (("U", users), ("R", self.rejections), ("F", self.failures)):
             for number, item in enumerate(items, 1):
                 item["id"] = "%s%d" % (prefix, number)
-        problems = [k for k in ("malformed_lines", "oversized_lines_skipped", "files_unreadable", "records_without_timestamp", "codex_zst_unread") if coverage.get(k)]
+        problems = [k for k in ("malformed_lines", "oversized_lines_skipped", "files_unreadable", "records_without_timestamp", "codex_zst_unread", "dirs_unreadable") if coverage.get(k)]
         result = {
             "schema_version": SCHEMA_VERSION,
             "tool": "session-retro",
@@ -1169,6 +1187,10 @@ def render_markdown(result):
         "non_human_messages_skipped", "agent_hud_relays_skipped", "dispatch_messages_skipped") and v]
     if cov.get("roots_missing"):
         gaps.append("目录不存在：" + "、".join(cov["roots_missing"]))
+    if cov.get("dirs_unreadable"):
+        gaps.append("目录读不了（途中被删或没权限）：" + "、".join(cov["dirs_unreadable"]))
+    if cov.get("roots_changed"):
+        gaps.append("来源目录扫描途中被换掉：" + "、".join(cov["roots_changed"]))
     if gaps:
         lines.append("- 跳过与去重：" + "；".join(gaps))
     lines.append("- 已对照的规则文件：" + ("、".join(cov.get("rules_files_read", [])) or "无（没找到）"))
@@ -1298,6 +1320,15 @@ def snapshot_roots(args):
     pick = lambda roots: [str(Path(root).expanduser().resolve()) for root in roots if Path(root).expanduser().is_dir()]
     return (pick(claude) if args.source in ("all", "claude") else [],
             pick(codex) if args.source in ("all", "codex") else [])
+
+
+def root_identity(root):
+    """来源目录是不是同一个目录：设备号加 inode。删掉后在原路径重建的，路径一样，这两个数不一样。"""
+    try:
+        st = os.stat(root)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
 
 
 def write_complete_manifest(out, start_day, end_day, filters, status, scan_started_at, generated_at, excluded_days):
@@ -1477,6 +1508,7 @@ def cmd_scan(args):
         # 来源目录在定窗口之前取一次快照，之后只读这几个目录，清单也只记它们（my-skills#182 第 8 轮审查 MS182-P1-05）
         args.claude_root, args.codex_root = snapshot_roots(args)
         roots = args.claude_root + args.codex_root
+        identities = dict((root, root_identity(root)) for root in roots)
         start, end, start_day, end_day = resolve_window(args, zone, roots)
         if args.min_streak < 2 or args.max_items < 1 or args.short_min < 1 or (args.days is not None and args.days < 1):
             raise ValueError("--min-streak 至少 2，--max-items、--short-min、--days 至少 1")
@@ -1502,8 +1534,11 @@ def cmd_scan(args):
         if out != base:
             sys.stderr.write("%s 已存在（上次的扫描结果、别的扫描正在写，或上次扫描没写完），这次写到 %s（要覆盖请用 --out 指定）\n" % (short_path(base), short_path(out)))
     result = Scanner(args, start, end, zone).run()
-    if result["coverage"].get("roots_missing"):
-        # 快照里的目录都存在过，读的时候没了，说明扫描途中被挪走或删掉：这次没读全，不能当完整复盘
+    changed = [short_path(Path(root)) for root in roots if root_identity(root) != identities[root]]
+    if changed:
+        result["coverage"]["roots_changed"] = changed
+    if result["coverage"].get("roots_missing") or changed:
+        # 快照里的目录都存在过：读的时候没了，或扫描途中被删掉又在原路径重建（不是同一个目录了），这次没读全
         result["coverage_status"] = "partial"
     out.mkdir(parents=True, exist_ok=True)
     try:
@@ -1717,32 +1752,47 @@ D_HEADING = re.compile(r"(?m)^#{2,4}\s*(D\d+)\b")
 
 def check_total(signal, shorts):
     """合组的「合计 N 次，其中等于按钮 X、等于推荐 Y」要等于它那一段列出的各 S 组相加，三个数都要写。
-    一条里可以分几段小计，各段的编号互不重叠，按出现顺序分：
+    一条里可以分几段小计，按出现顺序分段，一个编号只能算进一段：
     - 合计前面（上一段用完之后）写了编号的，加这些编号；
-    - 前面没写的（「2 组合计 9 次」后面分行列），加它后面的编号，到下一个合计为止；下一个合计所在那一行、它前面
-      也写了编号的，那一行起归下一个合计。
-    段里有 L 组（没有按钮数据）、或有 signals 里没有的编号时不核。返回 [(问题说明, 应写成)]。"""
+    - 前面没写的（「2 组合计 9 次」后面分行列），加它后面的编号，到下一个合计为止；下一个合计所在那一句（从它前面
+      最近的句号、分号或换行算起）里写了编号的，那一句归下一个合计。
+    每个合计的等于按钮、等于推荐只在它自己这一句里、下一个合计之前找，不借后面合计的数。
+    段里混有 L 组（没有按钮数据）或 signals 里没有的编号的，报「核不了，拆开写」；只有 L 组的段不核。
+    返回 [(问题说明, 应写成)]。"""
     by_id = dict((item["id"], item) for item in shorts)
     totals = list(re.finditer(r"合计\s*(\d+)\s*次?", signal))
     labels = ("合计", "等于按钮", "等于推荐")
     has_ids = lambda text: re.search(r"\b[SL]\d+", text)
-    problems, start = [], 0
+    problems, start, consumed = [], 0, set()
     for i, total in enumerate(totals):
-        # 等于按钮、等于推荐取合计后面同一句里写到的数
-        stop = re.search("[。；;\n]", signal[total.end():])
-        end = total.end() + stop.start() if stop else len(signal)
+        nxt = totals[i + 1].start() if i + 1 < len(totals) else len(signal)
+        stop = re.search("[。；;\n]", signal[total.end():nxt])
+        end = total.end() + stop.start() if stop else nxt
         rest = signal[total.end():end]
         segment = signal[start:total.start()]
         start = max(start, end)
         if not has_ids(segment):
             cut = len(signal)
             if i + 1 < len(totals):
-                nxt = totals[i + 1].start()
-                line = signal.rfind("\n", 0, nxt) + 1
-                cut = line if line > end and has_ids(signal[line:nxt]) else nxt
+                bounds = [m.end() for m in re.finditer("[。；;\n]", signal[end:nxt])]
+                last = end + bounds[-1] if bounds else None
+                cut = last if last is not None and has_ids(signal[last:nxt]) else nxt
             segment, start = signal[end:cut], max(start, cut)
         ids = list(dict.fromkeys(re.findall(r"\bS\d+\b", segment)))
-        if not ids or re.search(r"\bL\d+", segment) or any(x not in by_id for x in ids):
+        if not ids:
+            continue
+        unknown = [x for x in ids if x not in by_id]
+        mixed = list(dict.fromkeys(re.findall(r"\bL\d+\b", segment)))
+        repeated = [x for x in ids if x in consumed]
+        consumed.update(ids)
+        if mixed or unknown:
+            why = "混有 L 组 %s（没有按钮数据）" % "、".join(mixed) if mixed else "signals 里没有 %s" % "、".join(unknown)
+            problems.append(("合计 %d 次这一段%s，核不了" % (int(total.group(1)), why),
+                             "S 组单独合计并写等于按钮、等于推荐；L 组单独写条数和会话数；编号照 signals 抄"))
+            continue
+        if repeated:
+            problems.append(("%s 在前面的合计里已经算过，一个编号只能算进一段合计" % "、".join(repeated),
+                             "每段合计只列自己的编号，不重复"))
             continue
         want = [sum(by_id[x][k] for x in ids) for k in ("count", "equal_button", "equal_recommended")]
         got = [int(total.group(1))]

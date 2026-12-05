@@ -580,6 +580,77 @@ class SinceLastTests(unittest.TestCase):
                 finally:
                     self.tearDown()
 
+    # 第 9 轮审查 MS182-P1-05：目录树遍历里的错（子目录途中被删、没权限）和根目录途中被换掉，都要算缺口
+    def scan_trees(self, patches=()):
+        home, claude, codex = self.root / "home", self.root / "claude", self.root / "codex"
+        (home / "session-retro").mkdir(parents=True)
+        (claude / "proj").mkdir(parents=True)
+        (claude / "proj" / "a.jsonl").write_text("", encoding="utf-8")
+        for day in ("28", "29"):
+            folder = codex / "2026" / "10" / day
+            folder.mkdir(parents=True)
+            (folder / ("rollout-2026-10-%sT10-00-00-x.jsonl" % day)).write_text("", encoding="utf-8")
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(claude), "--codex-root", str(codex), "--no-default-rules"]
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(unittest.mock.patch.object(sr.Path, "home", return_value=home))
+            for target, name, value in patches:
+                stack.enter_context(unittest.mock.patch.object(target, name, value))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            code = sr.cmd_scan(sr.build_parser().parse_args(argv))
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        return (code, json.loads((out / "signals.json").read_text(encoding="utf-8")),
+                json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8")), (out / "signals.md").read_text(encoding="utf-8"))
+
+    def test_codex_subdir_removed_while_walking_makes_scan_partial(self):
+        real_walk = os.walk
+        def walk(top, **kw):
+            for item in real_walk(top, **kw):
+                yield item
+                if Path(item[0]).name == "10" and "29" in item[1]:
+                    shutil.rmtree(str(Path(item[0]) / "29"))  # 上一层已经列出 29，还没进去
+        code, result, manifest, markdown = self.scan_trees([(sr.os, "walk", walk)])
+        self.assertEqual(code, 3)
+        self.assertEqual((result["coverage_status"], manifest["coverage_status"]), ("partial", "partial"))
+        self.assertTrue(any(x.endswith("29") for x in result["coverage"]["dirs_unreadable"]), result["coverage"])
+        self.assertIn("目录读不了", markdown)
+
+    def test_unreadable_dirs_make_scan_partial(self):
+        locked = [self.root / "codex" / "2026" / "10" / "29", self.root / "claude" / "proj"]
+        real_discover = sr.discover
+        def discover(*a, **k):
+            for path in locked:
+                path.chmod(0)
+            try:
+                return real_discover(*a, **k)
+            finally:
+                for path in locked:
+                    path.chmod(0o700)
+        code, result, manifest, _ = self.scan_trees([(sr, "discover", discover)])
+        self.assertEqual(code, 3)
+        self.assertEqual(manifest["coverage_status"], "partial")
+        self.assertEqual(len(result["coverage"]["dirs_unreadable"]), 2, result["coverage"])
+
+    def test_root_recreated_at_the_same_path_mid_scan_makes_scan_partial(self):
+        real_discover = sr.discover
+        def discover(*a, **k):
+            claude = self.root / "claude"
+            claude.rename(self.root / "claude-old")
+            claude.mkdir()  # 同一路径，已经不是快照时那个目录
+            return real_discover(*a, **k)
+        code, result, manifest, markdown = self.scan_trees([(sr, "discover", discover)])
+        self.assertEqual(code, 3)
+        self.assertEqual(manifest["coverage_status"], "partial")
+        self.assertEqual(len(result["coverage"]["roots_changed"]), 1)
+        self.assertIn("扫描途中被换掉", markdown)
+
+    def test_untouched_trees_stay_complete(self):
+        code, result, manifest, _ = self.scan_trees()
+        self.assertEqual((code, manifest["coverage_status"]), (0, "complete_for_found_files"))
+        self.assertNotIn("dirs_unreadable", result["coverage"])
+        self.assertEqual(result["coverage"]["files_found"], 3)
+
     def test_root_in_snapshot_that_vanishes_mid_scan_makes_the_scan_partial(self):
         home, claude = self.root / "home", self.root / "claude"
         claude.mkdir()
@@ -828,7 +899,7 @@ class OriginTests(FixtureCase):
                   # 第 2 轮 P2-05：只有关键词没有数字；没列编号
                   "### D4 放行 · 多次\n- 重复信号：S3「都按推荐」5 次（输入框 4、驿窗侧栏 1），等于按钮、等于推荐\n"
                   "- 常浩在替 AI 做什么：点头\n- 建议做法：〔改规则〕\n- 落点：全局指令\n- 怎么量：下期次数\n\n"
-                  "### D6 开工 · 多次\n- 重复信号：2 组合计 9 次，等于按钮 3、等于推荐 3\n  - S4「按推荐开工」5 次\n  - S5「按计划开工」4 次\n"
+                  "### D6 开工 · 多次\n- 重复信号：1 组合计 5 次，等于按钮 2、等于推荐 1\n  - S1「合并」5 次（输入框 4、驿窗侧栏 1）\n"
                   "- 常浩在替 AI 做什么：点头\n- 建议做法：〔改规则〕\n- 落点：全局指令\n- 怎么量：下期次数\n\n"
                   "### D7 示例 · 多次\n- 重复信号：\n  - S1「合并」5 次（输入框 4、驿窗侧栏 1），等于按钮 2、等于推荐 1\n  - 落点：这里只是子项说明\n"
                   "- 常浩在替 AI 做什么：点头\n- 建议做法：〔改规则〕\n- 怎么量：下期次数\n\n"
@@ -889,9 +960,27 @@ class OriginTests(FixtureCase):
             self.assertEqual(len(problems), 1, tail)
             self.assertIn(needle, problems[0]["problem"])
             self.assertEqual(problems[0]["expected"], "合计 11 次，其中等于按钮 11、等于推荐 10")
-        # 有 L 组、有 signals 里没有的编号、单组不写合计：不核
-        self.assertEqual(check("S1、L2 合计 200 次，等于按钮 82、等于推荐 82"), [])
-        self.assertEqual(check("S1、S99 合计 200 次，等于按钮 82、等于推荐 82"), [])
+        # 第 9 轮审查 MS182-P2-14：同一个编号算进两段合计要报；下一个合计那一句里的编号归它，同一行前半句的编号仍归上一段
+        repeated = check("S1 合计 87 次，等于按钮 82、等于推荐 82；\nS1 合计 87 次，等于按钮 82、等于推荐 82")
+        self.assertEqual(len(repeated), 1)
+        self.assertIn("S1 在前面的合计里已经算过", repeated[0]["problem"])
+        split = check("2 组合计 98 次，等于按钮 82、等于推荐 82\n- S1 87 次；S21、S27 合计 98 次，等于按钮 93、等于推荐 92\n- S7 12 次")
+        self.assertEqual(len(split), 2)
+        self.assertIn("按 S1 相加", split[0]["problem"])
+        self.assertIn("按 S21、S27 相加", split[1]["problem"])
+        self.assertEqual(check("1 组合计 87 次，等于按钮 82、等于推荐 82\n- S1 87 次；S21、S7 合计 18 次，等于按钮 6、等于推荐 6"), [])
+        # 第 9 轮审查 MS182-P2-15：同一句里两个合计，前一个不能借后一个的等于按钮、等于推荐
+        borrowed = check("S1 合计 87 次，S7 合计 12 次，等于按钮 0、等于推荐 0")
+        self.assertEqual(len(borrowed), 1)
+        self.assertIn("按 S1 相加", borrowed[0]["problem"])
+        self.assertIn("没写等于按钮、等于推荐几次", borrowed[0]["problem"])
+        # 混有 L 组或 signals 里没有的编号：报「核不了」，要求拆开写；只有 L 组的段、单组不写合计：不核
+        for mixed, needle in (("S1、L2 合计 200 次，等于按钮 82、等于推荐 82", "混有 L 组 L2"),
+                              ("S1、S99 合计 200 次，等于按钮 82、等于推荐 82", "signals 里没有 S99")):
+            problems = check(mixed)
+            self.assertEqual(len(problems), 1, mixed)
+            self.assertIn(needle, problems[0]["problem"])
+        self.assertEqual(check("L1、L2 合计 9 条，6 个会话"), [])
         self.assertEqual(check("S1 87 次，等于按钮 82、等于推荐 82"), [])
 
     def test_parse_split_project_names(self):
