@@ -305,6 +305,23 @@ class AuditBehaviorTests(unittest.TestCase):
             clash = [item for item in result.diagnostics if item.code == "INSTALLED_ENTRY_CONFLICT"]
             self.assertEqual([item.scope for item in clash], ["candidate"], options)
 
+    def test_installed_entry_holding_this_skill_and_another_blocks_candidate(self) -> None:
+        # MS182 round 8 review: one install entry holds a Skill with the candidate's name and, nested in
+        # it, a Skill with another name. Replacing the entry would also take over the other Skill, so
+        # --allow-replace for the candidate's own name must not excuse it.
+        entry = write_skill(self.installed, "bounded-helper")
+        write_skill(entry, "legacy-tool", folder="extra")
+        write_skill(self.candidate, "bounded-helper")
+        for allow in ((), ("bounded-helper",)):
+            result = AUDIT.audit(
+                "pre-install", candidate_roots=(self.candidate,), installed_roots=(self.installed,),
+                allow_replace=allow,
+            )
+            self.assertFalse(result.passed, allow)
+            clash = [item for item in result.diagnostics if item.code == "INSTALLED_ENTRY_CONFLICT"]
+            self.assertEqual([item.scope for item in clash], ["candidate"], allow)
+            self.assertIn("legacy-tool", clash[0].message)
+
     def test_installed_folder_holding_another_skill_blocks_candidate(self) -> None:
         write_skill(self.installed, "legacy-tool", folder="bounded-helper")
         write_skill(self.candidate, "bounded-helper")
