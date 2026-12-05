@@ -120,6 +120,7 @@ def build(root, with_zst=False):
         rows_zst = [
             {"type": "session_meta", "timestamp": "2026-11-04T12:00:00.000Z", "payload": {"id": "codex-2", "cwd": WORK + "/tools", "source": "cli"}},
             {"type": "event_msg", "timestamp": "2026-11-04T12:00:05.000Z", "payload": {"type": "user_message", "message": "压缩会话读取验证"}},
+            {"type": "response_item", "timestamp": "2026-11-04T12:00:10.000Z", "payload": {"type": "function_call", "name": "shell", "arguments": json.dumps({"command": ["bash", "-lc", "sed -n 1,80p /Users/tester/.agents/skills/idle-skill/SKILL.md"]}), "call_id": "c3"}},
         ]
         plain_zst.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows_zst), encoding="utf-8")
         packed = Path(str(plain_zst) + ".zst")
