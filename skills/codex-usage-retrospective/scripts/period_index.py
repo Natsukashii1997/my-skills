@@ -6,12 +6,23 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import time as clock
 from collections import Counter
+from contextlib import contextmanager
 from datetime import date, datetime, time, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+try:
+    import compression.zstd as _zstd
+except ImportError:  # Python < 3.14
+    _zstd = None
+
+_ZSTD_ERRORS = (OSError, EOFError) + ((_zstd.ZstdError,) if _zstd is not None and hasattr(_zstd, "ZstdError") else ())
 
 UUID = re.compile(r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 MAX_LINE_BYTES = 16 * 1024 * 1024
@@ -43,6 +54,10 @@ class Coverage:
 
 
 class BudgetEnd(Exception):
+    pass
+
+
+class CompressedRecordError(Exception):
     pass
 
 
@@ -85,6 +100,72 @@ def utc_iso(value):
     return value.isoformat().replace("+00:00", "Z")
 
 
+def _zstd_binary():
+    """查找 zstd 命令行程序。"""
+    binary = shutil.which("zstd")
+    if binary:
+        return binary
+    return next((candidate for candidate in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
+                 if os.path.isfile(candidate) and os.access(candidate, os.X_OK)), None)
+
+
+def _copy_decompressed(source, target, budget):
+    while True:
+        budget.check()
+        chunk = source.read(64 * 1024)
+        if not chunk:
+            return
+        target.write(chunk)
+
+
+@contextmanager
+def _compressed_record_stream(path, budget):
+    """解压到可定位的临时流，供压缩文件沿用现有头部与尾部抽样逻辑。"""
+    if _zstd is not None:
+        target = tempfile.TemporaryFile(mode="w+b")
+        try:
+            with _zstd.open(path, "rb") as source:
+                _copy_decompressed(source, target, budget)
+        except _ZSTD_ERRORS as error:
+            target.close()
+            raise CompressedRecordError(str(error))
+        try:
+            target.seek(0)
+            yield target
+        finally:
+            target.close()
+        return
+
+    binary = _zstd_binary()
+    if not binary:
+        yield None
+        return
+    process = subprocess.Popen([binary, "-dc", "--", str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        with tempfile.TemporaryFile(mode="w+b") as target:
+            _copy_decompressed(process.stdout, target, budget)
+            process.stdout.close()
+            stderr = process.stderr.read()
+            code = process.wait()
+            if code:
+                raise CompressedRecordError("zstd 退出码 %d: %s" % (code, stderr.decode("utf-8", "replace")))
+            target.seek(0)
+            yield target
+    except Exception:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        raise
+    finally:
+        if process.stdout and not process.stdout.closed:
+            process.stdout.close()
+        if process.stderr:
+            process.stderr.close()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
 def records(stream, byte_limit, path, coverage, budget):
     """Read only the opening file-size snapshot, with bounded per-line memory."""
     remaining = byte_limit
@@ -123,7 +204,7 @@ def discover(roots, explicit_files, coverage, budget):
     files = set()
     root_rows = []
     for root in roots:
-        row = {"path": str(root), "status": "scanned", "jsonl_files": 0}
+        row = {"path": str(root), "status": "scanned", "jsonl_files": 0, "compressed_files": 0}
         root_rows.append(row)
         if budget.stop_reason:
             row["status"] = "not_scanned_budget"
@@ -168,8 +249,11 @@ def discover(roots, explicit_files, coverage, budget):
                 path = Path(folder) / name
                 if path.is_symlink():
                     coverage.issue("file_symlink_not_followed", path)
-                elif path.suffix == ".jsonl" and name.startswith("rollout-"):
-                    row["jsonl_files"] += 1
+                elif name.startswith("rollout-") and (path.suffix == ".jsonl" or name.endswith(".jsonl.zst")):
+                    if path.suffix == ".jsonl":
+                        row["jsonl_files"] += 1
+                    else:
+                        row["compressed_files"] += 1
                     files.add(path.absolute())
                 else:
                     coverage.issue("unsupported_file_not_opened", path)
@@ -178,16 +262,37 @@ def discover(roots, explicit_files, coverage, budget):
     for path in explicit_files:
         if path.is_symlink():
             coverage.issue("file_symlink_not_followed", path)
-        elif path.suffix != ".jsonl":
+        elif path.suffix != ".jsonl" and not str(path).endswith(".jsonl.zst"):
             coverage.issue("unsupported_file_not_opened", path)
         else:
             files.add(path.absolute())
-    return sorted(files), root_rows
+    by_name = {}
+    for path in sorted(files):
+        plain = path if path.suffix == ".jsonl" else Path(str(path)[:-4])
+        previous = by_name.get(plain)
+        if previous is None or path.suffix == ".jsonl":
+            if previous is not None:
+                coverage.issue("duplicate_compressed_copy_skipped", previous)
+            by_name[plain] = path
+        else:
+            coverage.issue("duplicate_compressed_copy_skipped", path)
+    return sorted(by_name.values()), root_rows
 
 
 def scan_file(path, start, end, excluded, coverage, inventory, budget, history_counts):
     try:
-        with path.open("rb") as stream:
+        if str(path).endswith(".jsonl.zst"):
+            stream_context = _compressed_record_stream(path, budget)
+        else:
+            @contextmanager
+            def open_plain():
+                with path.open("rb") as opened:
+                    yield opened
+            stream_context = open_plain()
+        with stream_context as stream:
+            if stream is None:
+                coverage.issue("compressed_record_unreadable_no_decoder", path)
+                return None
             before = os.fstat(stream.fileno())
             iterator = records(stream, before.st_size, path, coverage, budget)
             first = next(iterator, None)
@@ -292,8 +397,11 @@ def scan_file(path, start, end, excluded, coverage, inventory, budget, history_c
     except BudgetEnd:
         coverage.issue(budget.stop_reason, path)
         return None
+    except CompressedRecordError:
+        coverage.issue("compressed_record_unreadable", path)
+        return None
     except OSError:
-        coverage.issue("file_unreadable", path)
+        coverage.issue("compressed_record_unreadable" if str(path).endswith(".jsonl.zst") else "file_unreadable", path)
         return None
 
 
@@ -305,7 +413,8 @@ def build_index(roots, explicit_files, start, end, zone_name, excluded,
     history_counts = Counter()
     budget = Budget(max_files, max_bytes, max_seconds, max_file_bytes)
     paths, root_rows = discover(roots, explicit_files, coverage, budget)
-    inventory["jsonl_files_discovered"] = len(paths)
+    inventory["jsonl_files_discovered"] = sum(path.suffix == ".jsonl" for path in paths)
+    inventory["compressed_files_discovered"] = sum(str(path).endswith(".jsonl.zst") for path in paths)
     parents = {}
     # mtime orders work under a budget; it never filters eligibility or dates.
     def priority(path):

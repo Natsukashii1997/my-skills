@@ -2,7 +2,7 @@
 name: codex-usage-retrospective
 description: 按指定时间段深度复盘常浩在 Codex 中的决策、行动、协作与交付，结合用户行为、助手执行和环境约束，验证上期改进，产出有证据的优化与方法候选。用于半月复盘、周期使用复盘及对应定时任务；不替代单项目复盘、普通问答或单纯配置排错。
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Codex 使用与行动复盘
