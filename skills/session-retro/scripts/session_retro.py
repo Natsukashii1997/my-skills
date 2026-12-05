@@ -1208,8 +1208,10 @@ def render_markdown(result):
         "malformed_lines", "oversized_lines_skipped", "files_unreadable", "codex_zst_unread", "records_without_timestamp", "subagent_sessions_skipped",
         "sidechain_records_skipped", "duplicate_messages_removed", "repeated_messages_merged", "duplicate_rejections_removed",
         "non_human_messages_skipped", "agent_hud_relays_skipped", "dispatch_messages_skipped") and v]
+    if cov.get("roots_absent"):
+        gaps.append("来源目录不存在（没纳入）：" + "、".join(cov["roots_absent"]))
     if cov.get("roots_missing"):
-        gaps.append("目录不存在：" + "、".join(cov["roots_missing"]))
+        gaps.append("来源目录扫描途中没了：" + "、".join(cov["roots_missing"]))
     if cov.get("dirs_unreadable"):
         gaps.append("目录读不了（途中被删或没权限）：" + "、".join(cov["dirs_unreadable"]))
     if cov.get("roots_changed"):
@@ -1336,11 +1338,14 @@ def default_roots(args):
 
 
 def snapshot_roots(args):
-    """这次扫描要读的来源目录快照（按 --source 取，只留此刻存在的），返回 (claude, codex, 身份)。
+    """这次扫描要读的来源目录快照（按 --source 取），返回 (claude, codex, 身份, 没纳入的来源)。
     一次扫描只取一次：窗口接续、实际读取、完整性清单都用这一份，扫描途中新出现的目录这次不读、也不记进身份，
-    留给下一次扫描按「来源目录变了」断开接续。是不是目录和身份（设备号、inode）出自同一次 stat，中间没有空档。"""
+    留给下一次扫描按「来源目录变了」断开接续。是不是目录和身份（设备号、inode）出自同一次 stat，中间没有空档。
+    没纳入的来源每个都有原因：{"absent": 不存在（照常，比如没用过 Codex）, "unreadable": 读不了（这次算缺口）,
+    "not_dir": 不是目录（配置错了，扫描直接报错）}。"""
     claude, codex = default_roots(args)
     identities = {}
+    skipped = {"absent": [], "unreadable": [], "not_dir": []}
 
     def pick(roots):
         kept = []
@@ -1348,14 +1353,20 @@ def snapshot_roots(args):
             path = str(Path(root).expanduser().resolve())
             try:
                 st = os.stat(path)
-            except OSError:
+            except FileNotFoundError:
+                skipped["absent"].append(path)
                 continue
-            if stat.S_ISDIR(st.st_mode):
-                kept.append(path)
-                identities[path] = (st.st_dev, st.st_ino)
+            except OSError:
+                skipped["unreadable"].append(path)
+                continue
+            if not stat.S_ISDIR(st.st_mode):
+                skipped["not_dir"].append(path)
+                continue
+            kept.append(path)
+            identities[path] = (st.st_dev, st.st_ino)
         return kept
     return (pick(claude) if args.source in ("all", "claude") else [],
-            pick(codex) if args.source in ("all", "codex") else [], identities)
+            pick(codex) if args.source in ("all", "codex") else [], identities, skipped)
 
 
 def root_identity(root):
@@ -1542,8 +1553,10 @@ def cmd_scan(args):
     try:
         zone = ZoneInfo(args.timezone)
         # 来源目录在定窗口之前取一次快照，之后只读这几个目录，清单也只记它们（my-skills#182 第 8 轮审查 MS182-P1-05）
-        args.claude_root, args.codex_root, identities = snapshot_roots(args)
+        args.claude_root, args.codex_root, identities, skipped = snapshot_roots(args)
         roots = args.claude_root + args.codex_root
+        if skipped["not_dir"]:
+            raise ValueError("来源路径不是目录：%s" % "、".join(short_path(Path(x)) for x in skipped["not_dir"]))
         start, end, start_day, end_day = resolve_window(args, zone, roots)
         if args.min_streak < 2 or args.max_items < 1 or args.short_min < 1 or (args.days is not None and args.days < 1):
             raise ValueError("--min-streak 至少 2，--max-items、--short-min、--days 至少 1")
@@ -1572,7 +1585,11 @@ def cmd_scan(args):
     changed = [short_path(Path(root)) for root in roots if root_identity(root) != identities[root]]
     if changed:
         result["coverage"]["roots_changed"] = changed
-    if result["coverage"].get("roots_missing") or changed:
+    if skipped["absent"]:
+        result["coverage"]["roots_absent"] = [short_path(Path(x)) for x in skipped["absent"]]  # 只说明，不算缺口
+    if skipped["unreadable"]:
+        result["coverage"].setdefault("dirs_unreadable", []).extend(short_path(Path(x)) for x in skipped["unreadable"])
+    if result["coverage"].get("roots_missing") or changed or result["coverage"].get("dirs_unreadable"):
         # 快照里的目录都存在过：读的时候没了，或扫描途中被删掉又在原路径重建（不是同一个目录了），这次没读全
         result["coverage_status"] = "partial"
     out.mkdir(parents=True, exist_ok=True)
@@ -1748,8 +1765,11 @@ def check_proposal(text, shorts):
 
 LOOSE_SPAN = 25  # 名字和次数隔开写时，两者之间最多隔几个字
 SENTENCE_ENDS = "。！？；;!?\n"
-# 句子边界只在这里定义一次：上面这些字符，加上后面跟空白或在行尾的英文句点（「a.md」里的点不算）
-SENTENCE_BREAK = re.compile("[%s]|\\.(?=\\s|$)" % re.escape(SENTENCE_ENDS))
+# 句子边界只在这里定义一次：上面这些字符，加上后面跟空白或在行尾的英文句点。「a.md」里的点、常见英文缩写
+# （e.g.、i.e.、etc.、vs.、Mr.、Dr. 等）末尾的点不算
+ABBREVIATIONS = ("e.g", "i.e", "E.g", "I.e", "etc", "vs", "cf", "Mr", "Mrs", "Ms", "Dr", "No")
+SENTENCE_BREAK = re.compile("[%s]|%s\\.(?=\\s|$)" % (
+    re.escape(SENTENCE_ENDS), "".join("(?<!\\b%s)" % re.escape(a) for a in ABBREVIATIONS)))
 CLAUSE_ENDS = "，,、"
 QUOTES = "「」“”『』\""  # 和 check_proposal 里名字两边认的引号一致：不跨过别的带引号的名字
 
@@ -1763,10 +1783,13 @@ def loose_counts(text, quoted_name, count, taken):
     number = re.compile("(?:共|合计|总共)?\\s*(\\d+)\\s*次(?!以上|以下|左右|多|/|每)\\s*([（(][^）)\n]*[）)])?")
     found = {}
     for m in quoted_name.finditer(text):
-        quote_lo = max(text.rfind(c, 0, m.start()) + 1 for c in SENTENCE_ENDS + QUOTES)
+        floor = max(m.start() - LOOSE_SPAN, 0)
+        sentence_lo = max([b.end() for b in SENTENCE_BREAK.finditer(text, floor, m.start())] or [0])
+        quote_lo = max(text.rfind(c, 0, m.start()) + 1 for c in QUOTES)
         clause_lo = max(text.rfind(c, 0, m.start()) + 1 for c in CLAUSE_ENDS)
-        lo = max(m.start() - LOOSE_SPAN, 0, quote_lo, clause_lo)
-        hi_cands = [text.find(c, m.end()) for c in SENTENCE_ENDS + QUOTES]
+        lo = max(floor, sentence_lo, quote_lo, clause_lo)
+        ahead = SENTENCE_BREAK.search(text, m.end())
+        hi_cands = [text.find(c, m.end()) for c in QUOTES] + [ahead.start() if ahead else -1]
         hi = min([m.end() + LOOSE_SPAN] + [x for x in hi_cands if x != -1])
         for side, span in enumerate(((lo, m.start()), (m.end(), hi))):
             for n in number.finditer(text, *span):

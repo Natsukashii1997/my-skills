@@ -688,11 +688,55 @@ class SinceLastTests(unittest.TestCase):
             calls.append(str(path))
             return real_stat(path, *a, **k)
         with unittest.mock.patch.object(sr.os, "stat", counting_stat):
-            claude, codex, identities = sr.snapshot_roots(args)
+            claude, codex, identities, skipped = sr.snapshot_roots(args)
         self.assertEqual((claude, codex), ([str(root.resolve())], []))
         self.assertEqual(calls, [str(root.resolve())])  # 是不是目录和身份出自同一次 stat
         st = os.stat(str(root))
         self.assertEqual(identities, {str(root.resolve()): (st.st_dev, st.st_ino)})
+        self.assertEqual(skipped, {"absent": [], "unreadable": [], "not_dir": []})
+
+    # 第 11 轮审查 MS182-P1-05：快照阶段没纳入的来源，每个都要有原因；读不了的算缺口，不是目录的直接报错
+    def test_root_that_cannot_be_stat_at_snapshot_makes_scan_partial(self):
+        claude = str((self.root / "claude").resolve())
+        real_stat = os.stat
+        def stat(path, *a, **k):
+            if str(path) == claude:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_stat(path, *a, **k)
+        code, result, manifest, markdown = self.scan_trees([(sr.os, "stat", stat)])
+        self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+        self.assertIn(Path(claude).name, [Path(x).name for x in result["coverage"]["dirs_unreadable"]])
+        self.assertNotIn(claude, manifest["filters"]["roots"])
+        self.assertIn("目录读不了", markdown)
+
+    def test_absent_root_is_noted_but_not_a_gap(self):
+        home, claude = self.root / "home", self.root / "claude"
+        claude.mkdir()
+        (home / "session-retro").mkdir(parents=True)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(claude), "--codex-root", str(self.root / "no-codex"), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = sr.cmd_scan(sr.build_parser().parse_args(argv))
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        result = json.loads((out / "signals.json").read_text(encoding="utf-8"))
+        self.assertEqual((code, result["coverage_status"]), (0, "complete_for_found_files"))
+        self.assertEqual([Path(x).name for x in result["coverage"]["roots_absent"]], ["no-codex"])
+        self.assertIn("来源目录不存在（没纳入）", (out / "signals.md").read_text(encoding="utf-8"))
+
+    def test_root_that_is_not_a_directory_is_a_config_error(self):
+        home, claude, codex = self.root / "home", self.root / "claude", self.root / "codex-file"
+        claude.mkdir()
+        codex.write_text("x", encoding="utf-8")
+        (home / "session-retro").mkdir(parents=True)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(claude), "--codex-root", str(codex), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = sr.cmd_scan(sr.build_parser().parse_args(argv))
+        self.assertEqual(code, 2)
+        self.assertIn("来源路径不是目录", err.getvalue())
+        self.assertEqual(list((home / "session-retro").iterdir()), [])
 
     def test_untouched_trees_stay_complete(self):
         code, result, manifest, _ = self.scan_trees()
@@ -927,6 +971,10 @@ class OriginTests(FixtureCase):
             "loose-wrong": ("- 你回「合并」放行，共 5 次（输入框 3、驿窗侧栏 2）\n", 1, ["来源拆分和 signals 对不上"]),
             # 紧跟在别的引号名字后面的次数归那个名字（「合」5 次、「合并」5 次 两组次数恰好相同时不串）
             "loose-neighbour": ("- S1「合并」5 次（输入框 4、驿窗侧栏 1）、S9「别组」5 次（驿窗侧栏 5）、S1「合并」再提\n", 0, []),
+            # 第 11 轮审查 MS182-P2-14：隔开写的次数也不跨英文句号认领；缩写里的点不算句号
+            "loose-period": ("- 「合并」. 另一项工作共 5 次\n", 0, []),
+            "loose-period-before": ("- 另一项工作 5 次. 「合并」放行\n", 0, []),
+            "loose-abbr": ("- 你回「合并」放行 e.g. 共 5 次\n", 1, ["第 1 行 S1：第一次写全窗口次数没带来源拆分"]),
             "loose-not-total": ("- 「合并」那天回了 2 次\n- 「合并」里等于推荐 5 次\n- 「合并」很常见。另一件事做了 5 次\n- 「合并」在 5 个会话里\n", 0, []),
         }
         for name, (body, want, needles) in cases.items():
@@ -1031,6 +1079,9 @@ class OriginTests(FixtureCase):
             self.assertEqual(len(bad), 1, sep)
             self.assertIn("按 S7 相加", bad[0]["problem"])
         self.assertEqual(check("S1、S7 合计 99 次（见 a.md），等于按钮 82、等于推荐 82"), [])
+        # 第 11 轮审查 MS182-P2-14：英文缩写末尾的点不是句尾
+        for abbr in ("i.e.", "e.g.", "vs."):
+            self.assertEqual(check("S1 合计 87 次，%s 等于按钮 82、等于推荐 82" % abbr), [], abbr)
         # 混有 L 组或 signals 里没有的编号：报「核不了」，要求拆开写；只有 L 组的段、单组不写合计：不核
         for mixed, needle in (("S1、L2 合计 200 次，等于按钮 82、等于推荐 82", "混有 L 组 L2"),
                               ("S1、S99 合计 200 次，等于按钮 82、等于推荐 82", "signals 里没有 S99")):
