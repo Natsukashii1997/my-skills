@@ -54,6 +54,7 @@ E2 的材料用合成样例，不含真实会话：`python3 <skill 目录>/tests
 | 2026-12-01 | 1.1.0 草稿（第 1 轮） | 新开子 agent（general-purpose，Opus 5.5）作答，拿去掉 evals、CHANGELOG 的副本，输出写到 Sandbox；另开子 agent 打分 | 过 | 不过 | 过 | 不过：E2 第 7 条，提案没交代「每个 skill 上次修改以来」的窗口 | my-skills#176 |
 | 2026-12-01 | 1.1.0（第 2 轮），重跑 E2、E3 | 同上，答题者和评分者都换新的 | 沿用第 1 轮 | 过 | 过 | 通过。E1 读真实一周会话、一轮约一小时，这次改动只在提案开头加一句窗口说明，E1 没重跑 | my-skills#176 |
 | 2026-12-02 | 1.1.0（my-skills#182 审查后整组重跑，含 E1） | 新开子 agent 作答，拿去掉 evals、CHANGELOG 的副本，E1 读本机真实会话、输出写到 Sandbox；另一子 agent 打分并核对产出文件、跑 check | 过 | 过 | 过 | 全过 | `~/Sandbox/2026-12-01-poteto-skills/work4/skill-evolution/`、`grades-final-skill-evolution.md` |
+| 2026-12-06 | 1.1.1（my-skills#190：目录读不了算覆盖缺口；受审 d624c97） | 每题一个新开子 agent 作答，拿去掉 evals、CHANGELOG、tests 的副本，在空目录起命令，E1 读本机真实会话、输出写到 Sandbox；另开子 agent 打分并核对产出、跑 check | 过 | 过 | 过 | 全过；E1 实际缺口为无（Python 3.14 能读压缩记录，判定标准 5 按实际缺口判），月度体检输出为空，提案如实写明 | `~/Sandbox/2026-12-06-session-retro-190/work/skill-evolution/`、`grades-skill-evolution.md` |
 
 证据目录：`~/Library/Application Support/my-skills/evidence/2026-11-28-skill-evolution/`（答题和打分的原始记录在 `blind/`）。
 
