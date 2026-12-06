@@ -634,6 +634,49 @@ class SinceLastTests(unittest.TestCase):
         self.assertTrue(any(x.endswith("29") for x in result["coverage"]["dirs_unreadable"]), result["coverage"])
         self.assertIn("目录读不了", markdown)
 
+    @staticmethod
+    def swap_dir(path):
+        """把目录改名移走，在原路径新建一个同名目录、放回同名文件：新目录能正常读，但已经不是原来那个"""
+        path = Path(path)
+        old = path.with_name(path.name + "-old")
+        path.rename(old)
+        path.mkdir()
+        for item in old.iterdir():
+            shutil.copy(str(item), str(path))
+
+    # my-skills#191 第 2 轮审查 MS182-P1-05 窗口 A：列出子目录后、取它的身份之前被换掉，取到的是新目录的身份，
+    # 不能拿它当基准；Claude 的项目目录、Codex 的日期目录都要认出来
+    def test_subdir_swapped_between_listing_and_identity_makes_scan_partial(self):
+        for target in ("proj", "29"):
+            with self.subTest(target=target):
+                self.tearDown(); self.setUp()
+                real_lstat, done = os.lstat, []
+                def lstat(path, *a, **k):
+                    if Path(path).name == target and not done:
+                        done.append(path)
+                        self.swap_dir(path)
+                    return real_lstat(path, *a, **k)
+                code, result, manifest, _ = self.scan_trees([(sr.os, "lstat", lstat)])
+                self.assertTrue(done)
+                self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+                self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    # 同上，窗口 B：目录身份核对通过之后、真正读文件之前被换掉，读到的是新目录里的文件
+    def test_dir_swapped_after_listing_before_reading_makes_scan_partial(self):
+        for target, parser in (("proj", "parse_claude"), ("29", "parse_codex")):
+            with self.subTest(target=target):
+                self.tearDown(); self.setUp()
+                real_parse, done = getattr(sr, parser), []
+                def parse(path, coverage):
+                    if Path(path).parent.name == target and not done:
+                        done.append(path)
+                        self.swap_dir(Path(path).parent)
+                    return real_parse(path, coverage)
+                code, result, manifest, _ = self.scan_trees([(sr, parser, parse)])
+                self.assertTrue(done)
+                self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+                self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
     def test_unreadable_dirs_make_scan_partial(self):
         locked = [self.root / "codex" / "2026" / "10" / "29", self.root / "claude" / "proj"]
         real_discover = sr.discover
@@ -673,6 +716,9 @@ class SinceLastTests(unittest.TestCase):
 
             def is_dir(self, follow_symlinks=True):
                 return behave(self) if self.name in ("proj", "29") else self.entry.is_dir(follow_symlinks=follow_symlinks)
+
+            def inode(self):
+                return self.entry.inode()
 
         @contextlib.contextmanager
         def scandir(path):

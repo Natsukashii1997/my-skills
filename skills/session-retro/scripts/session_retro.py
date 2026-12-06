@@ -717,8 +717,27 @@ GAP_KEYS = ("malformed_lines", "oversized_lines_skipped", "files_unreadable", "r
 
 
 def _unreadable(coverage, path):
-    """列目录出错（读的时候没了、没权限）记成缺口：这次没读全，不能当完整复盘。"""
-    coverage.setdefault("dirs_unreadable", []).append(short_path(Path(path)))
+    """列目录出错（读的时候没了、没权限、被换掉）记成缺口：这次没读全，不能当完整复盘。同一个目录只记一次。"""
+    listed = coverage.setdefault("dirs_unreadable", [])
+    if short_path(Path(path)) not in listed:
+        listed.append(short_path(Path(path)))
+
+
+class Found(tuple):
+    """discover 找到的一个文件，拆开是 (来源, 路径)。dir_id 是上一层列出它所在目录时、列目录读到的那个目录的身份
+    （设备号、inode）；文件直接在来源根目录下的为 None，根目录由 cmd_scan 的快照核对。读完文件用 still_in_listed_dir 核对。"""
+
+    def __new__(cls, source, path, dir_id=None):
+        item = tuple.__new__(cls, (source, path))
+        item.dir_id = dir_id
+        return item
+
+
+def still_in_listed_dir(item, coverage):
+    """一个文件读完之后，核对它所在目录还是列出时那个目录。在这之前任何时候被删掉、在原路径重建，读到的就不是当时
+    列出的文件，记缺口、返回 False，调用方不用这次读到的内容。读完再核：替换发生在读之前或读的途中，这时身份都已经变了。"""
+    dir_id = getattr(item, "dir_id", None)
+    return dir_id is None or _same_dir(item[1].parent, dir_id, coverage)
 
 
 def _list_dir(path, coverage):
@@ -745,7 +764,9 @@ def _list_dir(path, coverage):
                 _unreadable(coverage, entry.path)
                 continue
             dirs.append(entry.name)
-            identities[entry.name] = (st.st_dev, st.st_ino)
+            # 身份的 inode 取列目录时读到的那个条目（entry.inode()，不另做系统调用），不取上面 lstat 的：列出之后、
+            # lstat 之前被换成另一个目录时，lstat 拿到的已经是新目录，拿它当基准，后面的核对就永远对得上
+            identities[entry.name] = (st.st_dev, entry.inode())
         else:
             others.append(entry.name)
     return sorted(dirs), sorted(others), identities
@@ -785,7 +806,7 @@ def discover(args, start, end, coverage):
                     continue
                 for file_name in inner[1]:
                     if file_name.endswith(".jsonl") and not file_name.startswith("."):
-                        found.append(("claude", project / file_name))
+                        found.append(Found("claude", project / file_name, listed[2][name]))
     if args.source in ("all", "codex"):
         for root in args.codex_root:
             root = Path(root).expanduser()
@@ -801,11 +822,12 @@ def discover(args, start, end, coverage):
                 dirs, names, identities = listed
                 for name in names:
                     if name.startswith("rollout-") and (name.endswith(".jsonl") or name.endswith(".jsonl.zst")):
-                        found.append(("codex", folder / name))
+                        found.append(Found("codex", folder / name, identity))
                 stack.extend((folder / d, identities[d]) for d in reversed([d for d in dirs if not d.startswith(".")]))
     kept = []
     latest_start_date = (end + timedelta(days=1)).date()
-    for source, path in found:
+    for item in found:
+        source, path = item
         coverage["files_found"] += 1
         try:
             if path.is_symlink():
@@ -825,14 +847,15 @@ def discover(args, start, end, coverage):
                     continue
             except ValueError:
                 pass
-        kept.append((source, path))
+        kept.append(item)
     codex_plain = set(str(path) for source, path in kept if source == "codex" and path.name.endswith(".jsonl"))
     selected = []
-    for source, path in kept:
+    for item in kept:
+        source, path = item
         if source == "codex" and path.name.endswith(".jsonl.zst") and str(path)[:-4] in codex_plain:
             coverage["codex_zst_duplicates_skipped"] += 1
             continue
-        selected.append((source, path))
+        selected.append(item)
     return selected
 
 
@@ -977,13 +1000,16 @@ class Scanner(object):
         self.scan_started_at = datetime.now(self.zone).isoformat(timespec="seconds")
         files = discover(self.args, self.start, self.end, self.coverage)
         started = clock.monotonic()
-        for number, (source, path) in enumerate(files, 1):
+        for number, item in enumerate(files, 1):
+            source, path = item
             if number % 200 == 0:
                 sys.stderr.write("已扫描 %d/%d 个文件，用时 %.0f 秒\n" % (number, len(files), clock.monotonic() - started))
             try:
                 session = parse_claude(path, self.coverage) if source == "claude" else parse_codex(path, self.coverage)
             except OSError:
                 self.coverage["files_unreadable"] += 1
+                continue
+            if not still_in_listed_dir(item, self.coverage):
                 continue
             self.coverage["files_scanned"] += 1
             if session.get("subagent"):

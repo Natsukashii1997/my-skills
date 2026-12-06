@@ -201,6 +201,29 @@ class UnreadableDirCase(Base):
         self.assertIn("dirs_unreadable", result["gaps"])
         self.assertEqual([Path(x).name for x in result["coverage"]["dirs_unreadable"]], ["codex"])
 
+class SwappedDirCase(Base):
+    def test_dir_swapped_before_reading_is_a_gap(self):
+        # my-skills#191 第 2 轮审查 MS182-P1-05：列出后、读文件前所在目录被换掉，读到的不是列出时那个目录，记缺口
+        retro = se.load_retro()
+        real_parse, done = retro.parse_codex, []
+        def parse(path, coverage):
+            folder = Path(path).parent
+            if not done:
+                done.append(path)
+                old = folder.with_name(folder.name + "-old")
+                folder.rename(old)
+                folder.mkdir()
+                for item in old.iterdir():
+                    shutil.copy(str(item), str(folder))
+            return real_parse(path, coverage)
+        out = self.tmp / "out-swapped"
+        with unittest.mock.patch.object(retro, "parse_codex", parse):
+            code, _, err = run_cli(self.argv(out))
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertTrue(done)
+        self.assertEqual(code, 3, err)
+        self.assertIn("dirs_unreadable", result["gaps"])
+
 class NoTimestampCase(Base):
     def test_records_without_timestamp_are_a_gap(self):
         # my-skills#191 审查 MS191-P2-04：解析时跳过的没有时间的记录，session-retro 算缺口，这里口径一致

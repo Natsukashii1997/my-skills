@@ -226,12 +226,15 @@ class Scan(object):
 
     def run(self):
         retro = self.retro
-        for source, path in retro.discover(self.args, self.start, self.end, self.coverage):
+        for item in retro.discover(self.args, self.start, self.end, self.coverage):
+            source, path = item
             try:
                 session = retro.parse_claude(path, self.coverage) if source == "claude" else retro.parse_codex(path, self.coverage)
                 calls = [] if session.get("subagent") else skill_calls(retro, source, path, self.known)
             except OSError:
                 self.coverage["files_unreadable"] += 1
+                continue
+            if not retro.still_in_listed_dir(item, self.coverage):  # 读完核对所在目录没被换掉，换掉的记缺口、不用
                 continue
             self.coverage["files_scanned"] += 1
             if session.get("subagent"):
