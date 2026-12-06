@@ -326,6 +326,8 @@ class Scan(object):
         gaps = [k for k in ("malformed_lines", "oversized_lines_skipped", "files_unreadable") if coverage.get(k)]
         if coverage.get("roots_missing"):
             gaps.append("roots_missing")
+        if coverage.get("dirs_unreadable"):
+            gaps.append("dirs_unreadable")
         if coverage.get("codex_zst_unread"):
             gaps.append("codex_zst_unread")
         return {"schema": SCHEMA_VERSION, "projects": order, "sessions": [i for p in order for i in per_project[p]],
@@ -415,8 +417,7 @@ def cmd_scan(args):
     except (ValueError, ZoneInfoNotFoundError) as error:
         sys.stderr.write("参数错误：%s\n" % error)
         return 2
-    args.claude_root = args.claude_root or [str(Path.home() / ".claude" / "projects")]
-    args.codex_root = args.codex_root or [str(Path.home() / ".codex" / "sessions"), str(Path.home() / ".codex" / "archived_sessions")]
+    args.claude_root, args.codex_root = retro.default_roots(args)
     roots = args.skills_root or [SKILLS_DIR, "~/.claude/skills", "~/.agents/skills", "~/.codex/skills"]
     out = Path(args.out).expanduser() if args.out else default_out(start_day, end_day)
     repo = retro.inside_git_repo(out if out.exists() else out.parent)

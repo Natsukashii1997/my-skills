@@ -183,6 +183,24 @@ class ZstGapCase(Base):
         self.assertIn("codex_zst_unread", result["gaps"])
 
 
+class UnreadableDirCase(Base):
+    def test_unreadable_session_dir_is_a_gap(self):
+        # my-skills#190：和 session-retro 共用目录遍历，列不出的目录要进缺口列表，不能静默当成完整
+        retro = se.load_retro()
+        codex = str(self.root / "codex")
+        real = retro.os.scandir
+        def scandir(path):
+            if str(path) == codex:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+        out = self.tmp / "out-unreadable"
+        with unittest.mock.patch.object(retro.os, "scandir", scandir):
+            code, _, err = run_cli(self.argv(out))
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertEqual(code, 3, err)
+        self.assertIn("dirs_unreadable", result["gaps"])
+        self.assertEqual([Path(x).name for x in result["coverage"]["dirs_unreadable"]], ["codex"])
+
 class BuiltAfterWindowCase(unittest.TestCase):
     def test_skill_created_after_window_is_listed_separately(self):
         tmp = Path(tempfile.mkdtemp(prefix="skill-evolution-git-"))
