@@ -724,6 +724,22 @@ class SinceLastTests(unittest.TestCase):
         self.assertEqual([Path(x).name for x in result["coverage"]["roots_absent"]], ["no-codex"])
         self.assertIn("来源目录不存在（没纳入）", (out / "signals.md").read_text(encoding="utf-8"))
 
+    def test_root_under_a_plain_file_is_absent_not_a_gap(self):
+        # my-skills#190：上级路径是文件（stat 报 NotADirectoryError）时这个目录不可能存在，和不存在一样，不算读不了
+        home, claude, codex_home = self.root / "home", self.root / "claude", self.root / "codex-home"
+        claude.mkdir()
+        codex_home.write_text("x", encoding="utf-8")
+        (home / "session-retro").mkdir(parents=True)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(claude), "--codex-root", str(codex_home / "sessions"), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = sr.cmd_scan(sr.build_parser().parse_args(argv))
+        result = json.loads((home / "session-retro" / "2026-10-28_2026-10-30" / "signals.json").read_text(encoding="utf-8"))
+        self.assertEqual((code, result["coverage_status"]), (0, "complete_for_found_files"))
+        self.assertEqual([Path(x).name for x in result["coverage"]["roots_absent"]], ["sessions"])
+        self.assertNotIn("dirs_unreadable", result["coverage"])
+
     def test_root_that_is_not_a_directory_is_a_config_error(self):
         home, claude, codex = self.root / "home", self.root / "claude", self.root / "codex-file"
         claude.mkdir()
@@ -1090,6 +1106,40 @@ class OriginTests(FixtureCase):
             self.assertIn(needle, problems[0]["problem"])
         self.assertEqual(check("L1、L2 合计 9 条，6 个会话"), [])
         self.assertEqual(check("S1 87 次，等于按钮 82、等于推荐 82"), [])
+
+    def test_group_total_edge_layouts_are_all_checked(self):
+        # my-skills#190：几种写法原先整段不核（静默放过），都要核到
+        def short(id_, count, button, rec):
+            return {"id": id_, "text": id_, "count": count, "equal_button": button, "equal_recommended": rec, "channels": {}}
+        shorts = [short("S1", 87, 82, 82), short("S7", 12, 0, 0), short("S21", 6, 6, 6), short("S27", 5, 5, 4), short("S9", 9, 1, 1)]
+        def check(signal):
+            return sr.check_d_items("### D1 放行 · 多次\n- 重复信号：" + signal + "\n- 常浩在替 AI 做什么：点头\n"
+                                    "- 建议做法：〔改规则〕\n- 落点：全局指令\n- 怎么量：下期次数\n", shorts)
+        # 两段合计用逗号连在同一句：后一段的编号写在前一段的等于推荐之后
+        chained = "S1、S7 合计 99 次，等于按钮 82、等于推荐 82，S21、S27 合计 11 次，等于按钮 11、等于推荐 10"
+        self.assertEqual(check(chained), [])
+        bad = check(chained.replace("合计 11 次", "合计 12 次"))
+        self.assertEqual(len(bad), 1)
+        self.assertIn("按 S21、S27 相加", bad[0]["problem"])
+        # 合计在前、编号用冒号接在同一句后面
+        colon = "2 组合计 99 次，等于按钮 82、等于推荐 82：S1 87 次、S7 12 次"
+        self.assertEqual(check(colon), [])
+        bad = check(colon.replace("合计 99 次", "合计 98 次"))
+        self.assertEqual(len(bad), 1)
+        self.assertIn("按 S1、S7 相加", bad[0]["problem"])
+        # 编号紧贴汉字或紧跟「次」
+        self.assertEqual(check("编号S1、S7 合计 99 次，等于按钮 82、等于推荐 82"), [])
+        tight = check("编号S1、S7次数合计 98 次，等于按钮 82、等于推荐 82")
+        self.assertEqual(len(tight), 1)
+        self.assertIn("按 S1、S7 相加", tight[0]["problem"])
+        # 编号写在后面的，合计自己没写等于按钮、等于推荐时，不借第一个子项的数
+        lent = check("2 组合计 99 次：S1 87 次，等于按钮 82、等于推荐 82；S7 12 次")
+        self.assertEqual(len(lent), 1)
+        self.assertIn("没写等于按钮、等于推荐几次", lent[0]["problem"])
+        # 编号写在前面的，合计和等于按钮之间的括注编号不挡住找等于按钮
+        self.assertEqual(check("S1、S7 合计 99 次（含 S7 的 12 次），等于按钮 82、等于推荐 82"), [])
+        # 前一段等于推荐之后、句号之前的括注编号仍不算进下一段（原有行为不变）
+        self.assertEqual(check("S1、S7 合计 99 次，等于按钮 82、等于推荐 82（S7 等于按钮 0）；S21、S27 合计 11 次，等于按钮 11、等于推荐 10"), [])
 
     def test_parse_split_project_names(self):
         # ChatGPT 审查第 4 轮 P2-07：projects 只存前 5 个，第 6 个项目名不能被当成认不出的来源

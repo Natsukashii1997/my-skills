@@ -1353,7 +1353,7 @@ def snapshot_roots(args):
             path = str(Path(root).expanduser().resolve())
             try:
                 st = os.stat(path)
-            except FileNotFoundError:
+            except (FileNotFoundError, NotADirectoryError):  # 上级路径是文件，这个目录也不可能存在
                 skipped["absent"].append(path)
                 continue
             except OSError:
@@ -1772,6 +1772,9 @@ SENTENCE_BREAK = re.compile("[%s]|%s\\.(?=\\s|$)" % (
     re.escape(SENTENCE_ENDS), "".join("(?<!\\b%s)" % re.escape(a) for a in ABBREVIATIONS)))
 CLAUSE_ENDS = "，,、"
 QUOTES = "「」“”『』\""  # 和 check_proposal 里名字两边认的引号一致：不跨过别的带引号的名字
+# S / L 编号：前后不能是英文字母、数字，可以紧贴汉字（「编号S1」「S3次」），不用 \b（汉字也算单词字符）
+_GROUP_ID = "(?<![A-Za-z0-9_])%s\\d+(?!\\d)"
+S_ID, L_ID, ANY_ID = (re.compile(_GROUP_ID % x) for x in ("S", "L", "[SL]"))
 
 
 def loose_counts(text, quoted_name, count, taken):
@@ -1813,36 +1816,46 @@ D_HEADING = re.compile(r"(?m)^#{2,4}\s*(D\d+)\b")
 def check_total(signal, shorts):
     """合组的「合计 N 次，其中等于按钮 X、等于推荐 Y」要等于它那一段列出的各 S 组相加，三个数都要写。
     一条里可以分几段小计，按出现顺序分段，一个编号只能算进一段：
-    - 合计前面（上一段用完之后）写了编号的，加这些编号；
-    - 前面没写的（「2 组合计 9 次」后面分行列），加它后面的编号，到下一个合计为止；下一个合计所在那一句（从它前面
-      最近的句子边界算起，见 SENTENCE_BREAK）里写了编号的，那一句归下一个合计。
-    每个合计的等于按钮、等于推荐只在它自己这一句里、下一个合计之前找，不借后面合计的数。
+    - 合计前面（上一段用完之后）写了编号的，加这些编号；这一段用到它这一句结束，这一句没结束就到了下一个合计的
+      （「…等于推荐 82，S21、S27 合计 11 次」），用到它的等于推荐为止，后面的编号归下一个合计；
+    - 前面没写的（「2 组合计 9 次」后面冒号接着列或分行列），加它的等于推荐之后的编号，到下一个合计为止；下一个
+      合计所在那一句（从它前面最近的句子边界算起，见 SENTENCE_BREAK）里写了编号的，那一句归下一个合计。
+    每个合计的等于按钮、等于推荐只在它自己这一句里、下一个合计之前找，不借后面合计的数；编号写在后面的，只找到
+    第一个编号为止，不借子项自己的数。编号（S_ID、L_ID）可以紧贴汉字。
     段里混有 L 组（没有按钮数据）或 signals 里没有的编号的，报「核不了，拆开写」；只有 L 组的段不核。
     返回 [(问题说明, 应写成)]。"""
     by_id = dict((item["id"], item) for item in shorts)
     totals = list(re.finditer(r"合计\s*(\d+)\s*次?", signal))
     labels = ("合计", "等于按钮", "等于推荐")
-    has_ids = lambda text: re.search(r"\b[SL]\d+", text)
+    has_ids = lambda text: ANY_ID.search(text)
     problems, start, consumed = [], 0, set()
     for i, total in enumerate(totals):
         nxt = totals[i + 1].start() if i + 1 < len(totals) else len(signal)
-        stop = SENTENCE_BREAK.search(signal[total.end():nxt])
-        end = total.end() + stop.start() if stop else nxt
-        rest = signal[total.end():end]
+        stop = SENTENCE_BREAK.search(signal, total.end(), nxt)
+        end = stop.start() if stop else nxt
         segment = signal[start:total.start()]
-        start = max(start, end)
-        if not has_ids(segment):
+        before = bool(has_ids(segment))
+        # 等于按钮、等于推荐只在合计之后、这一句里、下一个合计之前找；编号写在后面的，再截在第一个编号之前，
+        # 不借后面子项自己的数
+        first_id = None if before else ANY_ID.search(signal, total.end(), end)
+        window = signal[total.end():first_id.start() if first_id else end]
+        found = [re.search(r"%s\s*[:：]?\s*(\d+)|(\d+)\s*次?\s*%s" % (label, label), window) for label in labels[1:]]
+        label_end = total.end() + max([m.end() for m in found if m] or [0])
+        bounds = [m.end() for m in SENTENCE_BREAK.finditer(signal, label_end, nxt)]
+        if before:
+            # 下一段从这一句结束处起；这一句没结束就到了下一个合计（逗号连写），从这一段的等于推荐之后起
+            start = max(start, bounds[0] if bounds else label_end)
+        else:
+            # 编号写在后面（冒号接在同一句，或分行列）：用到下一个合计为止；下一个合计那一句里写了编号的，那一句归它
             cut = len(signal)
             if i + 1 < len(totals):
-                bounds = [m.end() for m in SENTENCE_BREAK.finditer(signal[end:nxt])]
-                last = end + bounds[-1] if bounds else None
-                cut = last if last is not None and has_ids(signal[last:nxt]) else nxt
-            segment, start = signal[end:cut], max(start, cut)
-        ids = list(dict.fromkeys(re.findall(r"\bS\d+\b", segment)))
+                cut = bounds[-1] if bounds and has_ids(signal[bounds[-1]:nxt]) else nxt
+            segment, start = signal[label_end:cut], max(start, cut)
+        ids = list(dict.fromkeys(m.group() for m in S_ID.finditer(segment)))
         if not ids:
             continue
         unknown = [x for x in ids if x not in by_id]
-        mixed = list(dict.fromkeys(re.findall(r"\bL\d+\b", segment)))
+        mixed = list(dict.fromkeys(m.group() for m in L_ID.finditer(segment)))
         repeated = [x for x in ids if x in consumed]
         consumed.update(ids)
         if mixed or unknown:
@@ -1855,10 +1868,7 @@ def check_total(signal, shorts):
                              "每段合计只列自己的编号，不重复"))
             continue
         want = [sum(by_id[x][k] for x in ids) for k in ("count", "equal_button", "equal_recommended")]
-        got = [int(total.group(1))]
-        for label in labels[1:]:
-            m = re.search(r"%s\s*[:：]?\s*(\d+)|(\d+)\s*次?\s*%s" % (label, label), rest)
-            got.append(int(m.group(1) or m.group(2)) if m else None)
+        got = [int(total.group(1))] + [int(m.group(1) or m.group(2)) if m else None for m in found]
         wrong = ["%s写 %d、相加是 %d" % (labels[k], got[k], want[k]) for k in range(3) if got[k] is not None and got[k] != want[k]]
         lack = [labels[k] for k in (1, 2) if got[k] is None]
         if lack:
@@ -1891,10 +1901,10 @@ def check_d_items(text, shorts=()):
         signal = fields.get("重复信号")
         if signal is None:
             continue
-        if not re.search(r"\b[SL]\d+", signal):
+        if not ANY_ID.search(signal):
             problems.append({"id": m.group(1), "line": line, "problem": "重复信号没列 S / L 编号",
                              "expected": "列出涉及的每个 S / L 编号"})
-        elif re.search(r"\bS\d+", signal):
+        elif S_ID.search(signal):
             # 等于按钮、等于推荐后面（或前面）要有数字，为 0 也写
             lack = [x for x in ("等于按钮", "等于推荐")
                     if not re.search(r"%s\s*[:：]?\s*\d+|\d+\s*次?\s*%s" % (x, x), signal)]
