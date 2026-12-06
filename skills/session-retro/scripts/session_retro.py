@@ -777,10 +777,12 @@ def open_pinned(item, coverage):
 
 
 def _list_dir(path, coverage, expect=None):
-    """列一层目录，返回 (子目录名, 其余条目名, {子目录名: 身份})，都排好序，不跟随链接；列不出返回 None。
+    """列一层目录，返回 (子目录名, 其余条目名, {子目录名: 身份}, 本目录身份)，都排好序，不跟随链接；列不出返回 None。
     先打开目录、固定下来，核对身份（expect 是上一层列出它时记下的设备号、inode）再列：列出后被删掉、在原路径重建，
-    或列的时候被换走又换回，列到的都不会是别的目录。身份的 inode 取列目录时读到的那个条目（entry.inode()），不取随后
-    lstat 的：列出之后、lstat 之前被换成另一个目录时，lstat 拿到的已经是新目录。
+    或列的时候被换走又换回，列到的都不会是别的目录。本目录身份取自固定下来的目录描述符，直接放在本目录下的文件用它。
+    子目录的身份要两次观测对得上才记（my-skills#191 第 4 轮 MS191-P1-03）：列目录时读到的条目（类型、inode）和随后相对
+    固定目录做的 lstat（类型、inode）一致，而且和本目录在同一个设备上。对不上说明两次之间被换过，或者是挂载点（列目录
+    读到的 inode 是挂载点下面那个目录的，认不准身份），都记缺口、不进入；设备号和 inode 都取同一次 lstat，不拼接。
     不用 Path.is_dir / os.walk 判断条目类型：它们遇到错误会悄悄当成「不是目录」跳过。这里打开、列目录出错，身份对不上，
     判断类型出错，条目列出后判断前就没了，都记进 dirs_unreadable。"""
     try:
@@ -803,14 +805,16 @@ def _list_dir(path, coverage, expect=None):
             except OSError:
                 _unreadable(coverage, Path(path) / entry.name)
                 continue
-            if not is_dir:
+            if is_dir != stat.S_ISDIR(est.st_mode):  # 列出时和 lstat 时类型不同：两次之间被换成了别的东西
+                _unreadable(coverage, Path(path) / entry.name)
+            elif not is_dir:
                 others.append(entry.name)
-            elif not stat.S_ISDIR(est.st_mode):  # 判断完类型就被换成了别的东西
+            elif est.st_ino != entry.inode() or est.st_dev != st.st_dev:  # 被换过，或是挂载点、别的文件系统
                 _unreadable(coverage, Path(path) / entry.name)
             else:
                 dirs.append(entry.name)
-                identities[entry.name] = (est.st_dev, entry.inode())
-        return sorted(dirs), sorted(others), identities
+                identities[entry.name] = (est.st_dev, est.st_ino)
+        return sorted(dirs), sorted(others), identities, (st.st_dev, st.st_ino)
     except OSError:
         _unreadable(coverage, path)
         return None
@@ -852,10 +856,11 @@ def discover(args, start, end, coverage):
                 listed = _list_dir(folder, coverage, identity)
                 if listed is None:
                     continue
-                dirs, names, identities = listed
+                dirs, names, identities, own = listed
                 for name in names:
                     if name.startswith("rollout-") and (name.endswith(".jsonl") or name.endswith(".jsonl.zst")):
-                        found.append(Found("codex", folder / name, identity))
+                        # 用固定下来的本目录身份：根目录没有快照身份（skill-evolution）时也不退回按路径读（MS191-P2-05）
+                        found.append(Found("codex", folder / name, own))
                 stack.extend((folder / d, identities[d]) for d in reversed([d for d in dirs if not d.startswith(".")]))
     kept = []
     latest_start_date = (end + timedelta(days=1)).date()
@@ -1413,9 +1418,13 @@ def file_digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def scan_filters(source, projects, timezone_name, roots):
-    """一次复盘的范围身份：来源、项目、时区（定日界）、实际存在的来源目录。身份不同的复盘不能互相接上。"""
-    return {"source": source, "projects": sorted(projects or []), "timezone": timezone_name, "roots": sorted(roots)}
+def scan_filters(source, projects, timezone_name, roots, identities=None):
+    """一次复盘的范围身份：来源、项目、时区（定日界）、实际存在的来源目录。身份不同的复盘不能互相接上。
+    来源目录连同身份（设备号、inode）一起记：路径一样、目录已经换过的（比如上次扫描写结果时被换掉），下次 --since-last
+    也接不上（my-skills#191 第 4 轮 MS191-P1-04）。扫描时传快照取的 identities，不现取；没传的现取。"""
+    ids = [[root] + list((identities or {}).get(root) or root_identity(root) or (None, None)) for root in sorted(roots)]
+    return {"source": source, "projects": sorted(projects or []), "timezone": timezone_name, "roots": sorted(roots),
+            "root_ids": ids}
 
 
 def default_roots(args):
@@ -1566,7 +1575,7 @@ def since_last_start(retro_dir, suffix, today, filters):
     retros = [item for item in found if item[1] > horizon]
     if not retros:
         if mismatched:
-            return today - timedelta(days=6), ("找到 %d 次写完的复盘，但来源、项目、时区或来源目录（比如新出现了来源目录）和这次不同，"
+            return today - timedelta(days=6), ("找到 %d 次写完的复盘，但来源、项目、时区或来源目录和这次不同（比如新出现了来源目录，或来源目录被删掉重建过），"
                                                "不能接上，用最近 7 天；要补更早的用 --start" % mismatched)
         return today - timedelta(days=6), "没有找到最近 30 天内有效的上次复盘，用最近 7 天"
     covered = set()
@@ -1601,7 +1610,7 @@ def resolve_window(args, zone, roots):
         today = datetime.now(zone).date()
         start_day, reason = since_last_start(
             Path.home() / "session-retro", project_suffix(args.project), today,
-            scan_filters(args.source, args.project, zone.key, roots))
+            scan_filters(args.source, args.project, zone.key, roots, getattr(args, "root_identities", None)))
         sys.stderr.write("窗口：%s\n" % reason)
         args.start = start_day.isoformat()
     if args.start:
@@ -1645,6 +1654,7 @@ def cmd_scan(args):
         zone = ZoneInfo(args.timezone)
         # 来源目录在定窗口之前取一次快照，之后只读这几个目录，清单也只记它们（my-skills#182 第 8 轮审查 MS182-P1-05）
         args.claude_root, args.codex_root, identities, skipped = snapshot_roots(args)
+        args.root_identities = identities
         roots = args.claude_root + args.codex_root
         if skipped["not_dir"]:
             raise ValueError("来源路径不是目录（或上级路径是文件）：%s" % "、".join(short_path(Path(x)) for x in skipped["not_dir"]))
@@ -1672,7 +1682,6 @@ def cmd_scan(args):
         out = reserve_out_dir(base)
         if out != base:
             sys.stderr.write("%s 已存在（上次的扫描结果、别的扫描正在写，或上次扫描没写完），这次写到 %s（要覆盖请用 --out 指定）\n" % (short_path(base), short_path(out)))
-    args.root_identities = identities
     result = Scanner(args, start, end, zone).run()
     changed = [short_path(Path(root)) for root in roots if root_identity(root) != identities[root]]
     if changed:
@@ -1691,7 +1700,7 @@ def cmd_scan(args):
         pass
     write_private(out / "signals.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     write_private(out / "signals.md", render_markdown(result))
-    write_complete_manifest(out, start_day, end_day, scan_filters(args.source, args.project, zone.key, roots),
+    write_complete_manifest(out, start_day, end_day, scan_filters(args.source, args.project, zone.key, roots, identities),
                             result["coverage_status"], result["scan_started_at"], result["generated_at"], result["excluded_days"])
     signals = result["signals"]
     sys.stdout.write("已写入 %s\n用户原话 %d 条，拒绝/中断 %d 条，连续失败 %d 组；覆盖状态 %s\n" % (

@@ -5,6 +5,7 @@
 """
 
 import argparse
+import collections
 import contextlib
 import io
 import json
@@ -16,7 +17,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -535,6 +536,41 @@ class SinceLastTests(unittest.TestCase):
             ["scan", "--since-last", "--start", "2026-10-01", "--end", "2026-10-02", "--timezone", "Asia/Shanghai"])
         self.assertEqual(sr.resolve_window(explicit, sr.ZoneInfo("Asia/Shanghai"), [])[2], sr.date(2026, 10, 1))
 
+    # my-skills#191 第 4 轮 MS191-P1-04：上次扫描读完、写结果时来源目录被换掉（路径不变），清单里记的是快照时那个目录的
+    # 身份；下次 --since-last 现在这个目录的身份对不上，不能接着它往后扫
+    def test_since_last_does_not_resume_from_a_retro_whose_root_was_replaced(self):
+        home, claude = self.root / "home", self.root / "claude"
+        (home / "session-retro").mkdir(parents=True)
+        claude.mkdir()
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai", "--source", "claude",
+                "--claude-root", str(claude), "--no-default-rules"]
+        real_write, swapped = sr.write_private, []
+        def write_private(path, text):
+            if Path(path).name == "signals.md" and not swapped:  # 结尾核对已过，写结果文件的途中
+                swapped.append(True)
+                claude.rename(self.root / "claude-old")
+                claude.mkdir()
+            return real_write(path, text)
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                unittest.mock.patch.object(sr, "write_private", write_private), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(sr.cmd_scan(sr.build_parser().parse_args(argv)), 0)
+        self.assertTrue(swapped)
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        manifest = json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(manifest["coverage_status"], "complete_for_found_files")
+        args = sr.build_parser().parse_args(["scan", "--since-last", "--timezone", "Asia/Shanghai", "--source", "claude",
+                                             "--claude-root", str(claude)])
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                unittest.mock.patch.object(sr, "datetime") as fake_dt, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            fake_dt.now.return_value = datetime(2026, 11, 2, 9, 0)
+            fake_dt.combine = datetime.combine
+            fake_dt.fromisoformat = datetime.fromisoformat
+            _, _, start_day, _ = sr.resolve_window(args, sr.ZoneInfo("Asia/Shanghai"), [str(claude.resolve())])
+        self.assertIn("不能接上", err.getvalue())
+        self.assertEqual(start_day, sr.date(2026, 10, 27))  # 最近 7 天，不是从上次的结束日 10-30 接上
+
     # 第 8 轮审查 MS182-P1-05：窗口接续、实际读取、完整性清单要用同一份来源目录快照
     def scan_with_hook(self, hook_on):
         """claude 目录一开始就有，codex 目录在 hook_on 指定的时刻才出现（里面有一份窗口内的会话）。"""
@@ -671,6 +707,87 @@ class SinceLastTests(unittest.TestCase):
                 self.assertTrue(done)
                 self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
                 self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    # my-skills#191 第 4 轮 MS191-P1-03 路径 B：列目录时条目还是文件，lstat 时已经换成了目录，不能当文件放过、也不进入
+    def test_entry_that_turns_into_a_dir_between_listing_and_lstat_makes_scan_partial(self):
+        real_list, real_lstat, done = sr._list_dir, os.lstat, []
+        def list_dir(path, coverage, *a, **k):
+            if Path(path).name == "claude" and not done:
+                (Path(path) / "late").write_text("", encoding="utf-8")  # 列目录时是普通文件
+            return real_list(path, coverage, *a, **k)
+        def lstat(path, *a, **k):
+            if str(path) == "late" and k.get("dir_fd") is not None and not done:
+                done.append(path)
+                late = self.root / "claude" / "late"
+                late.unlink()
+                late.mkdir()
+                (late / "b.jsonl").write_text("", encoding="utf-8")
+            return real_lstat(path, *a, **k)
+        code, result, manifest, _ = self.scan_trees([(sr, "_list_dir", list_dir), (sr.os, "lstat", lstat)])
+        self.assertTrue(done)
+        self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+        self.assertIn("late", [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    # MS191-P1-03 路径 A：子目录在另一个文件系统上（挂载点，或被换成别的文件系统上 inode 恰好相同的目录），设备号和
+    # 上一层不同。列目录读到的 inode 认不准它，不能因为后面固定目录时设备号、inode 都对得上就当成列出时那个
+    def test_subdir_on_another_device_is_not_accepted(self):
+        for target in ("proj", "29"):
+            with self.subTest(target=target):
+                self.tearDown(); self.setUp()
+                real_lstat, real_fstat, seen = os.lstat, os.fstat, {}
+                def other_device(st):
+                    if "ino" not in seen:
+                        seen["ino"] = real_lstat(str(self.target_dir(target))).st_ino
+                    if st.st_ino != seen["ino"]:
+                        return st
+                    seen["hit"] = True
+                    fields = list(st[:10])
+                    fields[2] = st.st_dev + 1
+                    return os.stat_result(fields)
+                code, result, manifest, _ = self.scan_trees([
+                    (sr.os, "lstat", lambda path, *a, **k: other_device(real_lstat(path, *a, **k))),
+                    (sr.os, "fstat", lambda fd: other_device(real_fstat(fd)))])
+                self.assertTrue(seen.get("hit"))
+                self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+                self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    # MS191-P2-06：目录已经固定下来之后，路径被换走又换回（ABA），文件要从固定的那个目录打开，读到的是原来的内容
+    def test_file_is_opened_from_the_pinned_dir_not_the_path(self):
+        folder = self.root / "pinned"
+        folder.mkdir()
+        (folder / "a.jsonl").write_bytes(b"A\n")
+        st = os.stat(str(folder))
+        real_fstat, done = os.fstat, []
+        def fstat(fd):
+            result = real_fstat(fd)
+            if not done:  # 固定目录、核对完身份之后，按名字打开文件之前
+                done.append(True)
+                self.swap_dir(folder, keep_files=False)
+                (folder / "a.jsonl").write_bytes(b"B\n")
+            return result
+        coverage = {}
+        with unittest.mock.patch.object(sr.os, "fstat", fstat):
+            with sr.open_pinned(sr.Found("claude", folder / "a.jsonl", (st.st_dev, st.st_ino)), coverage) as opener:
+                self.restore_dir(folder)  # 换回原来那个
+                with opener() as handle:
+                    content = handle.read()
+        self.assertTrue(done)
+        self.assertEqual(content, b"A\n")
+        self.assertEqual(coverage, {})
+
+    # MS191-P2-05：直接放在来源根目录下的会话文件，根目录没有快照身份时（skill-evolution）也要带上固定目录的身份，
+    # 不能退回按路径读
+    def test_files_directly_under_a_root_carry_the_pinned_root_identity(self):
+        codex = self.root / "codex"
+        codex.mkdir()
+        (codex / "rollout-2026-10-29T10-00-00-x.jsonl").write_text("", encoding="utf-8")
+        args = argparse.Namespace(source="codex", claude_root=[], codex_root=[str(codex)])
+        coverage = collections.Counter(roots_missing=[])
+        start = datetime(2026, 10, 28, tzinfo=timezone.utc)
+        found = sr.discover(args, start, start + timedelta(days=3), coverage)
+        st = os.stat(str(codex))
+        self.assertEqual([item[1].name for item in found], ["rollout-2026-10-29T10-00-00-x.jsonl"])
+        self.assertEqual(found[0].dir_id, (st.st_dev, st.st_ino))
 
     # 第 2、3 轮审查 MS182-P1-05 窗口 B 和 ABA：列完目录之后、读文件之前，目录被换掉（B），读完又换回原来那个（A）。
     # 读完再看路径，身份和列出时一样，认不出读的是 B；要先固定目录、从它里面打开文件
