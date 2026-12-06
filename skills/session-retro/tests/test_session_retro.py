@@ -714,6 +714,27 @@ class SinceLastTests(unittest.TestCase):
                 self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
                 self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
 
+    # 同类：来源根目录列的时候被换成空目录、列完又换回（ABA），扫描前后比根目录身份都对得上，不能一个文件没找到还算完整；
+    # 列根目录时用快照记下的身份核对
+    def test_root_swapped_and_restored_around_listing_is_not_accepted(self):
+        for target in ("claude", "codex"):
+            with self.subTest(target=target):
+                self.tearDown(); self.setUp()
+                real_list, done = sr._list_dir, []
+                def list_dir(path, coverage, *a, **k):
+                    if Path(path).name != target or done:
+                        return real_list(path, coverage, *a, **k)
+                    done.append(path)
+                    self.swap_dir(path, keep_files=False)
+                    try:
+                        return real_list(path, coverage, *a, **k)
+                    finally:
+                        self.restore_dir(path)
+                code, result, manifest, _ = self.scan_trees([(sr, "_list_dir", list_dir)])
+                self.assertTrue(done)
+                self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+                self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
     def test_unreadable_dirs_make_scan_partial(self):
         locked = [self.root / "codex" / "2026" / "10" / "29", self.root / "claude" / "proj"]
         real_discover = sr.discover

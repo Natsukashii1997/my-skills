@@ -730,7 +730,7 @@ def _unreadable(coverage, path):
 
 class Found(tuple):
     """discover 找到的一个文件，拆开是 (来源, 路径)。dir_id 是上一层列出它所在目录时、列目录读到的那个目录的身份
-    （设备号、inode）；文件直接在来源根目录下的为 None，根目录由 cmd_scan 的快照核对。读的时候用 open_pinned。"""
+    （设备号、inode）；文件直接在来源根目录下的，用快照记下的根目录身份，没有快照（skill-evolution）的为 None、按路径读。读的时候用 open_pinned。"""
 
     def __new__(cls, source, path, dir_id=None):
         item = tuple.__new__(cls, (source, path))
@@ -823,13 +823,15 @@ def discover(args, start, end, coverage):
     列目录出的错一律记进 dirs_unreadable（不静默跳过），扫描结果因此是 partial。"""
     start_epoch = start.timestamp()
     found = []
+    # 来源根目录的身份：cmd_scan 快照时记下的（args.root_identities），列根目录时一样先固定、核对；没有快照的（skill-evolution）不核
+    root_ids = getattr(args, "root_identities", None) or {}
     if args.source in ("all", "claude"):
         for root in args.claude_root:
             root = Path(root).expanduser()
             if not root.is_dir():
                 coverage["roots_missing"].append(short_path(root))
                 continue
-            listed = _list_dir(root, coverage)
+            listed = _list_dir(root, coverage, root_ids.get(str(root)))
             for name in (listed[0] if listed else []):
                 project = root / name
                 inner = _list_dir(project, coverage, listed[2][name])  # 只取一层，子代理目录不进入
@@ -844,7 +846,7 @@ def discover(args, start, end, coverage):
             if not root.is_dir():
                 coverage["roots_missing"].append(short_path(root))
                 continue
-            stack = [(root, None)]  # 先序深度优先，顺序和 os.walk 自顶向下一致；根目录的身份由 cmd_scan 的快照核对
+            stack = [(root, root_ids.get(str(root)))]  # 先序深度优先，顺序和 os.walk 自顶向下一致
             while stack:
                 folder, identity = stack.pop()
                 listed = _list_dir(folder, coverage, identity)
@@ -1670,6 +1672,7 @@ def cmd_scan(args):
         out = reserve_out_dir(base)
         if out != base:
             sys.stderr.write("%s 已存在（上次的扫描结果、别的扫描正在写，或上次扫描没写完），这次写到 %s（要覆盖请用 --out 指定）\n" % (short_path(base), short_path(out)))
+    args.root_identities = identities
     result = Scanner(args, start, end, zone).run()
     changed = [short_path(Path(root)) for root in roots if root_identity(root) != identities[root]]
     if changed:
