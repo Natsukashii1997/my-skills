@@ -764,6 +764,23 @@ class SinceLastTests(unittest.TestCase):
         self.assertEqual(len(result["coverage"]["roots_changed"]), 1)
         self.assertIn("扫描途中被换掉", markdown)
 
+    def test_root_replaced_after_all_reads_still_makes_scan_partial(self):
+        # 读的途中被换掉，固定目录后再读会认出来（记 dirs_unreadable）；文件全读完才被换掉，读到的都对，
+        # 但这条路径已不是快照和清单里记的那个目录，下次 --since-last 接不上，仍算 partial（扫描结尾那次核对兜的就是这种）
+        real_run = sr.Scanner.run
+        def run(scanner):
+            result = real_run(scanner)
+            claude = self.root / "claude"
+            claude.rename(self.root / "claude-old")
+            claude.mkdir()
+            return result
+        code, result, manifest, markdown = self.scan_trees([(sr.Scanner, "run", run)])
+        self.assertEqual(code, 3)
+        self.assertEqual(manifest["coverage_status"], "partial")
+        self.assertEqual(len(result["coverage"]["roots_changed"]), 1)
+        self.assertNotIn("dirs_unreadable", result["coverage"])
+        self.assertIn("扫描途中被换掉", markdown)
+
     # 第 10 轮审查 MS182-P1-05：条目已经列出，判断它是不是目录时出错，或判断前就没了，不能悄悄当成「不是目录」
     def entry_patch(self, behave):
         real_scandir = os.scandir
