@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。
 
+## 1.1.1 - 2026-12-06
+
+- 修复（my-skills#190，同 session-retro 0.5.0）：和 session-retro 共用的目录遍历不再吞掉列目录的错，读不了的目录记进 `dirs_unreadable`；这里的覆盖缺口列表同步加上这一项，否则这类缺口会被当成完整扫描。默认会话目录改用 session-retro 的 `default_roots`，不再各写一份。覆盖缺口名单改用 session-retro 的 `GAP_KEYS`（另加 `roots_missing`），补上原来漏掉的 `records_without_timestamp`：解析时跳过的没有时间的记录，原来不算缺口（my-skills#191 审查 MS191-P2-04）。读会话文件改用 session-retro 的 `open_pinned`：先固定所在目录、核对身份，再从它打开文件，解析和找 skill 调用两次都读这一个文件；目录途中被换掉（含换走又换回）的记缺口（同 session-retro，MS182-P1-05）。测试加 3 条。
+
 ## 1.1.0 - 2026-12-01
 
 借鉴 poteto（Lauren Tan）pstack 的 reflect、automate-me（my-skills#176，常浩 2026-12-01 回「规则全部按推荐」，评估报告「要你定的 · 二」第 24 条）。加了判断点，旧用法照样能用，升次版本。

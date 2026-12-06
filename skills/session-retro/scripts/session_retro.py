@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time as clock
@@ -340,16 +342,17 @@ def tool_key(name, args):
 
 
 @contextlib.contextmanager
-def _session_stream(path, coverage):
-    """以二进制行流打开会话；压缩流读完后检查解压进程是否成功。"""
+def _session_stream(path, coverage, opener=None):
+    """以二进制行流打开会话；压缩流读完后检查解压进程是否成功。opener 给了的（open_pinned 固定下来的文件），
+    从它读，不再按路径打开；path 只用来认压缩格式、写报错。"""
     path = Path(path)
     if path.suffix != ".zst":
-        with open(path, "rb") as stream:
+        with (opener() if opener else open(path, "rb")) as stream:
             yield stream
         return
     if _zstd is not None:
         try:
-            stream = _zstd.open(path, "rb")
+            stream = _zstd.open(opener() if opener else path, "rb")
         except _ZSTD_ERRORS as error:
             raise OSError("无法解压 %s: %s" % (path, error))
         with stream:
@@ -360,7 +363,11 @@ def _session_stream(path, coverage):
         coverage["codex_zst_unread"] += 1
         yield None
         return
-    process = subprocess.Popen([binary, "-dc", "--", str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if opener:
+        with opener() as source:  # 固定下来的文件从标准输入交给 zstd，不再按路径打开
+            process = subprocess.Popen([binary, "-dc"], stdin=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    else:
+        process = subprocess.Popen([binary, "-dc", "--", str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         yield process.stdout
         process.stdout.close()
@@ -391,8 +398,8 @@ def _zstd_binary():
                  if os.path.isfile(candidate) and os.access(candidate, os.X_OK)), None)
 
 
-def iter_jsonl(path, coverage, skip_hint=None):
-    with _session_stream(path, coverage) as stream:
+def iter_jsonl(path, coverage, skip_hint=None, opener=None):
+    with _session_stream(path, coverage, opener) as stream:
         if stream is None:
             return
         number = 0
@@ -478,12 +485,12 @@ def wrap_up_labels(block):
 
 # ---------------------------------------------------------------- Claude Code
 
-def parse_claude(path, coverage):
+def parse_claude(path, coverage, opener=None):
     """~/.claude/projects/<编码后的目录>/<会话>.jsonl。字段依据见 references/session-formats.md。"""
     session = {"source": "claude", "path": str(path), "session_id": path.stem, "cwd": None, "events": []}
     events = session["events"]
     calls = {}
-    for number, record in iter_jsonl(path, coverage):
+    for number, record in iter_jsonl(path, coverage, opener=opener):
         kind = record.get("type")
         if kind not in ("user", "assistant"):
             continue
@@ -605,14 +612,14 @@ def _codex_output(output):
     return text or "", int(found.group(1)) if found else None, success
 
 
-def parse_codex(path, coverage):
+def parse_codex(path, coverage, opener=None):
     """~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl。字段依据见 references/session-formats.md。"""
     session = {"source": "codex", "path": str(path), "session_id": path.stem, "cwd": None, "events": [], "subagent": False}
     events = session["events"]
     calls, pending, exit_codes = {}, {}, {}
     meta_ts = None
     has_event_user = False
-    for number, record in iter_jsonl(path, coverage, _codex_skip):
+    for number, record in iter_jsonl(path, coverage, _codex_skip, opener):
         kind = record.get("type")
         payload = record.get("payload") if isinstance(record.get("payload"), dict) else None
         if kind == "session_meta" and payload is not None:
@@ -709,33 +716,156 @@ def parse_codex(path, coverage):
 ROLLOUT_DATE = re.compile(r"rollout-(\d{4})-(\d{2})-(\d{2})T")
 
 
+# 覆盖缺口：有这些的扫描没读全，不能算完整复盘。skill-evolution 共用这份名单（它另加 roots_missing）
+GAP_KEYS = ("malformed_lines", "oversized_lines_skipped", "files_unreadable", "records_without_timestamp", "codex_zst_unread",
+            "dirs_unreadable")
+
+
+def _unreadable(coverage, path):
+    """列目录出错（读的时候没了、没权限、被换掉）记成缺口：这次没读全，不能当完整复盘。同一个目录只记一次。"""
+    listed = coverage.setdefault("dirs_unreadable", [])
+    if short_path(Path(path)) not in listed:
+        listed.append(short_path(Path(path)))
+
+
+class Found(tuple):
+    """discover 找到的一个文件，拆开是 (来源, 路径)。dir_id 是上一层列出它所在目录时、列目录读到的那个目录的身份
+    （设备号、inode）；文件直接在来源根目录下的，用快照记下的根目录身份，没有快照（skill-evolution）的为 None、按路径读。读的时候用 open_pinned。"""
+
+    def __new__(cls, source, path, dir_id=None):
+        item = tuple.__new__(cls, (source, path))
+        item.dir_id = dir_id
+        return item
+
+
+class DirChanged(Exception):
+    """文件所在目录已经不是列出时那个（被删掉、换掉过），这个文件这次不读；已记进 dirs_unreadable。"""
+
+
+@contextlib.contextmanager
+def open_pinned(item, coverage):
+    """先把文件所在目录固定下来再从它里面打开文件，给出 opener（每调一次从头读一遍的文件对象），交给 parse_* / iter_jsonl。
+    打开目录、核对身份、按目录描述符打开文件，三步都用同一个固定下来的目录，不再经过可变的路径：读之前、读的途中目录被
+    换掉（包括换走又换回原来那个），读到的都还是列出时那个目录里的文件；打开时已经被换掉的，身份对不上，记缺口、抛
+    DirChanged。打开文件出错照旧抛 OSError（调用方计 files_unreadable）。dir_id 为 None 的按路径读。"""
+    dir_id = getattr(item, "dir_id", None)
+    if dir_id is None:
+        yield None
+        return
+    folder, name = item[1].parent, item[1].name
+    try:
+        dir_fd = os.open(str(folder), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError:
+        _unreadable(coverage, folder)
+        raise DirChanged(str(folder))
+    try:
+        st = os.fstat(dir_fd)
+        if (st.st_dev, st.st_ino) != dir_id:
+            _unreadable(coverage, folder)
+            raise DirChanged(str(folder))
+        file_fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+
+    def opener():
+        os.lseek(file_fd, 0, os.SEEK_SET)
+        return os.fdopen(os.dup(file_fd), "rb")
+    try:
+        yield opener
+    finally:
+        os.close(file_fd)
+
+
+def _list_dir(path, coverage, expect=None):
+    """列一层目录，返回 (子目录名, 其余条目名, {子目录名: 身份}, 本目录身份)，都排好序，不跟随链接；列不出返回 None。
+    先打开目录、固定下来，核对身份（expect 是上一层列出它时记下的设备号、inode）再列：列出后被删掉、在原路径重建，
+    或列的时候被换走又换回，列到的都不会是别的目录。本目录身份取自固定下来的目录描述符，直接放在本目录下的文件用它。
+    子目录的身份要两次观测对得上才记（my-skills#191 第 4 轮 MS191-P1-03）：列目录时读到的条目（类型、inode）和随后相对
+    固定目录做的 lstat（类型、inode）一致，而且和本目录在同一个设备上。对不上说明两次之间被换过，或者是挂载点（列目录
+    读到的 inode 是挂载点下面那个目录的，认不准身份），都记缺口、不进入；设备号和 inode 都取同一次 lstat，不拼接。
+    不用 Path.is_dir / os.walk 判断条目类型：它们遇到错误会悄悄当成「不是目录」跳过。这里打开、列目录出错，身份对不上，
+    判断类型出错，条目列出后判断前就没了，都记进 dirs_unreadable。"""
+    try:
+        dir_fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError:
+        _unreadable(coverage, path)
+        return None
+    try:
+        st = os.fstat(dir_fd)
+        if expect is not None and (st.st_dev, st.st_ino) != expect:
+            _unreadable(coverage, path)
+            return None
+        with os.scandir(dir_fd) as entries:
+            entries = list(entries)
+        dirs, others, identities = [], [], {}
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+                est = os.lstat(entry.name, dir_fd=dir_fd)  # DirEntry.is_dir 遇到 FileNotFoundError 返回 False，这里确认条目还在
+            except OSError:
+                _unreadable(coverage, Path(path) / entry.name)
+                continue
+            if is_dir != stat.S_ISDIR(est.st_mode):  # 列出时和 lstat 时类型不同：两次之间被换成了别的东西
+                _unreadable(coverage, Path(path) / entry.name)
+            elif not is_dir:
+                others.append(entry.name)
+            elif est.st_ino != entry.inode() or est.st_dev != st.st_dev:  # 被换过，或是挂载点、别的文件系统
+                _unreadable(coverage, Path(path) / entry.name)
+            else:
+                dirs.append(entry.name)
+                identities[entry.name] = (est.st_dev, est.st_ino)
+        return sorted(dirs), sorted(others), identities, (st.st_dev, st.st_ino)
+    except OSError:
+        _unreadable(coverage, path)
+        return None
+    finally:
+        os.close(dir_fd)
+
+
 def discover(args, start, end, coverage):
-    """按修改时间和文件名日期剪枝：最后修改早于窗口起点的文件不可能有窗口内事件。"""
+    """按修改时间和文件名日期剪枝：最后修改早于窗口起点的文件不可能有窗口内事件。
+    列目录出的错一律记进 dirs_unreadable（不静默跳过），扫描结果因此是 partial。"""
     start_epoch = start.timestamp()
     found = []
+    # 来源根目录的身份：cmd_scan 快照时记下的（args.root_identities），列根目录时一样先固定、核对；没有快照的（skill-evolution）不核
+    root_ids = getattr(args, "root_identities", None) or {}
     if args.source in ("all", "claude"):
         for root in args.claude_root:
             root = Path(root).expanduser()
             if not root.is_dir():
                 coverage["roots_missing"].append(short_path(root))
                 continue
-            for project in sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink()):
-                for path in sorted(project.glob("*.jsonl")):  # 只取一层，子代理目录不进入
-                    found.append(("claude", path))
+            listed = _list_dir(root, coverage, root_ids.get(str(root)))
+            for name in (listed[0] if listed else []):
+                project = root / name
+                inner = _list_dir(project, coverage, listed[2][name])  # 只取一层，子代理目录不进入
+                if inner is None:
+                    continue
+                for file_name in inner[1]:
+                    if file_name.endswith(".jsonl") and not file_name.startswith("."):
+                        found.append(Found("claude", project / file_name, listed[2][name]))
     if args.source in ("all", "codex"):
         for root in args.codex_root:
             root = Path(root).expanduser()
             if not root.is_dir():
                 coverage["roots_missing"].append(short_path(root))
                 continue
-            for folder, dirs, names in os.walk(root, followlinks=False):
-                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
-                for name in sorted(names):
+            stack = [(root, root_ids.get(str(root)))]  # 先序深度优先，顺序和 os.walk 自顶向下一致
+            while stack:
+                folder, identity = stack.pop()
+                listed = _list_dir(folder, coverage, identity)
+                if listed is None:
+                    continue
+                dirs, names, identities, own = listed
+                for name in names:
                     if name.startswith("rollout-") and (name.endswith(".jsonl") or name.endswith(".jsonl.zst")):
-                        found.append(("codex", Path(folder) / name))
+                        # 用固定下来的本目录身份：根目录没有快照身份（skill-evolution）时也不退回按路径读（MS191-P2-05）
+                        found.append(Found("codex", folder / name, own))
+                stack.extend((folder / d, identities[d]) for d in reversed([d for d in dirs if not d.startswith(".")]))
     kept = []
     latest_start_date = (end + timedelta(days=1)).date()
-    for source, path in found:
+    for item in found:
+        source, path = item
         coverage["files_found"] += 1
         try:
             if path.is_symlink():
@@ -755,14 +885,15 @@ def discover(args, start, end, coverage):
                     continue
             except ValueError:
                 pass
-        kept.append((source, path))
+        kept.append(item)
     codex_plain = set(str(path) for source, path in kept if source == "codex" and path.name.endswith(".jsonl"))
     selected = []
-    for source, path in kept:
+    for item in kept:
+        source, path = item
         if source == "codex" and path.name.endswith(".jsonl.zst") and str(path)[:-4] in codex_plain:
             coverage["codex_zst_duplicates_skipped"] += 1
             continue
-        selected.append((source, path))
+        selected.append(item)
     return selected
 
 
@@ -878,6 +1009,7 @@ class Scanner(object):
         projects = [p.lower() for p in (args.project or [])]
         self.project_filter = projects
         self.exclude = set(s.lower() for s in (args.exclude_session or []))
+        self.excluded_days = set()  # 被排除的会话在窗口里有消息的日子：这几天的数据没扫全
 
     def local(self, stamp):
         return stamp.astimezone(self.zone).strftime("%Y-%m-%d %H:%M")
@@ -891,6 +1023,8 @@ class Scanner(object):
     def wanted(self, session):
         if str(session["session_id"]).lower() in self.exclude:
             self.coverage["sessions_excluded"] += 1
+            self.excluded_days.update(e.ts.astimezone(self.zone).date().isoformat()
+                                      for e in session["events"] if self.in_window(e.ts))
             return False
         if self.project_filter:
             haystack = ((session["cwd"] or "") + " " + Path(session["path"]).parent.name).lower()
@@ -900,13 +1034,19 @@ class Scanner(object):
         return True
 
     def run(self):
+        # 开始读文件之前记下：只有这时已经过完的日子，才能保证当天的消息都已写进文件、被这次扫描读到
+        self.scan_started_at = datetime.now(self.zone).isoformat(timespec="seconds")
         files = discover(self.args, self.start, self.end, self.coverage)
         started = clock.monotonic()
-        for number, (source, path) in enumerate(files, 1):
+        for number, item in enumerate(files, 1):
+            source, path = item
             if number % 200 == 0:
                 sys.stderr.write("已扫描 %d/%d 个文件，用时 %.0f 秒\n" % (number, len(files), clock.monotonic() - started))
             try:
-                session = parse_claude(path, self.coverage) if source == "claude" else parse_codex(path, self.coverage)
+                with open_pinned(item, self.coverage) as opener:
+                    session = (parse_claude if source == "claude" else parse_codex)(path, self.coverage, opener)
+            except DirChanged:
+                continue
             except OSError:
                 self.coverage["files_unreadable"] += 1
                 continue
@@ -1115,10 +1255,11 @@ class Scanner(object):
         for prefix, items in (("U", users), ("R", self.rejections), ("F", self.failures)):
             for number, item in enumerate(items, 1):
                 item["id"] = "%s%d" % (prefix, number)
-        problems = [k for k in ("malformed_lines", "oversized_lines_skipped", "files_unreadable", "records_without_timestamp", "codex_zst_unread") if coverage.get(k)]
+        problems = [k for k in GAP_KEYS if coverage.get(k)]
         result = {
             "schema_version": SCHEMA_VERSION,
             "tool": "session-retro",
+            "scan_started_at": self.scan_started_at,
             "generated_at": datetime.now(self.zone).isoformat(timespec="seconds"),
             "window": {"timezone": self.zone.key, "start": self.start.astimezone(self.zone).isoformat(),
                        "end_exclusive": self.end.astimezone(self.zone).isoformat()},
@@ -1126,6 +1267,7 @@ class Scanner(object):
                         "exclude_sessions": self.args.exclude_session or [], "min_streak": self.args.min_streak},
             "coverage": dict((k, v) for k, v in coverage.items()),
             "coverage_status": "partial" if (problems or truncated) else "complete_for_found_files",
+            "excluded_days": sorted(self.excluded_days),
             "projects": dict(self.projects.most_common()),
             "truncated": truncated,
             "signals": {"user_messages": users, "rejections": self.rejections, "repeated_failures": self.failures,
@@ -1159,8 +1301,14 @@ def render_markdown(result):
         "malformed_lines", "oversized_lines_skipped", "files_unreadable", "codex_zst_unread", "records_without_timestamp", "subagent_sessions_skipped",
         "sidechain_records_skipped", "duplicate_messages_removed", "repeated_messages_merged", "duplicate_rejections_removed",
         "non_human_messages_skipped", "agent_hud_relays_skipped", "dispatch_messages_skipped") and v]
+    if cov.get("roots_absent"):
+        gaps.append("来源目录不存在（没纳入）：" + "、".join(cov["roots_absent"]))
     if cov.get("roots_missing"):
-        gaps.append("目录不存在：" + "、".join(cov["roots_missing"]))
+        gaps.append("来源目录扫描途中没了：" + "、".join(cov["roots_missing"]))
+    if cov.get("dirs_unreadable"):
+        gaps.append("目录读不了（途中被删、删后重建或没权限）：" + "、".join(cov["dirs_unreadable"]))
+    if cov.get("roots_changed"):
+        gaps.append("来源目录扫描途中被换掉：" + "、".join(cov["roots_changed"]))
     if gaps:
         lines.append("- 跳过与去重：" + "；".join(gaps))
     lines.append("- 已对照的规则文件：" + ("、".join(cov.get("rules_files_read", [])) or "无（没找到）"))
@@ -1249,14 +1397,222 @@ def inside_git_repo(path):
 
 
 def write_private(path, text):
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    """整份写进同目录的临时文件，落盘后原子换上：读的人只会看到旧的整份或新的整份，看不到写了一半的。"""
+    path = Path(path)
+    temp = path.with_name(".%s.tmp-%d" % (path.name, os.getpid()))
+    fd = os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(str(temp), str(path))
+
+
+# 一次扫描的两份结果都换上之后，最后才写这份清单：记下窗口、筛选条件、覆盖状态和两份结果的摘要。
+# 「上次复盘以来」只认清单在、而且两份结果和清单里的摘要一致的目录，没写完、写坏、新旧混在一起的都不算。
+COMPLETE_NAME = "complete.json"
+RESULT_FILES = ("signals.json", "signals.md")
+
+
+def file_digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def scan_filters(source, projects, timezone_name, roots, identities=None):
+    """一次复盘的范围身份：来源、项目、时区（定日界）、实际存在的来源目录。身份不同的复盘不能互相接上。
+    来源目录连同身份（设备号、inode）一起记：路径一样、目录已经换过的（比如上次扫描写结果时被换掉），下次 --since-last
+    也接不上（my-skills#191 第 4 轮 MS191-P1-04）。扫描时传快照取的 identities，不现取；没传的现取。"""
+    ids = [[root] + list((identities or {}).get(root) or root_identity(root) or (None, None)) for root in sorted(roots)]
+    return {"source": source, "projects": sorted(projects or []), "timezone": timezone_name, "roots": sorted(roots),
+            "root_ids": ids}
+
+
+def default_roots(args):
+    """没给 --claude-root / --codex-root 时用本机默认的会话目录。"""
+    claude = args.claude_root or [str(Path.home() / ".claude" / "projects")]
+    codex = args.codex_root or [str(Path.home() / ".codex" / "sessions"), str(Path.home() / ".codex" / "archived_sessions")]
+    return claude, codex
+
+
+def snapshot_roots(args):
+    """这次扫描要读的来源目录快照（按 --source 取），返回 (claude, codex, 身份, 没纳入的来源)。
+    一次扫描只取一次：窗口接续、实际读取、完整性清单都用这一份，扫描途中新出现的目录这次不读、也不记进身份，
+    留给下一次扫描按「来源目录变了」断开接续。是不是目录和身份（设备号、inode）出自同一次 stat，中间没有空档。
+    没纳入的来源每个都有原因：{"absent": 不存在（照常，比如没用过 Codex）, "unreadable": 读不了（这次算缺口）,
+    "not_dir": 不是目录或上级是文件（配置错了，扫描直接报错）}。"""
+    claude, codex = default_roots(args)
+    identities = {}
+    skipped = {"absent": [], "unreadable": [], "not_dir": []}
+
+    def pick(roots):
+        kept = []
+        for root in roots:
+            path = str(Path(root).expanduser().resolve())
+            try:
+                st = os.stat(path)
+            except NotADirectoryError:  # 上级路径是文件：路径配置坏了，和来源路径本身是文件一样按配置错误
+                skipped["not_dir"].append(path)
+                continue
+            except FileNotFoundError:
+                skipped["absent"].append(path)
+                continue
+            except OSError:
+                skipped["unreadable"].append(path)
+                continue
+            if not stat.S_ISDIR(st.st_mode):
+                skipped["not_dir"].append(path)
+                continue
+            kept.append(path)
+            identities[path] = (st.st_dev, st.st_ino)
+        return kept
+    return (pick(claude) if args.source in ("all", "claude") else [],
+            pick(codex) if args.source in ("all", "codex") else [], identities, skipped)
+
+
+def root_identity(root):
+    """来源目录是不是同一个目录：设备号加 inode。删掉后在原路径重建的，路径一样，这两个数不一样。"""
+    try:
+        st = os.stat(root)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def write_complete_manifest(out, start_day, end_day, filters, status, scan_started_at, generated_at, excluded_days):
+    manifest = {
+        "tool": "session-retro",
+        "schema_version": SCHEMA_VERSION,
+        "window": {"start_day": start_day.isoformat(), "end_day": end_day.isoformat()},
+        "filters": filters,
+        "coverage_status": status,
+        "scan_started_at": scan_started_at,
+        "generated_at": generated_at,
+        "excluded_days": sorted(excluded_days),
+        "files": dict((name, file_digest(out / name)) for name in RESULT_FILES),
+    }
+    write_private(out / COMPLETE_NAME, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
 
 
 # ---------------------------------------------------------------- 命令行
 
-def resolve_window(args, zone):
+RETRO_DIR_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})(.*)$")
+
+
+def project_suffix(projects):
+    return ("_" + re.sub(r"[^\w\-]+", "-", "-".join(projects))) if projects else ""
+
+
+def read_complete_retro(entry, filters):
+    """读一个输出目录的完整性清单。
+
+    返回 None：没写完、和清单对不上、或清单结构不对（这些目录直接跳过，不报错）；
+    返回 "mismatch"：写完了，但范围身份（来源、项目、时区、来源目录）和这次不同；
+    否则返回 (开始日, 结束日, 覆盖状态, 开始扫描那天, 被排除会话的日子)。
+    """
+    try:
+        with open(str(entry / COMPLETE_NAME), encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        if not isinstance(manifest, dict) or manifest.get("tool") != "session-retro":
+            return None
+        files, window = manifest.get("files"), manifest.get("window")
+        excluded = manifest.get("excluded_days")
+        if not isinstance(files, dict) or not isinstance(window, dict) or not isinstance(excluded, list):
+            return None
+        if any(files.get(name) != file_digest(entry / name) for name in RESULT_FILES):
+            return None
+        start_day = date.fromisoformat(window["start_day"])
+        end_day = date.fromisoformat(window["end_day"])
+        started_day = datetime.fromisoformat(manifest["scan_started_at"]).date()
+        excluded_days = set(date.fromisoformat(day) for day in excluded)
+        status = manifest.get("coverage_status")
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        return None
+    if not status or start_day >= end_day:
+        return None
+    if manifest.get("filters") != filters:
+        return "mismatch"
+    return start_day, end_day, status, started_day, excluded_days
+
+
+def find_retros(retro_dir, suffix, filters):
+    """列出以前每次有效复盘的 (开始日, 结束日, 覆盖状态, 开始扫描那天, 被排除会话的日子, 目录)，以及写完了但范围身份
+    不同、接不上的目录个数。
+
+    只认写完了的目录（见 COMPLETE_NAME）；目录名的后缀要和这次的项目后缀一致（可带 -2、-3 编号），手工改过名的
+    目录（如 baseline-…、…-split-…）不认。
+    """
+    retro_dir = Path(retro_dir)
+    if not retro_dir.is_dir():
+        return [], 0
+    allowed = re.compile("^" + re.escape(suffix) + r"(?:-\d+)?$")
+    found, mismatched = [], 0
+    for entry in sorted(retro_dir.iterdir()):
+        match = RETRO_DIR_PATTERN.match(entry.name)
+        if not match or not entry.is_dir() or not allowed.match(match.group(3)):
+            continue
+        retro = read_complete_retro(entry, filters)
+        if retro == "mismatch":
+            mismatched += 1
+        elif retro is not None:
+            found.append(retro + (entry,))
+    return found, mismatched
+
+
+def _days(start_day, end_day):
+    return set(start_day + timedelta(days=n) for n in range((end_day - start_day).days))
+
+
+def since_last_start(retro_dir, suffix, today, filters):
+    """「上次复盘以来」的开始日和一句说明。
+
+    一天算被盖住，要有一次完整复盘的窗口包含它、开始扫描时这天已经过完（开始扫描那天之前），而且那次没有排除这天
+    有消息的会话。消息按自带时间分日，一天过完以后不会再有这天的新消息，所以「开始读文件时这天已过完」就说明那天的
+    数据都在文件里、被读到了；只看生成（扫描结束）时间不够，跨午夜的扫描会漏掉开始读之后才追加的消息。
+    最近 30 天内有效复盘的窗口里，没被盖住的日子从最早的一天重扫；都盖住了，就从完整复盘的最晚结束日接上。
+    """
+    horizon = today - timedelta(days=30)
+    found, mismatched = find_retros(retro_dir, suffix, filters)
+    retros = [item for item in found if item[1] > horizon]
+    if not retros:
+        if mismatched:
+            return today - timedelta(days=6), ("找到 %d 次写完的复盘，但来源、项目、时区或来源目录和这次不同（比如新出现了来源目录，或来源目录被删掉重建过），"
+                                               "不能接上，用最近 7 天；要补更早的用 --start" % mismatched)
+        return today - timedelta(days=6), "没有找到最近 30 天内有效的上次复盘，用最近 7 天"
+    covered = set()
+    for start_day, end_day, status, started_day, excluded_days, _ in retros:
+        if status == "complete_for_found_files":
+            covered |= _days(start_day, min(end_day, started_day)) - excluded_days
+    open_days = {}
+    for start_day, end_day, status, started_day, excluded_days, entry in retros:
+        for day in sorted(_days(start_day, end_day) - covered):
+            if status != "complete_for_found_files":
+                why = "覆盖有缺口"
+            elif day in excluded_days:
+                why = "排除了这天有消息的会话"
+            else:
+                why = "开始扫描时这天还没过完"
+            open_days.setdefault(day, (why, entry.name))
+    open_days = dict((day, value) for day, value in open_days.items() if day <= today)
+    if open_days:
+        first = min(open_days)
+        start = max(first, horizon)
+        why, name = open_days[first]
+        reason = "上次复盘（%s）%s，%s 起没有被完整复盘盖住，从这天扫" % (name, why, first.isoformat())
+        if start != first:
+            reason += "（只往回补到 30 天前的 %s）" % start.isoformat()
+        return start, reason
+    last = max((item for item in retros if item[2] == "complete_for_found_files"), key=lambda item: (item[1], item[0]))
+    return min(last[1], today), "从上次复盘（%s）的结束日开始" % last[5].name
+
+
+def resolve_window(args, zone, roots):
+    if getattr(args, "since_last", False) and not args.start:
+        today = datetime.now(zone).date()
+        start_day, reason = since_last_start(
+            Path.home() / "session-retro", project_suffix(args.project), today,
+            scan_filters(args.source, args.project, zone.key, roots, getattr(args, "root_identities", None)))
+        sys.stderr.write("窗口：%s\n" % reason)
+        args.start = start_day.isoformat()
     if args.start:
         start_day = date.fromisoformat(args.start)
         end_day = date.fromisoformat(args.end) if args.end else datetime.now(zone).date() + timedelta(days=1)
@@ -1275,68 +1631,77 @@ def add_rule_args(parser):
     parser.add_argument("--no-default-rules", action="store_true", help="不读默认规则文件（~/.claude/CLAUDE.md、~/.codex/AGENTS.md、agent-kit/LESSONS.md、各项目 CLAUDE.md/AGENTS.md/docs/LESSONS.md）")
 
 
-RESERVE_MARK = ".session-retro-scanning"
-
-
 def reserve_out_dir(base):
-    """从 base、base-2、base-3……里选第一个没有上次结果、也没被别的扫描占着的目录，独占创建占位文件。"""
+    """从 base、base-2、base-3……里选第一个还不存在的目录，独占新建它。
+
+    建目录本身是原子的：两个扫描同时跑，只有一个能建成同一个目录，另一个自动换下一个编号。
+    已经存在的目录（上次的结果、别的扫描正在写、上次扫描失败留下的空目录）一律跳过，不覆盖也不删。
+    """
+    base.parent.mkdir(parents=True, exist_ok=True)
     number = 1
     while True:
         out = base if number == 1 else base.with_name("%s-%d" % (base.name, number))
         number += 1
-        if (out / "signals.json").exists():
-            continue
-        out.mkdir(parents=True, exist_ok=True)
-        mark = out / RESERVE_MARK
         try:
-            with open(str(mark), "x"):
-                pass
+            out.mkdir(mode=0o700)
         except FileExistsError:
             continue
-        if (out / "signals.json").exists():  # 别的扫描刚写完、刚交还占位
-            mark.unlink()
-            continue
-        return out, mark
+        return out
 
 
 def cmd_scan(args):
     try:
         zone = ZoneInfo(args.timezone)
-        start, end, start_day, end_day = resolve_window(args, zone)
+        # 来源目录在定窗口之前取一次快照，之后只读这几个目录，清单也只记它们（my-skills#182 第 8 轮审查 MS182-P1-05）
+        args.claude_root, args.codex_root, identities, skipped = snapshot_roots(args)
+        args.root_identities = identities
+        roots = args.claude_root + args.codex_root
+        if skipped["not_dir"]:
+            raise ValueError("来源路径不是目录（或上级路径是文件）：%s" % "、".join(short_path(Path(x)) for x in skipped["not_dir"]))
+        start, end, start_day, end_day = resolve_window(args, zone, roots)
         if args.min_streak < 2 or args.max_items < 1 or args.short_min < 1 or (args.days is not None and args.days < 1):
             raise ValueError("--min-streak 至少 2，--max-items、--short-min、--days 至少 1")
     except (ValueError, ZoneInfoNotFoundError) as error:
         sys.stderr.write("参数错误：%s\n" % error)
         return 2
-    reserved = None  # 默认目录的占位文件，写完结果再交还
     if args.out:
         out = Path(args.out).expanduser()
+        check = out.parent if not out.exists() else out
     else:
-        suffix = ("_" + re.sub(r"[^\w\-]+", "-", "-".join(args.project))) if args.project else ""
+        suffix = project_suffix(args.project)
         base = Path.home() / "session-retro" / ("%s_%s%s" % (start_day.isoformat(), end_day.isoformat(), suffix))
-        # 同一窗口复盘过的目录里有上次的信号和据此写的提案（引用行号），默认不覆盖，另起一个目录；
-        # 用独占创建的占位文件预留目录，两个扫描同时跑也不会选中同一个
-        out, reserved = reserve_out_dir(base)
-        if out != base:
-            sys.stderr.write("%s 里已有上次的扫描结果（或别的扫描正在写），这次写到 %s（要覆盖请用 --out 指定）\n" % (short_path(base), short_path(out)))
-    repo = inside_git_repo(out.parent if not out.exists() else out)
+        check = base.parent
+    # 先查仓库再建目录：拒绝写入时什么都没建，不用回头删
+    repo = inside_git_repo(check if check.exists() else check.parent)
     if repo and not args.allow_in_repo:
-        sys.stderr.write("拒绝写入：%s 在 git 仓库 %s 里，结果可能被误提交。换一个目录，或加 --allow-in-repo。\n" % (out, repo))
-        if reserved:
-            reserved.unlink()
+        sys.stderr.write("拒绝写入：%s 在 git 仓库 %s 里，结果可能被误提交。换一个目录，或加 --allow-in-repo。\n" % (out if args.out else base, repo))
         return 2
+    if not args.out:
+        # 同一窗口复盘过的目录里有上次的信号和据此写的提案（引用行号），默认不覆盖，另起一个目录；
+        # 独占新建目录来预留，两个扫描同时跑也不会选中同一个
+        out = reserve_out_dir(base)
+        if out != base:
+            sys.stderr.write("%s 已存在（上次的扫描结果、别的扫描正在写，或上次扫描没写完），这次写到 %s（要覆盖请用 --out 指定）\n" % (short_path(base), short_path(out)))
+    result = Scanner(args, start, end, zone).run()
+    changed = [short_path(Path(root)) for root in roots if root_identity(root) != identities[root]]
+    if changed:
+        result["coverage"]["roots_changed"] = changed
+    if skipped["absent"]:
+        result["coverage"]["roots_absent"] = [short_path(Path(x)) for x in skipped["absent"]]  # 只说明，不算缺口
+    if skipped["unreadable"]:
+        result["coverage"].setdefault("dirs_unreadable", []).extend(short_path(Path(x)) for x in skipped["unreadable"])
+    if result["coverage"].get("roots_missing") or changed or result["coverage"].get("dirs_unreadable"):
+        # 快照里的目录都存在过：读的时候没了，或扫描途中被删掉又在原路径重建（不是同一个目录了），这次没读全
+        result["coverage_status"] = "partial"
+    out.mkdir(parents=True, exist_ok=True)
     try:
-        result = Scanner(args, start, end, zone).run()
-        out.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(str(out), 0o700)
-        except OSError:
-            pass
-        write_private(out / "signals.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
-        write_private(out / "signals.md", render_markdown(result))
-    finally:
-        if reserved and reserved.exists():
-            reserved.unlink()  # 不管写没写成，都交还占位
+        os.chmod(str(out), 0o700)
+    except OSError:
+        pass
+    write_private(out / "signals.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    write_private(out / "signals.md", render_markdown(result))
+    write_complete_manifest(out, start_day, end_day, scan_filters(args.source, args.project, zone.key, roots, identities),
+                            result["coverage_status"], result["scan_started_at"], result["generated_at"], result["excluded_days"])
     signals = result["signals"]
     sys.stdout.write("已写入 %s\n用户原话 %d 条，拒绝/中断 %d 条，连续失败 %d 组；覆盖状态 %s\n" % (
         short_path(out), len(signals["user_messages"]), len(signals["rejections"]), len(signals["repeated_failures"]), result["coverage_status"]))
@@ -1451,7 +1816,7 @@ def parse_split(paren, item=None):
 def check_proposal(text, shorts):
     """查提案里 S 组的全窗口次数有没有带来源拆分：每组第一次写到全窗口次数的地方要带，带了的要和 signals 一致。
     只认「名字」紧跟次数的写法（中间只许空格、冒号、「共」）；次数和全窗口数不同的（分段次数、写错的总数）不查。"""
-    problems, seen = [], []
+    problems, seen, strict, named = [], [], [], []
     for item in shorts:
         names = [item["text"]] + [v for v in item.get("variants", []) if v != item["text"]]
         alt = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
@@ -1461,33 +1826,168 @@ def check_proposal(text, shorts):
         tail = "(?:共|合计|总共)?\\s*(\\d+)(?:\\s*次%s|(?=\\s*(?:[（(，,、。；;|)）\\]\n]|$)))\\s*([（(][^）)\n]*[）)])?" % edge
         quoted = re.compile("[「“\"『](?:%s)[」”\"』][ \\t：:]{0,2}" % alt + tail)
         bare = re.compile("(?<![\\w\u4e00-\u9fff])(?:%s)[ \\t：:]{0,2}" % alt + tail)  # 「合并 40」这种不加引号的写法
-        hits = sorted(list(quoted.finditer(text)) + list(bare.finditer(text)), key=lambda m: m.start())
+        # 每处写到次数的地方记成（位置、次数、括号），位置取数字处
+        strict.append([(m.start(1), int(m.group(1)), m.group(2)) for m in list(quoted.finditer(text)) + list(bare.finditer(text))])
+        named.append(re.compile("[「“\"『](?:%s)[」”\"』]" % alt))
+    # 隔开写的次数：紧跟写法认过的位置不再分；只有一组认领的归它，几组都认领的只归和它在同一分句（中间没有逗号、顿号）
+    # 的那一组，还分不出来就谁也不归，宁可少查也不错报
+    taken = set(h[0] for hits in strict for h in hits)
+    claims = {}
+    for index, item in enumerate(shorts):
+        for pos, count, paren, same_clause in loose_counts(text, named[index], item["count"], taken):
+            claims.setdefault(pos, []).append((same_clause, index, (pos, count, paren)))
+    loose = [[] for _ in shorts]
+    for cands in claims.values():
+        near = [c for c in cands if c[0]]
+        winners = near if near else cands
+        if len(winners) == 1:
+            loose[winners[0][1]].append(winners[0][2])
+    for index, item in enumerate(shorts):
+        hits = sorted(strict[index] + loose[index])
         if not hits:
             continue
         seen.append(item["id"])
-        full = [m for m in hits if int(m.group(1)) == item["count"]]
+        full = [h for h in hits if h[1] == item["count"]]
         canon = "「%s」%d 次（%s）" % (item["text"], item["count"], "、".join("%s %d" % (k, v) for k, v in item["channels"].items()))
-        line_of = lambda m: text.count("\n", 0, m.start()) + 1
+        line_of = lambda pos: text.count("\n", 0, pos) + 1
         if not full:
             continue  # 只提到、没写全窗口次数（比如只写分段次数），不强求
         first = full[0]
-        if parse_split(first.group(2), item) == (None, None):  # 「（20 次等于推荐）」这种括号不算拆分
-            problems.append({"id": item["id"], "line": line_of(first), "problem": "第一次写全窗口次数没带来源拆分", "expected": canon})
-        for m in full:
-            got, problem = parse_split(m.group(2), item)
+        if parse_split(first[2], item) == (None, None):  # 「（20 次等于推荐）」这种括号不算拆分
+            problems.append({"id": item["id"], "line": line_of(first[0]), "problem": "第一次写全窗口次数没带来源拆分", "expected": canon})
+        for pos, _, paren in full:
+            got, problem = parse_split(paren, item)
             if problem:
-                problems.append({"id": item["id"], "line": line_of(m), "problem": problem, "expected": canon})
+                problems.append({"id": item["id"], "line": line_of(pos), "problem": problem, "expected": canon})
             elif got is not None and got != item["channels"]:
-                problems.append({"id": item["id"], "line": line_of(m), "problem": "来源拆分和 signals 对不上：%s" % m.group(2), "expected": canon})
+                problems.append({"id": item["id"], "line": line_of(pos), "problem": "来源拆分和 signals 对不上：%s" % paren, "expected": canon})
     return seen, problems
+
+
+LOOSE_SPAN = 25  # 名字和次数隔开写时，两者之间最多隔几个字
+SENTENCE_ENDS = "。！？；;!?\n"
+# 句子边界只在这里定义一次：上面这些字符，加上后面跟空白或在行尾的英文句点。「a.md」里的点、常见英文缩写
+# （e.g.、i.e.、etc.、vs.、U.S.、p.m. 等，不分大小写，前面可以紧贴汉字）末尾的点不算。
+# 缩写正好在句末时：中文行文句末用「。」「；」或换行，这些照样是边界（「…etc.。」）；缩写后面什么标点都没有、直接接
+# 下一句的，并成一句，宁可让隔开写的次数多看几个字（最多 LOOSE_SPAN），不把缩写里的点当句尾拆错
+ABBREVIATIONS = ("e.g", "i.e", "etc", "vs", "cf", "mr", "mrs", "ms", "dr", "no", "prof", "jr", "sr", "st",
+                 "u.s", "u.k", "a.m", "p.m", "approx", "fig", "inc", "ltd")
+SENTENCE_BREAK = re.compile("[%s]|%s\\.(?=\\s|$)" % (
+    re.escape(SENTENCE_ENDS), "".join("(?<!(?<![A-Za-z])(?i:%s))" % re.escape(a) for a in ABBREVIATIONS)))
+CLAUSE_ENDS = "，,、"
+QUOTES = "「」“”『』\""  # 和 check_proposal 里名字两边认的引号一致：不跨过别的带引号的名字
+# S / L 编号：前后不能是英文字母、数字、下划线，可以紧贴汉字（「编号S1」「S3次」），不用 \b（汉字也算单词字符）
+_GROUP_ID = "(?<![A-Za-z0-9_])%s\\d+(?![A-Za-z0-9_])"
+S_ID, L_ID, ANY_ID = (re.compile(_GROUP_ID % x) for x in ("S", "L", "[SL]"))
+
+
+def loose_counts(text, quoted_name, count, taken):
+    """对话回复常把名字和次数隔开写：「你回「合并」放行，共 40 次」「40 次替 AI 回「合并」」。
+    在同一句里（不跨句号、分号、换行，也不跨别的带引号的名字）找「N 次」，只收 N 等于这一组全窗口次数的；写在名字前面的
+    次数还要和名字在同一分句（不跨逗号、顿号）。「等于按钮 / 等于推荐 N 次」是统计说明，「N 次以上」「N 次/周」是别的计量，
+    都不算。taken 是所有组紧跟写法已经认过的数字位置。
+    返回 [(位置, 次数, 括号, 是否和名字在同一分句)]，一个位置只出一条（同一分句的那次名字优先）。"""
+    number = re.compile("(?:共|合计|总共)?\\s*(\\d+)\\s*次(?!以上|以下|左右|多|/|每)\\s*([（(][^）)\n]*[）)])?")
+    found = {}
+    for m in quoted_name.finditer(text):
+        floor = max(m.start() - LOOSE_SPAN, 0)
+        sentence_lo = max([b.end() for b in SENTENCE_BREAK.finditer(text, floor, m.start())] or [0])
+        quote_lo = max(text.rfind(c, 0, m.start()) + 1 for c in QUOTES)
+        clause_lo = max(text.rfind(c, 0, m.start()) + 1 for c in CLAUSE_ENDS)
+        lo = max(floor, sentence_lo, quote_lo, clause_lo)
+        ahead = SENTENCE_BREAK.search(text, m.end())
+        hi_cands = [text.find(c, m.end()) for c in QUOTES] + [ahead.start() if ahead else -1]
+        hi = min([m.end() + LOOSE_SPAN] + [x for x in hi_cands if x != -1])
+        for side, span in enumerate(((lo, m.start()), (m.end(), hi))):
+            for n in number.finditer(text, *span):
+                pos = n.start(1)
+                if pos in taken or int(n.group(1)) != count or "等于" in text[max(pos - 8, 0):pos]:
+                    continue
+                if n.start(1) > 0 and text[n.start(1) - 1].isdigit():
+                    continue
+                if re.search("[」”\"』][ \\t：:]{0,2}(?:共|合计|总共)?\\s*$", text[max(pos - 12, 0):pos]):
+                    continue  # 紧跟在别的引号名字后面，是那一组的次数
+                same_clause = not side or not any(c in text[m.end():n.start(1)] for c in CLAUSE_ENDS)
+                if pos not in found or (same_clause and not found[pos][3]):
+                    found[pos] = (pos, count, n.group(2), same_clause)
+    return list(found.values())
 
 
 D_FIELDS = ("重复信号", "常浩在替 AI 做什么", "建议做法", "落点", "怎么量")
 D_HEADING = re.compile(r"(?m)^#{2,4}\s*(D\d+)\b")
 
 
-def check_d_items(text):
-    """D 类每条要有五项；重复信号要列 S / L 编号，有 S 组的，等于按钮、等于推荐都要写出次数（为 0 也写）。"""
+def check_total(signal, shorts):
+    """合组的「合计 N 次，其中等于按钮 X、等于推荐 Y」要等于它那一段列出的各 S 组相加，三个数都要写。
+    一条里可以分几段小计，按出现顺序分段，一个编号只能算进一段：
+    - 合计前面（上一段用完之后）写了编号的，加这些编号；这一段用到它这一句结束，这一句没结束就到了下一个合计的
+      （「…等于推荐 82，S21、S27 合计 11 次」），用到它的等于推荐为止，后面的编号归下一个合计；
+    - 前面没写的（「2 组合计 9 次」后面冒号接着列或分行列），加它的等于推荐之后的编号，到下一个合计为止；下一个
+      合计所在那一句（从它前面最近的句子边界算起，见 SENTENCE_BREAK）里写了编号的，那一句归下一个合计。
+    每个合计的等于按钮、等于推荐只在它自己这一句里、下一个合计之前找，不借后面合计的数；编号写在后面的，只找到
+    第一个编号为止，不借子项自己的数。编号（S_ID、L_ID）可以紧贴汉字。
+    段里混有 L 组（没有按钮数据）或 signals 里没有的编号的，报「核不了，拆开写」；只有 L 组的段不核。
+    返回 [(问题说明, 应写成)]。"""
+    by_id = dict((item["id"], item) for item in shorts)
+    totals = list(re.finditer(r"合计\s*(\d+)\s*次?", signal))
+    labels = ("合计", "等于按钮", "等于推荐")
+    has_ids = lambda text: ANY_ID.search(text)
+    problems, start, consumed = [], 0, set()
+    for i, total in enumerate(totals):
+        nxt = totals[i + 1].start() if i + 1 < len(totals) else len(signal)
+        stop = SENTENCE_BREAK.search(signal, total.end(), nxt)
+        end = stop.start() if stop else nxt
+        segment = signal[start:total.start()]
+        before = bool(has_ids(segment))
+        # 等于按钮、等于推荐只在合计之后、这一句里、下一个合计之前找；编号写在后面的，再截在第一个编号之前，
+        # 不借后面子项自己的数
+        first_id = None if before else ANY_ID.search(signal, total.end(), end)
+        window = signal[total.end():first_id.start() if first_id else end]
+        found = [re.search(r"%s\s*[:：]?\s*(\d+)|(\d+)\s*次?\s*%s" % (label, label), window) for label in labels[1:]]
+        label_end = total.end() + max([m.end() for m in found if m] or [0])
+        bounds = [m.end() for m in SENTENCE_BREAK.finditer(signal, label_end, nxt)]
+        if before:
+            # 下一段从这一句结束处起；这一句没结束就到了下一个合计（逗号连写），从这一段的等于推荐之后起，
+            # 紧跟在等于推荐后面的括注（「等于推荐 82（S7 等于按钮 0）」）是这一段的说明，一并算这一段的
+            note = re.match(r"\s*[（(][^）)\n]*[）)]", signal[label_end:nxt])
+            start = max(start, bounds[0] if bounds else label_end + (note.end() if note else 0))
+        else:
+            # 编号写在后面（冒号接在同一句，或分行列）：用到下一个合计为止；下一个合计那一句里写了编号的，那一句归它
+            cut = len(signal)
+            if i + 1 < len(totals):
+                cut = bounds[-1] if bounds and has_ids(signal[bounds[-1]:nxt]) else nxt
+            segment, start = signal[label_end:cut], max(start, cut)
+        ids = list(dict.fromkeys(m.group() for m in S_ID.finditer(segment)))
+        if not ids:
+            continue
+        unknown = [x for x in ids if x not in by_id]
+        mixed = list(dict.fromkeys(m.group() for m in L_ID.finditer(segment)))
+        repeated = [x for x in ids if x in consumed]
+        consumed.update(ids)
+        if mixed or unknown:
+            why = "混有 L 组 %s（没有按钮数据）" % "、".join(mixed) if mixed else "signals 里没有 %s" % "、".join(unknown)
+            problems.append(("合计 %d 次这一段%s，核不了" % (int(total.group(1)), why),
+                             "S 组单独合计并写等于按钮、等于推荐；L 组单独写条数和会话数；编号照 signals 抄"))
+            continue
+        if repeated:
+            problems.append(("%s 在前面的合计里已经算过，一个编号只能算进一段合计" % "、".join(repeated),
+                             "每段合计只列自己的编号，不重复"))
+            continue
+        want = [sum(by_id[x][k] for x in ids) for k in ("count", "equal_button", "equal_recommended")]
+        got = [int(total.group(1))] + [int(m.group(1) or m.group(2)) if m else None for m in found]
+        wrong = ["%s写 %d、相加是 %d" % (labels[k], got[k], want[k]) for k in range(3) if got[k] is not None and got[k] != want[k]]
+        lack = [labels[k] for k in (1, 2) if got[k] is None]
+        if lack:
+            wrong.append("合计 %d 次后面没写%s几次" % (got[0], "、".join(lack)))
+        if wrong:
+            problems.append(("合组的数加不出来或没写全（按 %s 相加）：%s" % ("、".join(ids), "；".join(wrong)),
+                             "合计 %d 次，其中等于按钮 %d、等于推荐 %d" % tuple(want)))
+    return problems
+
+
+def check_d_items(text, shorts=()):
+    """D 类每条要有五项；重复信号要列 S / L 编号，有 S 组的，等于按钮、等于推荐都要写出次数（为 0 也写）；
+    合组的合计要能由列出的各组相加核对。"""
     problems = []
     heads = list(D_HEADING.finditer(text))
     for m in heads:
@@ -1507,16 +2007,18 @@ def check_d_items(text):
         signal = fields.get("重复信号")
         if signal is None:
             continue
-        if not re.search(r"\b[SL]\d+", signal):
+        if not ANY_ID.search(signal):
             problems.append({"id": m.group(1), "line": line, "problem": "重复信号没列 S / L 编号",
                              "expected": "列出涉及的每个 S / L 编号"})
-        elif re.search(r"\bS\d+", signal):
+        elif S_ID.search(signal):
             # 等于按钮、等于推荐后面（或前面）要有数字，为 0 也写
             lack = [x for x in ("等于按钮", "等于推荐")
                     if not re.search(r"%s\s*[:：]?\s*\d+|\d+\s*次?\s*%s" % (x, x), signal)]
             if lack:
                 problems.append({"id": m.group(1), "line": line, "problem": "重复信号没写「%s」几次" % "」「".join(lack),
                                  "expected": "重复信号里写等于按钮几次、等于推荐几次，为 0 也写"})
+            for problem, expected in check_total(signal, shorts):
+                problems.append({"id": m.group(1), "line": line, "problem": problem, "expected": expected})
     return problems
 
 
@@ -1530,7 +2032,7 @@ def cmd_check(args):
         sys.stderr.write("读不了提案或 signals.json：%s\n" % error)
         return 2
     seen, problems = check_proposal(text, shorts)
-    problems += check_d_items(text)
+    problems += check_d_items(text, shorts)
     lines = ["提到的 S 组：%s" % ("、".join(seen) or "无")]
     for item in problems:
         lines.append("- 第 %d 行 %s：%s。应写成：%s" % (item["line"], item["id"], item["problem"], item["expected"]))
@@ -1550,6 +2052,9 @@ def build_parser():
     scan.add_argument("--days", type=int, default=7, help="最近几天（含今天），默认 7")
     scan.add_argument("--start", help="开始日期 YYYY-MM-DD（含），与 --days 二选一")
     scan.add_argument("--end", help="结束日期 YYYY-MM-DD（不含），默认明天")
+    scan.add_argument("--since-last", action="store_true",
+                      help="从上次有效复盘以来：取 ~/session-retro/ 下最近一个有完整结果的输出目录的结束日；"
+                           "上次有缺口就从它的开始日重扫；没有或超过 30 天用最近 7 天。与 --start 同时给时以 --start 为准")
     scan.add_argument("--timezone", default="Asia/Shanghai", help="IANA 时区，默认 Asia/Shanghai")
     scan.add_argument("--source", choices=("all", "claude", "codex"), default="all")
     scan.add_argument("--project", action="append", help="只看工作目录包含这段文字的会话，可重复，不区分大小写")
@@ -1582,7 +2087,7 @@ def build_parser():
     add_rule_args(match)
     match.set_defaults(func=cmd_match)
 
-    check = sub.add_parser("check", help="查提案：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有")
+    check = sub.add_parser("check", help="查提案或对话回复草稿：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有、合组合计能不能由列出的各组相加得到")
     check.add_argument("proposal", help="提案.md 路径")
     check.add_argument("--signals", help="signals.json 路径，默认和提案同目录")
     check.set_defaults(func=cmd_check)
@@ -1601,8 +2106,7 @@ def main(argv=None):
             return 2
         if args.start:
             args.days = None
-        args.claude_root = args.claude_root or [str(Path.home() / ".claude" / "projects")]
-        args.codex_root = args.codex_root or [str(Path.home() / ".codex" / "sessions"), str(Path.home() / ".codex" / "archived_sessions")]
+        args.claude_root, args.codex_root = default_roots(args)
     return args.func(args)
 
 

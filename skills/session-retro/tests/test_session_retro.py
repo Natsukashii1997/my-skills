@@ -5,9 +5,11 @@
 """
 
 import argparse
+import collections
 import contextlib
 import io
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -15,7 +17,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -223,6 +225,14 @@ class ScanTests(FixtureCase):
         self.assertEqual(self.user_texts(result), ["重来，表头要用中文"])
         _, result, _ = self.scan("--source", "codex", "--exclude-session", "019a0000-0000-7000-8000-00000000c0de", name="codex")
         self.assertEqual(self.user_texts(result), ["重来，按我给的表格格式输出"])
+        # 第 6 轮审查 MS182-P1-05：被排除的会话在窗口里有消息的日子记下来，这几天不算盖住
+        self.assertTrue(result["excluded_days"])
+        manifest = json.loads((self.tmp / "codex" / sr.COMPLETE_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(manifest["excluded_days"], result["excluded_days"])
+        self.assertEqual(manifest["generated_at"], result["generated_at"])
+        self.assertEqual(manifest["scan_started_at"], result["scan_started_at"])
+        self.assertLessEqual(result["scan_started_at"], result["generated_at"])
+        self.assertEqual(manifest["filters"]["timezone"], "Asia/Shanghai")
 
     def test_existing_rules_are_flagged(self):
         _, result, markdown = self.scan()
@@ -256,16 +266,40 @@ class ScanTests(FixtureCase):
             _, _, err = run_cli(argv)
             self.assertEqual(first.read_text(encoding="utf-8"), "上次的结果")
             self.assertTrue((home / "session-retro" / "2026-10-30_2026-11-01-2" / "signals.json").exists())
-            self.assertIn("已有上次的扫描结果", err)
-            # 别的扫描正占着 -3（占位文件还在），这次跳到 -4；写完交还占位
+            self.assertIn("已存在", err)
+            # 别的扫描正占着 -3（目录已建、还没写结果），这次跳到 -4，不碰 -3
             busy = home / "session-retro" / "2026-10-30_2026-11-01-3"
             busy.mkdir()
-            (busy / sr.RESERVE_MARK).write_text("", encoding="utf-8")
             run_cli(argv)
-            self.assertFalse((busy / "signals.json").exists())
+            self.assertEqual(list(busy.iterdir()), [])
             fourth = home / "session-retro" / "2026-10-30_2026-11-01-4"
             self.assertTrue((fourth / "signals.json").exists())
-            self.assertFalse((fourth / sr.RESERVE_MARK).exists())
+            self.assertEqual(sorted(p.name for p in fourth.iterdir()), ["complete.json", "signals.json", "signals.md"])
+        finally:
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
+
+    def test_reserve_out_dir_is_exclusive(self):
+        # 两个扫描同时预留同一个窗口：建目录是原子的，各拿到不同的目录
+        base = self.tmp / "retro" / "2026-10-30_2026-11-01"
+        first = sr.reserve_out_dir(base)
+        second = sr.reserve_out_dir(base)
+        self.assertEqual(first, base)
+        self.assertEqual(second.name, "2026-10-30_2026-11-01-2")
+
+    def test_refuses_default_out_inside_git_repo_without_creating_dirs(self):
+        home = self.tmp / "repohome"
+        (home / ".git").mkdir(parents=True)
+        old_home = os.environ.get("HOME")
+        os.environ["HOME"] = str(home)
+        try:
+            argv = ["scan"] + WINDOW + ["--claude-root", self.claude_root, "--codex-root", self.codex_root, "--no-default-rules"]
+            code, _, err = run_cli(argv)
+            self.assertEqual(code, 2)
+            self.assertIn("拒绝写入", err)
+            self.assertFalse((home / "session-retro").exists())
         finally:
             if old_home is None:
                 os.environ.pop("HOME", None)
@@ -276,6 +310,729 @@ class ScanTests(FixtureCase):
         self.scan(name="perm")
         mode = os.stat(str(self.tmp / "perm" / "signals.json")).st_mode & 0o777
         self.assertEqual(mode, 0o600)
+
+
+class SinceLastTests(unittest.TestCase):
+    """「上次复盘以来」只认写完了的结果，按覆盖区间找缺口（my-skills#182 第 3、5 轮审查 MS182-P1-05、P1-07、P2-09）。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.today = sr.date(2026, 12, 2)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def make(self, name, status="complete_for_found_files", md=True, manifest=True, projects=(), window=None,
+             started=None, generated=None, excluded=(), timezone="Asia/Shanghai", roots=()):
+        """照扫描的写法造一个输出目录：两份结果，最后写完整性清单。默认在窗口结束后才开始扫描（每天都过完了）。"""
+        out = self.root / name
+        out.mkdir()
+        days = re.search(r"(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})", name).groups()
+        start_day, end_day = window or [sr.date.fromisoformat(part) for part in days]
+        if status is not None:
+            (out / "signals.json").write_text(json.dumps({"coverage_status": status, "name": name}), encoding="utf-8")
+        if md:
+            (out / "signals.md").write_text("# signals %s\n" % name, encoding="utf-8")
+        if manifest:
+            started = started or "%sT00:30:00+08:00" % end_day.isoformat()
+            sr.write_complete_manifest(out, start_day, end_day, sr.scan_filters("all", list(projects), timezone, roots),
+                                       status, started, generated or started, list(excluded))
+        return out
+
+    def start(self, suffix="", projects=(), timezone="Asia/Shanghai", roots=()):
+        return sr.since_last_start(self.root, suffix, self.today, sr.scan_filters("all", list(projects), timezone, roots))
+
+    # 第 6 轮审查 MS182-P1-05：日期区间被盖住，不等于那天的数据都扫到了
+    def test_day_still_running_when_a_complete_retro_was_generated_is_not_covered(self):
+        self.make("2026-11-21_2026-11-29", started="2026-11-28T15:00:00+08:00")
+        start, reason = self.start()
+        self.assertEqual(start, sr.date(2026, 11, 28))
+        self.assertIn("还没过完", reason)
+
+    def test_old_complete_then_later_partial_while_files_kept_growing(self):
+        # 完整复盘在 11-27 白天生成：11-27 当天后来追加的消息它没看到，后来的 partial 也没补上
+        self.make("2026-11-21_2026-11-28", started="2026-11-27T10:00:00+08:00")
+        self.make("2026-11-24_2026-12-01", status="partial", started="2026-12-01T09:00:00+08:00")
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 27))
+
+    def test_scan_that_crossed_midnight_does_not_cover_the_day_it_started_on(self):
+        # 第 7 轮审查 MS182-P1-05：11-27 23:50 开始读、11-28 00:05 写完。开始读之后 11-27 还可能追加消息，
+        # 生成时间已经是 11-28，但 11-27 不能算盖住
+        self.make("2026-11-21_2026-11-28", started="2026-11-27T23:50:00+08:00", generated="2026-11-28T00:05:00+08:00")
+        start, reason = self.start()
+        self.assertEqual(start, sr.date(2026, 11, 27))
+        self.assertIn("开始扫描时这天还没过完", reason)
+
+    def test_days_with_excluded_sessions_are_not_covered(self):
+        self.make("2026-11-21_2026-11-28", excluded=["2026-11-24"])
+        start, reason = self.start()
+        self.assertEqual(start, sr.date(2026, 11, 24))
+        self.assertIn("排除", reason)
+
+    def test_source_root_that_appeared_since_breaks_the_chain(self):
+        self.make("2026-11-21_2026-11-28", roots=["/x/claude"])
+        self.assertEqual(self.start(roots=["/x/claude"])[0], sr.date(2026, 11, 28))
+        start, reason = self.start(roots=["/x/claude", "/x/codex"])
+        self.assertEqual(start, sr.date(2026, 11, 26))
+        self.assertIn("来源目录", reason)
+
+    def test_timezone_must_match(self):
+        self.make("2026-11-21_2026-11-28")
+        start, reason = self.start(timezone="UTC")
+        self.assertEqual(start, sr.date(2026, 11, 26))
+        self.assertIn("时区", reason)
+
+    def test_malformed_manifest_is_skipped_not_fatal(self):
+        # 第 6 轮审查 MS182-P2-12：合法 JSON、结构不对的清单跳过，不让 --since-last 整体退出
+        self.make("2026-11-21_2026-11-28")
+        for number, broken in enumerate(({"files": []}, {"window": []}, {"scan_started_at": 5}, {"scan_started_at": None}, {"excluded_days": "x"}, []), 2):
+            out = self.make("2026-11-28_2026-12-01-%d" % number)
+            manifest = json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8"))
+            if isinstance(broken, dict):
+                manifest.update(broken)
+            else:
+                manifest = broken
+            (out / sr.COMPLETE_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 28))
+
+    def test_no_previous_retro_uses_last_seven_days(self):
+        start, reason = self.start()
+        self.assertEqual(start, sr.date(2026, 11, 26))
+        self.assertIn("没有找到", reason)
+
+    def test_failed_scan_leftovers_do_not_advance_window(self):
+        self.make("2026-11-21_2026-11-28")
+        (self.root / "2026-11-28_2026-12-01").mkdir()  # 扫描中途失败留下的空目录
+        self.make("2026-11-28_2026-12-01-2", md=False, manifest=False)  # 写了一半：只有 signals.json
+        self.make("2026-11-28_2026-12-01-3", status=None, manifest=False)  # 只有 signals.md
+        self.make("2026-11-28_2026-12-01-4", manifest=False)  # 两份都在，但清单没写上
+        start, reason = self.start()
+        self.assertEqual(start, sr.date(2026, 11, 28))
+        self.assertIn("2026-11-21_2026-11-28", reason)
+
+    def test_results_that_do_not_match_the_manifest_do_not_count(self):
+        self.make("2026-11-21_2026-11-28")
+        empty_md = self.make("2026-11-28_2026-12-01")
+        (empty_md / "signals.md").write_text("", encoding="utf-8")  # JSON 完整、Markdown 为空
+        cut_md = self.make("2026-11-28_2026-12-01-2")
+        (cut_md / "signals.md").write_text("# sig", encoding="utf-8")  # Markdown 只写了一部分
+        mixed = self.make("2026-11-28_2026-12-01-3")
+        (mixed / "signals.json").write_text(json.dumps({"coverage_status": "partial"}), encoding="utf-8")  # 新 JSON + 旧 Markdown
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 28))
+
+    def test_interrupted_scan_into_existing_out_dir_does_not_advance(self):
+        # 用 --out 覆盖一个原来有效的目录，写 Markdown 时中断：旧清单还在，但摘要对不上，不再算数
+        self.make("2026-11-21_2026-11-28")
+        out = self.make("2026-11-28_2026-12-01")
+        real_write = sr.write_private
+
+        def failing(path, text):
+            if Path(path).name == "signals.md":
+                raise OSError("disk full")
+            real_write(path, text)
+
+        args = sr.build_parser().parse_args(
+            ["scan", "--start", "2026-11-28", "--end", "2026-12-01", "--out", str(out), "--allow-in-repo",
+             "--claude-root", str(self.root / "none"), "--codex-root", str(self.root / "none"), "--no-default-rules"])
+        with unittest.mock.patch.object(sr, "write_private", failing), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(OSError):
+                sr.cmd_scan(args)
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 28))
+        self.assertNotIn("disk", (out / "signals.md").read_text(encoding="utf-8"))  # 旧 Markdown 没被写成半份
+
+    def test_numbered_rerun_with_full_results_counts(self):
+        self.make("2026-11-21_2026-11-28")
+        self.make("2026-11-28_2026-12-01-2")
+        self.assertEqual(self.start()[0], sr.date(2026, 12, 1))
+
+    def test_partial_coverage_rescans_from_its_start(self):
+        self.make("2026-11-21_2026-11-28", status="partial")
+        start, reason = self.start()
+        self.assertEqual(start, sr.date(2026, 11, 21))
+        self.assertIn("缺口", reason)
+
+    def test_later_complete_retro_does_not_hide_an_uncovered_partial(self):
+        # 同一结束日：后一次完整复盘开始得更晚，11-21 到 11-27 仍没盖住
+        self.make("2026-11-21_2026-12-01", status="partial")
+        self.make("2026-11-28_2026-12-01")
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 21))
+
+    def test_partial_before_a_later_complete_retro_with_another_end_day(self):
+        self.make("2026-11-21_2026-11-28", status="partial")
+        self.make("2026-11-28_2026-12-01")
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 21))
+
+    def test_partial_fully_covered_by_a_complete_retro_is_closed(self):
+        self.make("2026-11-21_2026-11-25", status="partial")
+        self.make("2026-11-20_2026-12-01")
+        self.assertEqual(self.start()[0], sr.date(2026, 12, 1))
+        self.make("2026-11-28_2026-12-01-2", status="partial")  # 同一结束日、开始更晚的 partial 也被盖住
+        self.assertEqual(self.start()[0], sr.date(2026, 12, 1))
+
+    def test_only_the_uncovered_part_of_a_partial_is_rescanned(self):
+        self.make("2026-11-21_2026-11-28")
+        self.make("2026-11-24_2026-12-01", status="partial")
+        start, reason = self.start()
+        self.assertEqual(start, sr.date(2026, 11, 28))
+        self.assertIn("2026-11-24_2026-12-01", reason)
+
+    def test_older_than_thirty_days_falls_back(self):
+        self.make("2026-10-01_2026-10-08")
+        start, reason = self.start()
+        self.assertEqual(start, sr.date(2026, 11, 26))
+        self.assertIn("30 天", reason)
+
+    def test_retro_that_ran_today_resumes_today(self):
+        self.make("2026-11-26_2026-12-03")  # 结束日是不含的明天
+        self.assertEqual(self.start()[0], self.today)
+
+    def test_project_retros_are_kept_apart(self):
+        self.make("2026-11-21_2026-11-28")
+        self.make("2026-11-25_2026-11-30_招生", projects=("招生",))
+        self.make("baseline-2026-11-13_2026-11-30")
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 28))
+        self.assertEqual(self.start("_招生", ("招生",))[0], sr.date(2026, 11, 30))
+
+    def test_projects_with_the_same_suffix_are_kept_apart(self):
+        # --project "team/a" 和 --project "team-a" 目录后缀都是 _team-a，靠清单里的原始筛选条件分开
+        self.assertEqual(sr.project_suffix(["team/a"]), sr.project_suffix(["team-a"]))
+        self.make("2026-11-25_2026-11-30_team-a", projects=("team/a",))
+        self.assertEqual(self.start("_team-a", ("team-a",))[0], sr.date(2026, 11, 26))
+        self.assertEqual(self.start("_team-a", ("team/a",))[0], sr.date(2026, 11, 30))
+
+    def test_source_filter_must_match(self):
+        out = self.root / "2026-11-25_2026-11-30"
+        out.mkdir()
+        (out / "signals.json").write_text("{}", encoding="utf-8")
+        (out / "signals.md").write_text("x", encoding="utf-8")
+        sr.write_complete_manifest(out, sr.date(2026, 11, 25), sr.date(2026, 11, 30),
+                                   sr.scan_filters("claude", [], "Asia/Shanghai", ()), "complete_for_found_files",
+                                   "2026-11-30T01:00:00+08:00", "2026-11-30T01:00:00+08:00", [])
+        self.assertEqual(self.start()[0], sr.date(2026, 11, 26))
+
+    def test_cli_scan_writes_manifest_and_since_last_resumes_from_it(self):
+        home = self.root / "home"
+        (home / "session-retro").mkdir(parents=True)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(self.root / "none"), "--codex-root", str(self.root / "none"), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            sr.cmd_scan(sr.build_parser().parse_args(argv))
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["complete.json", "signals.json", "signals.md"])
+        args = sr.build_parser().parse_args(["scan", "--since-last", "--timezone", "Asia/Shanghai"])
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                unittest.mock.patch.object(sr, "datetime") as fake_dt, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            fake_dt.now.return_value = datetime(2026, 11, 2, 9, 0)
+            fake_dt.combine = datetime.combine
+            fake_dt.fromisoformat = datetime.fromisoformat
+            _, _, start_day, _ = sr.resolve_window(args, sr.ZoneInfo("Asia/Shanghai"), [])
+        self.assertEqual(start_day, sr.date(2026, 10, 30))
+        self.assertIn("窗口：从上次复盘", err.getvalue())
+        explicit = sr.build_parser().parse_args(
+            ["scan", "--since-last", "--start", "2026-10-01", "--end", "2026-10-02", "--timezone", "Asia/Shanghai"])
+        self.assertEqual(sr.resolve_window(explicit, sr.ZoneInfo("Asia/Shanghai"), [])[2], sr.date(2026, 10, 1))
+
+    # my-skills#191 第 4 轮 MS191-P1-04：上次扫描读完、写结果时来源目录被换掉（路径不变），清单里记的是快照时那个目录的
+    # 身份；下次 --since-last 现在这个目录的身份对不上，不能接着它往后扫
+    def test_since_last_does_not_resume_from_a_retro_whose_root_was_replaced(self):
+        home, claude = self.root / "home", self.root / "claude"
+        (home / "session-retro").mkdir(parents=True)
+        claude.mkdir()
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai", "--source", "claude",
+                "--claude-root", str(claude), "--no-default-rules"]
+        real_write, swapped = sr.write_private, []
+        def write_private(path, text):
+            if Path(path).name == "signals.md" and not swapped:  # 结尾核对已过，写结果文件的途中
+                swapped.append(True)
+                claude.rename(self.root / "claude-old")
+                claude.mkdir()
+            return real_write(path, text)
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                unittest.mock.patch.object(sr, "write_private", write_private), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(sr.cmd_scan(sr.build_parser().parse_args(argv)), 0)
+        self.assertTrue(swapped)
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        manifest = json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(manifest["coverage_status"], "complete_for_found_files")
+        args = sr.build_parser().parse_args(["scan", "--since-last", "--timezone", "Asia/Shanghai", "--source", "claude",
+                                             "--claude-root", str(claude)])
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                unittest.mock.patch.object(sr, "datetime") as fake_dt, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            fake_dt.now.return_value = datetime(2026, 11, 2, 9, 0)
+            fake_dt.combine = datetime.combine
+            fake_dt.fromisoformat = datetime.fromisoformat
+            _, _, start_day, _ = sr.resolve_window(args, sr.ZoneInfo("Asia/Shanghai"), [str(claude.resolve())])
+        self.assertIn("不能接上", err.getvalue())
+        self.assertEqual(start_day, sr.date(2026, 10, 27))  # 最近 7 天，不是从上次的结束日 10-30 接上
+
+    # 第 8 轮审查 MS182-P1-05：窗口接续、实际读取、完整性清单要用同一份来源目录快照
+    def scan_with_hook(self, hook_on):
+        """claude 目录一开始就有，codex 目录在 hook_on 指定的时刻才出现（里面有一份窗口内的会话）。"""
+        home, claude, codex = self.root / "home", self.root / "claude", self.root / "codex"
+        claude.mkdir()
+        (home / "session-retro").mkdir(parents=True)
+
+        def appear():
+            (codex / "2026" / "10" / "29").mkdir(parents=True)
+            (codex / "2026" / "10" / "29" / "rollout-2026-10-29T10-00-00-x.jsonl").write_text("{}\n", encoding="utf-8")
+
+        original = getattr(sr, hook_on) if hook_on != "Scanner.run" else sr.Scanner.run
+        def hooked(*a, **k):
+            if hook_on == "discover":
+                found = original(*a, **k)  # 扫描已经在读文件，这时目录才出现
+                appear()
+                return found
+            appear()
+            return original(*a, **k)
+        target = (sr.Scanner, "run") if hook_on == "Scanner.run" else (sr, hook_on)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(claude), "--codex-root", str(codex), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), unittest.mock.patch.object(*target, hooked), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            sr.cmd_scan(sr.build_parser().parse_args(argv))
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        return out, json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8")), \
+            json.loads((out / "signals.json").read_text(encoding="utf-8")), str(claude.resolve()), str(codex.resolve())
+
+    def test_root_that_appears_after_the_snapshot_is_neither_read_nor_claimed(self):
+        for hook_on in ("resolve_window", "Scanner.run", "discover"):  # 定完窗口后、开始扫描前、扫描途中
+            with self.subTest(hook_on=hook_on):
+                self.setUp()
+                try:
+                    out, manifest, result, claude, codex = self.scan_with_hook(hook_on)
+                    self.assertEqual(manifest["filters"]["roots"], [claude])
+                    self.assertEqual(result["coverage"].get("files_found", 0), 0)  # 新目录里的会话这次没读
+                    self.assertEqual(manifest["coverage_status"], "complete_for_found_files")
+                    # 下一次扫描看到两个目录，身份和这份清单对不上，不能接着它往后扫
+                    retros, mismatched = sr.find_retros(out.parent, "", sr.scan_filters("all", [], "Asia/Shanghai", [claude, codex]))
+                    self.assertEqual((retros, mismatched), ([], 1))
+                    self.assertEqual(len(sr.find_retros(out.parent, "", sr.scan_filters("all", [], "Asia/Shanghai", [claude]))[0]), 1)
+                finally:
+                    self.tearDown()
+
+    # 第 9 轮审查 MS182-P1-05：目录树遍历里的错（子目录途中被删、没权限）和根目录途中被换掉，都要算缺口
+    def scan_trees(self, patches=()):
+        home, claude, codex = self.root / "home", self.root / "claude", self.root / "codex"
+        (home / "session-retro").mkdir(parents=True)
+        (claude / "proj").mkdir(parents=True)
+        (claude / "proj" / "a.jsonl").write_text("", encoding="utf-8")
+        for day in ("28", "29"):
+            folder = codex / "2026" / "10" / day
+            folder.mkdir(parents=True)
+            (folder / ("rollout-2026-10-%sT10-00-00-x.jsonl" % day)).write_text("", encoding="utf-8")
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(claude), "--codex-root", str(codex), "--no-default-rules"]
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(unittest.mock.patch.object(sr.Path, "home", return_value=home))
+            for target, name, value in patches:
+                stack.enter_context(unittest.mock.patch.object(target, name, value))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            code = sr.cmd_scan(sr.build_parser().parse_args(argv))
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        return (code, json.loads((out / "signals.json").read_text(encoding="utf-8")),
+                json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8")), (out / "signals.md").read_text(encoding="utf-8"))
+
+    def test_codex_subdir_removed_while_walking_makes_scan_partial(self):
+        real_list = sr._list_dir
+        def list_dir(path, coverage, *a, **k):
+            listed = real_list(path, coverage, *a, **k)
+            if Path(path).name == "10" and listed and "29" in listed[0]:
+                shutil.rmtree(str(Path(path) / "29"))  # 上一层已经列出 29，还没进去
+            return listed
+        code, result, manifest, markdown = self.scan_trees([(sr, "_list_dir", list_dir)])
+        self.assertEqual(code, 3)
+        self.assertEqual((result["coverage_status"], manifest["coverage_status"]), ("partial", "partial"))
+        self.assertTrue(any(x.endswith("29") for x in result["coverage"]["dirs_unreadable"]), result["coverage"])
+        self.assertIn("目录读不了", markdown)
+
+    def test_subdir_recreated_at_the_same_path_mid_walk_makes_scan_partial(self):
+        # my-skills#191 审查 MS182-P1-05：上一层列出子目录之后、进去之前，它被删掉又在原路径重建，读到的已经不是
+        # 列出时那个目录，原来的记录没读到，不能算完整
+        real_list = sr._list_dir
+        def list_dir(path, coverage, *a, **k):
+            listed = real_list(path, coverage, *a, **k)
+            if Path(path).name == "10" and listed and "29" in listed[0]:
+                day = Path(path) / "29"
+                day.rename(Path(path) / "29-old")
+                day.mkdir()
+                shutil.copy(str(Path(path) / "29-old" / "rollout-2026-10-29T10-00-00-x.jsonl"), str(day))
+            return listed
+        code, result, manifest, markdown = self.scan_trees([(sr, "_list_dir", list_dir)])
+        self.assertEqual(code, 3)
+        self.assertEqual((result["coverage_status"], manifest["coverage_status"]), ("partial", "partial"))
+        self.assertTrue(any(x.endswith("29") for x in result["coverage"]["dirs_unreadable"]), result["coverage"])
+        self.assertIn("目录读不了", markdown)
+
+    @staticmethod
+    def swap_dir(path, keep_files=True):
+        """把目录改名移走，在原路径新建一个同名目录（keep_files 时放回同名文件）：新目录能正常读，但已经不是原来那个"""
+        path = Path(path)
+        old = path.with_name(path.name + "-old")
+        path.rename(old)
+        path.mkdir()
+        if keep_files:
+            for item in old.iterdir():
+                shutil.copy(str(item), str(path))
+
+    @staticmethod
+    def restore_dir(path):
+        """swap_dir 的反向：删掉替代目录，把原目录改回原路径（ABA 里的第二个 A）"""
+        path = Path(path)
+        shutil.rmtree(str(path))
+        path.with_name(path.name + "-old").rename(path)
+
+    def target_dir(self, target):
+        return self.root / "claude" / "proj" if target == "proj" else self.root / "codex" / "2026" / "10" / "29"
+
+    # my-skills#191 第 2 轮审查 MS182-P1-05 窗口 A：列出子目录后、取它的身份之前被换掉，取到的是新目录的身份，
+    # 不能拿它当基准；Claude 的项目目录、Codex 的日期目录都要认出来
+    def test_subdir_swapped_between_listing_and_identity_makes_scan_partial(self):
+        for target in ("proj", "29"):
+            with self.subTest(target=target):
+                self.tearDown(); self.setUp()
+                real_lstat, done = os.lstat, []
+                def lstat(path, *a, **k):
+                    if Path(path).name == target and not done:
+                        done.append(path)
+                        self.swap_dir(self.target_dir(target))
+                    return real_lstat(path, *a, **k)
+                code, result, manifest, _ = self.scan_trees([(sr.os, "lstat", lstat)])
+                self.assertTrue(done)
+                self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+                self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    # my-skills#191 第 4 轮 MS191-P1-03 路径 B：列目录时条目还是文件，lstat 时已经换成了目录，不能当文件放过、也不进入
+    def test_entry_that_turns_into_a_dir_between_listing_and_lstat_makes_scan_partial(self):
+        real_list, real_lstat, done = sr._list_dir, os.lstat, []
+        def list_dir(path, coverage, *a, **k):
+            if Path(path).name == "claude" and not done:
+                (Path(path) / "late").write_text("", encoding="utf-8")  # 列目录时是普通文件
+            return real_list(path, coverage, *a, **k)
+        def lstat(path, *a, **k):
+            if str(path) == "late" and k.get("dir_fd") is not None and not done:
+                done.append(path)
+                late = self.root / "claude" / "late"
+                late.unlink()
+                late.mkdir()
+                (late / "b.jsonl").write_text("", encoding="utf-8")
+            return real_lstat(path, *a, **k)
+        code, result, manifest, _ = self.scan_trees([(sr, "_list_dir", list_dir), (sr.os, "lstat", lstat)])
+        self.assertTrue(done)
+        self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+        self.assertIn("late", [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    # MS191-P1-03 路径 A：子目录在另一个文件系统上（挂载点，或被换成别的文件系统上 inode 恰好相同的目录），设备号和
+    # 上一层不同。列目录读到的 inode 认不准它，不能因为后面固定目录时设备号、inode 都对得上就当成列出时那个
+    def test_subdir_on_another_device_is_not_accepted(self):
+        for target in ("proj", "29"):
+            with self.subTest(target=target):
+                self.tearDown(); self.setUp()
+                real_lstat, real_fstat, seen = os.lstat, os.fstat, {}
+                def other_device(st):
+                    if "ino" not in seen:
+                        seen["ino"] = real_lstat(str(self.target_dir(target))).st_ino
+                    if st.st_ino != seen["ino"]:
+                        return st
+                    seen["hit"] = True
+                    fields = list(st[:10])
+                    fields[2] = st.st_dev + 1
+                    return os.stat_result(fields)
+                code, result, manifest, _ = self.scan_trees([
+                    (sr.os, "lstat", lambda path, *a, **k: other_device(real_lstat(path, *a, **k))),
+                    (sr.os, "fstat", lambda fd: other_device(real_fstat(fd)))])
+                self.assertTrue(seen.get("hit"))
+                self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+                self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    # MS191-P2-06：目录已经固定下来之后，路径被换走又换回（ABA），文件要从固定的那个目录打开，读到的是原来的内容
+    def test_file_is_opened_from_the_pinned_dir_not_the_path(self):
+        folder = self.root / "pinned"
+        folder.mkdir()
+        (folder / "a.jsonl").write_bytes(b"A\n")
+        st = os.stat(str(folder))
+        real_fstat, done = os.fstat, []
+        def fstat(fd):
+            result = real_fstat(fd)
+            if not done:  # 固定目录、核对完身份之后，按名字打开文件之前
+                done.append(True)
+                self.swap_dir(folder, keep_files=False)
+                (folder / "a.jsonl").write_bytes(b"B\n")
+            return result
+        coverage = {}
+        with unittest.mock.patch.object(sr.os, "fstat", fstat):
+            with sr.open_pinned(sr.Found("claude", folder / "a.jsonl", (st.st_dev, st.st_ino)), coverage) as opener:
+                self.restore_dir(folder)  # 换回原来那个
+                with opener() as handle:
+                    content = handle.read()
+        self.assertTrue(done)
+        self.assertEqual(content, b"A\n")
+        self.assertEqual(coverage, {})
+
+    # MS191-P2-05：直接放在来源根目录下的会话文件，根目录没有快照身份时（skill-evolution）也要带上固定目录的身份，
+    # 不能退回按路径读
+    def test_files_directly_under_a_root_carry_the_pinned_root_identity(self):
+        codex = self.root / "codex"
+        codex.mkdir()
+        (codex / "rollout-2026-10-29T10-00-00-x.jsonl").write_text("", encoding="utf-8")
+        args = argparse.Namespace(source="codex", claude_root=[], codex_root=[str(codex)])
+        coverage = collections.Counter(roots_missing=[])
+        start = datetime(2026, 10, 28, tzinfo=timezone.utc)
+        found = sr.discover(args, start, start + timedelta(days=3), coverage)
+        st = os.stat(str(codex))
+        self.assertEqual([item[1].name for item in found], ["rollout-2026-10-29T10-00-00-x.jsonl"])
+        self.assertEqual(found[0].dir_id, (st.st_dev, st.st_ino))
+
+    # 第 2、3 轮审查 MS182-P1-05 窗口 B 和 ABA：列完目录之后、读文件之前，目录被换掉（B），读完又换回原来那个（A）。
+    # 读完再看路径，身份和列出时一样，认不出读的是 B；要先固定目录、从它里面打开文件
+    def test_dir_swapped_and_restored_around_reading_is_not_accepted(self):
+        for target, parser in (("proj", "parse_claude"), ("29", "parse_codex")):
+            for restore in (False, True):
+                with self.subTest(target=target, restore=restore):
+                    self.tearDown(); self.setUp()
+                    real_discover, real_parse, swapped = sr.discover, getattr(sr, parser), []
+                    def discover(*a, **k):
+                        found = real_discover(*a, **k)
+                        self.swap_dir(self.target_dir(target))
+                        swapped.append(True)
+                        return found
+                    def parse(path, coverage, *a, **k):
+                        try:
+                            return real_parse(path, coverage, *a, **k)
+                        finally:
+                            if restore and swapped and Path(path).parent.name == target:
+                                swapped.clear()
+                                self.restore_dir(self.target_dir(target))
+                    code, result, manifest, _ = self.scan_trees([(sr, "discover", discover), (sr, parser, parse)])
+                    self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+                    self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    # 第 3 轮审查后同类：列目录时也一样，被换成文件更少的目录（B），列完又换回 A，A 里多出来的文件不能悄悄漏掉
+    def test_dir_swapped_and_restored_around_listing_is_not_accepted(self):
+        for target in ("proj", "29"):
+            with self.subTest(target=target):
+                self.tearDown(); self.setUp()
+                real_list = sr._list_dir
+                def list_dir(path, coverage, *a, **k):
+                    if Path(path).name != target:
+                        return real_list(path, coverage, *a, **k)
+                    self.swap_dir(path, keep_files=False)
+                    try:
+                        return real_list(path, coverage, *a, **k)
+                    finally:
+                        self.restore_dir(path)
+                code, result, manifest, _ = self.scan_trees([(sr, "_list_dir", list_dir)])
+                self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+                self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    # 同类：来源根目录列的时候被换成空目录、列完又换回（ABA），扫描前后比根目录身份都对得上，不能一个文件没找到还算完整；
+    # 列根目录时用快照记下的身份核对
+    def test_root_swapped_and_restored_around_listing_is_not_accepted(self):
+        for target in ("claude", "codex"):
+            with self.subTest(target=target):
+                self.tearDown(); self.setUp()
+                real_list, done = sr._list_dir, []
+                def list_dir(path, coverage, *a, **k):
+                    if Path(path).name != target or done:
+                        return real_list(path, coverage, *a, **k)
+                    done.append(path)
+                    self.swap_dir(path, keep_files=False)
+                    try:
+                        return real_list(path, coverage, *a, **k)
+                    finally:
+                        self.restore_dir(path)
+                code, result, manifest, _ = self.scan_trees([(sr, "_list_dir", list_dir)])
+                self.assertTrue(done)
+                self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+                self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    def test_unreadable_dirs_make_scan_partial(self):
+        locked = [self.root / "codex" / "2026" / "10" / "29", self.root / "claude" / "proj"]
+        real_discover = sr.discover
+        def discover(*a, **k):
+            for path in locked:
+                path.chmod(0)
+            try:
+                return real_discover(*a, **k)
+            finally:
+                for path in locked:
+                    path.chmod(0o700)
+        code, result, manifest, _ = self.scan_trees([(sr, "discover", discover)])
+        self.assertEqual(code, 3)
+        self.assertEqual(manifest["coverage_status"], "partial")
+        self.assertEqual(len(result["coverage"]["dirs_unreadable"]), 2, result["coverage"])
+
+    def test_root_recreated_at_the_same_path_mid_scan_makes_scan_partial(self):
+        real_discover = sr.discover
+        def discover(*a, **k):
+            claude = self.root / "claude"
+            claude.rename(self.root / "claude-old")
+            claude.mkdir()  # 同一路径，已经不是快照时那个目录
+            return real_discover(*a, **k)
+        code, result, manifest, markdown = self.scan_trees([(sr, "discover", discover)])
+        self.assertEqual(code, 3)
+        self.assertEqual(manifest["coverage_status"], "partial")
+        self.assertEqual(len(result["coverage"]["roots_changed"]), 1)
+        self.assertIn("扫描途中被换掉", markdown)
+
+    def test_root_replaced_after_all_reads_still_makes_scan_partial(self):
+        # 读的途中被换掉，固定目录后再读会认出来（记 dirs_unreadable）；文件全读完才被换掉，读到的都对，
+        # 但这条路径已不是快照和清单里记的那个目录，下次 --since-last 接不上，仍算 partial（扫描结尾那次核对兜的就是这种）
+        real_run = sr.Scanner.run
+        def run(scanner):
+            result = real_run(scanner)
+            claude = self.root / "claude"
+            claude.rename(self.root / "claude-old")
+            claude.mkdir()
+            return result
+        code, result, manifest, markdown = self.scan_trees([(sr.Scanner, "run", run)])
+        self.assertEqual(code, 3)
+        self.assertEqual(manifest["coverage_status"], "partial")
+        self.assertEqual(len(result["coverage"]["roots_changed"]), 1)
+        self.assertNotIn("dirs_unreadable", result["coverage"])
+        self.assertIn("扫描途中被换掉", markdown)
+
+    # 第 10 轮审查 MS182-P1-05：条目已经列出，判断它是不是目录时出错，或判断前就没了，不能悄悄当成「不是目录」
+    def entry_patch(self, behave):
+        real_scandir = os.scandir
+
+        class Entry(object):
+            def __init__(self, entry):
+                self.entry, self.name, self.path = entry, entry.name, entry.path
+
+            def is_dir(self, follow_symlinks=True):
+                return behave(self) if self.name in ("proj", "29") else self.entry.is_dir(follow_symlinks=follow_symlinks)
+
+            def inode(self):
+                return self.entry.inode()
+
+        @contextlib.contextmanager
+        def scandir(path):  # 列目录用的是固定下来的目录描述符
+            with real_scandir(path) as entries:
+                yield [Entry(entry) for entry in entries]
+        return [(sr.os, "scandir", scandir)]
+
+    def test_entry_type_check_error_makes_scan_partial(self):
+        def behave(entry):
+            raise PermissionError(13, "Permission denied", entry.path)
+        code, result, manifest, _ = self.scan_trees(self.entry_patch(behave))
+        self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+        self.assertEqual(sorted(Path(x).name for x in result["coverage"]["dirs_unreadable"]), ["29", "proj"])
+
+    def test_entry_gone_before_type_check_makes_scan_partial(self):
+        def behave(entry):
+            shutil.rmtree(str(self.target_dir(entry.name)))  # 列目录用的是目录描述符，entry.path 只是名字
+            return False  # DirEntry.is_dir 遇到 FileNotFoundError 就返回 False
+        code, result, manifest, _ = self.scan_trees(self.entry_patch(behave))
+        self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+        self.assertEqual(sorted(Path(x).name for x in result["coverage"]["dirs_unreadable"]), ["29", "proj"])
+
+    def test_snapshot_takes_path_and_identity_from_one_stat(self):
+        root = self.root / "claude"
+        root.mkdir()
+        args = sr.build_parser().parse_args(["scan", "--source", "claude", "--claude-root", str(root)])
+        args.claude_root, args.codex_root = sr.default_roots(args)
+        calls = []
+        real_stat = os.stat
+        def counting_stat(path, *a, **k):
+            calls.append(str(path))
+            return real_stat(path, *a, **k)
+        with unittest.mock.patch.object(sr.os, "stat", counting_stat):
+            claude, codex, identities, skipped = sr.snapshot_roots(args)
+        self.assertEqual((claude, codex), ([str(root.resolve())], []))
+        self.assertEqual(calls, [str(root.resolve())])  # 是不是目录和身份出自同一次 stat
+        st = os.stat(str(root))
+        self.assertEqual(identities, {str(root.resolve()): (st.st_dev, st.st_ino)})
+        self.assertEqual(skipped, {"absent": [], "unreadable": [], "not_dir": []})
+
+    # 第 11 轮审查 MS182-P1-05：快照阶段没纳入的来源，每个都要有原因；读不了的算缺口，不是目录的直接报错
+    def test_root_that_cannot_be_stat_at_snapshot_makes_scan_partial(self):
+        claude = str((self.root / "claude").resolve())
+        real_stat = os.stat
+        def stat(path, *a, **k):
+            if str(path) == claude:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_stat(path, *a, **k)
+        code, result, manifest, markdown = self.scan_trees([(sr.os, "stat", stat)])
+        self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+        self.assertIn(Path(claude).name, [Path(x).name for x in result["coverage"]["dirs_unreadable"]])
+        self.assertNotIn(claude, manifest["filters"]["roots"])
+        self.assertIn("目录读不了", markdown)
+
+    def test_absent_root_is_noted_but_not_a_gap(self):
+        home, claude = self.root / "home", self.root / "claude"
+        claude.mkdir()
+        (home / "session-retro").mkdir(parents=True)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(claude), "--codex-root", str(self.root / "no-codex"), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = sr.cmd_scan(sr.build_parser().parse_args(argv))
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        result = json.loads((out / "signals.json").read_text(encoding="utf-8"))
+        self.assertEqual((code, result["coverage_status"]), (0, "complete_for_found_files"))
+        self.assertEqual([Path(x).name for x in result["coverage"]["roots_absent"]], ["no-codex"])
+        self.assertIn("来源目录不存在（没纳入）", (out / "signals.md").read_text(encoding="utf-8"))
+
+    def test_root_under_a_plain_file_is_a_config_error(self):
+        # my-skills#191 审查 MS191-P1-01：上级路径是文件（stat 报 NotADirectoryError）是路径配置坏了，不是「没用过」，
+        # 和来源路径本身是文件一样按配置错误退出，不能当成正常缺失、写出完整清单
+        home, claude, codex_home = self.root / "home", self.root / "claude", self.root / "codex-home"
+        claude.mkdir()
+        codex_home.write_text("x", encoding="utf-8")
+        (home / "session-retro").mkdir(parents=True)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(claude), "--codex-root", str(codex_home / "sessions"), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = sr.cmd_scan(sr.build_parser().parse_args(argv))
+        self.assertEqual(code, 2)
+        self.assertIn("来源路径不是目录", err.getvalue())
+        self.assertEqual(list((home / "session-retro").iterdir()), [])
+
+    def test_root_that_is_not_a_directory_is_a_config_error(self):
+        home, claude, codex = self.root / "home", self.root / "claude", self.root / "codex-file"
+        claude.mkdir()
+        codex.write_text("x", encoding="utf-8")
+        (home / "session-retro").mkdir(parents=True)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--claude-root", str(claude), "--codex-root", str(codex), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = sr.cmd_scan(sr.build_parser().parse_args(argv))
+        self.assertEqual(code, 2)
+        self.assertIn("来源路径不是目录", err.getvalue())
+        self.assertEqual(list((home / "session-retro").iterdir()), [])
+
+    def test_untouched_trees_stay_complete(self):
+        code, result, manifest, _ = self.scan_trees()
+        self.assertEqual((code, manifest["coverage_status"]), (0, "complete_for_found_files"))
+        self.assertNotIn("dirs_unreadable", result["coverage"])
+        self.assertEqual(result["coverage"]["files_found"], 3)
+
+    def test_root_in_snapshot_that_vanishes_mid_scan_makes_the_scan_partial(self):
+        home, claude = self.root / "home", self.root / "claude"
+        claude.mkdir()
+        (home / "session-retro").mkdir(parents=True)
+        original = sr.discover
+        def vanish(*a, **k):
+            claude.rmdir()
+            return original(*a, **k)
+        argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
+                "--source", "claude", "--claude-root", str(claude), "--no-default-rules"]
+        with unittest.mock.patch.object(sr.Path, "home", return_value=home), unittest.mock.patch.object(sr, "discover", vanish), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = sr.cmd_scan(sr.build_parser().parse_args(argv))
+        out = home / "session-retro" / "2026-10-28_2026-10-30"
+        self.assertEqual(code, 3)
+        self.assertEqual(json.loads((out / "signals.json").read_text(encoding="utf-8"))["coverage_status"], "partial")
+        self.assertEqual(json.loads((out / sr.COMPLETE_NAME).read_text(encoding="utf-8"))["coverage_status"], "partial")
 
 
 class RedactionTests(FixtureCase):
@@ -421,6 +1178,33 @@ class OriginTests(FixtureCase):
         self.assertEqual(code, 2)
         self.assertIn("--short-min", err)
 
+    def test_loose_count_goes_to_one_group_only(self):
+        # 第 6 轮审查 P2-11：两组全窗口次数相同时，隔开写的次数只归一组，分不出来就谁也不归
+        shorts = [{"id": "S1", "text": "合并", "count": 40, "channels": {"输入框": 40}},
+                  {"id": "S2", "text": "继续", "count": 40, "channels": {"输入框": 30, "驿窗侧栏": 10}}]
+        seen, problems = sr.check_proposal("- 你回「合并」放行 40 次（输入框 40），后面说到「继续」另算\n", shorts)
+        self.assertEqual((seen, problems), (["S1"], []))
+        seen, problems = sr.check_proposal("- 一周里 40 次回「继续」，和「合并」不是一回事\n", shorts)
+        self.assertEqual(seen, ["S2"])
+        self.assertEqual([p["id"] for p in problems], ["S2"])
+        self.assertEqual(sr.check_proposal("- 「合并」放40次放「继续」\n", shorts), ([], []))
+        # 紧跟写法认过的位置不再分给别的组
+        self.assertEqual(sr.check_proposal("- 先说「继续」，再说「合并」40 次（输入框 40）\n", shorts), (["S1"], []))
+        # 第 7 轮审查 MS182-P2-11：次数夹在两个名字中间时不按远近归。写在名字前面的次数不跨逗号；两组都在同一分句、分不出来的
+        # 谁也不归；所有被认作名字两边的引号（含 ASCII 双引号、『』）都是边界
+        for quote in ("「」", '""', "『』"):
+            left, right = quote
+            other = "- %s继续%s重复发生 40 次，另提%s合并%s\n" % (left, right, left, right)
+            seen, problems = sr.check_proposal(other, shorts)
+            self.assertEqual((seen, [p["id"] for p in problems]), (["S2"], ["S2"]), quote)
+            both = "- %s继续%s重复发生 40 次又提%s合并%s\n" % (left, right, left, right)
+            self.assertEqual(sr.check_proposal(both, shorts), ([], []), quote)
+            later = "- 先说%s继续%s，再讲很久以后 40 次（输入框 40）回%s合并%s\n" % (left, right, left, right)
+            self.assertEqual(sr.check_proposal(later, shorts), (["S1"], []), quote)
+            # 前一个名字往后找次数，碰到下一个带引号的名字就停：40 次只归紧挨着它的「继续」
+            stop = "- %s合并%s那周和%s继续%s一起 40 次\n" % (left, right, left, right)
+            self.assertEqual(sr.check_proposal(stop, shorts)[0], ["S2"], quote)
+
     def test_check_proposal_split(self):
         # 盲测 E2 三轮都卡在「合并」次数没带来源拆分；改成机检。样例的写法取自前几轮真实提案
         self.scan_origin("check")
@@ -452,6 +1236,18 @@ class OriginTests(FixtureCase):
             "not-source": ("- S1「合并」5 次（输入框 4、驿窗侧栏 1）\n- 「合并」5 次（proj-gamma 5）\n- 「合并」5 次（输入法 2）\n- 「合并」5 次（插件 2）\n", 0, []),
             "note-paren": ("- S1「合并」5 次（输入框 4、驿窗侧栏 1）\n- 「合并」5 次（等于推荐 1）\n", 0, []),
             "segment": ("- 「合并」段1 2 次、段2 3 次\n- 这组 5% 不算次数\n", 0, []),
+            # 第 9 轮盲测 E2：对话回复把名字和次数隔开写（「你回「合并」放行，共 5 次」「5 次替 AI 回「合并」」），也算第一次写全窗口次数
+            "loose-after": ("- 你回「合并」放行，共 5 次，都是点头\n", 1, ["第 1 行 S1：第一次写全窗口次数没带来源拆分"]),
+            "loose-before": ("- 一周里 5 次替 AI 回「合并」\n", 1, ["第 1 行 S1：第一次写全窗口次数没带来源拆分"]),
+            "loose-good": ("- 你回「合并」放行，共 5 次（输入框 4、驿窗侧栏 1）\n- 你又回「合并」放行，共 5 次\n", 0, []),
+            "loose-wrong": ("- 你回「合并」放行，共 5 次（输入框 3、驿窗侧栏 2）\n", 1, ["来源拆分和 signals 对不上"]),
+            # 紧跟在别的引号名字后面的次数归那个名字（「合」5 次、「合并」5 次 两组次数恰好相同时不串）
+            "loose-neighbour": ("- S1「合并」5 次（输入框 4、驿窗侧栏 1）、S9「别组」5 次（驿窗侧栏 5）、S1「合并」再提\n", 0, []),
+            # 第 11 轮审查 MS182-P2-14：隔开写的次数也不跨英文句号认领；缩写里的点不算句号
+            "loose-period": ("- 「合并」. 另一项工作共 5 次\n", 0, []),
+            "loose-period-before": ("- 另一项工作 5 次. 「合并」放行\n", 0, []),
+            "loose-abbr": ("- 你回「合并」放行 e.g. 共 5 次\n", 1, ["第 1 行 S1：第一次写全窗口次数没带来源拆分"]),
+            "loose-not-total": ("- 「合并」那天回了 2 次\n- 「合并」里等于推荐 5 次\n- 「合并」很常见。另一件事做了 5 次\n- 「合并」在 5 个会话里\n", 0, []),
         }
         for name, (body, want, needles) in cases.items():
             path = out / ("提案-%s.md" % name)
@@ -472,7 +1268,7 @@ class OriginTests(FixtureCase):
                   # 第 2 轮 P2-05：只有关键词没有数字；没列编号
                   "### D4 放行 · 多次\n- 重复信号：S3「都按推荐」5 次（输入框 4、驿窗侧栏 1），等于按钮、等于推荐\n"
                   "- 常浩在替 AI 做什么：点头\n- 建议做法：〔改规则〕\n- 落点：全局指令\n- 怎么量：下期次数\n\n"
-                  "### D6 开工 · 多次\n- 重复信号：2 组合计 9 次，等于按钮 3、等于推荐 3\n  - S4「按推荐开工」5 次\n  - S5「按计划开工」4 次\n"
+                  "### D6 开工 · 多次\n- 重复信号：1 组合计 5 次，等于按钮 2、等于推荐 1\n  - S1「合并」5 次（输入框 4、驿窗侧栏 1）\n"
                   "- 常浩在替 AI 做什么：点头\n- 建议做法：〔改规则〕\n- 落点：全局指令\n- 怎么量：下期次数\n\n"
                   "### D7 示例 · 多次\n- 重复信号：\n  - S1「合并」5 次（输入框 4、驿窗侧栏 1），等于按钮 2、等于推荐 1\n  - 落点：这里只是子项说明\n"
                   "- 常浩在替 AI 做什么：点头\n- 建议做法：〔改规则〕\n- 怎么量：下期次数\n\n"
@@ -492,6 +1288,129 @@ class OriginTests(FixtureCase):
         self.assertNotIn("D3：", stdout)  # L 组没有按钮数据，不要求
         code, _, err = run_cli(["check", str(self.tmp / "nowhere" / "提案.md")])
         self.assertEqual(code, 2)
+
+    def test_group_total_must_add_up(self):
+        # 第 22 轮盲测 E2：合组「合计 155 次」而列出的各组相加是 154，check 原先不核加法
+        def short(id_, count, button, rec):
+            return {"id": id_, "text": id_, "count": count, "equal_button": button, "equal_recommended": rec, "channels": {}}
+        shorts = [short("S1", 87, 82, 82), short("S7", 12, 0, 0), short("S21", 6, 6, 6), short("S27", 5, 5, 4), short("S9", 9, 1, 1)]
+        def check(signal):
+            return sr.check_d_items("### D1 放行 · 多次\n- 重复信号：" + signal + "\n- 常浩在替 AI 做什么：点头\n"
+                                    "- 建议做法：〔改规则〕\n- 落点：全局指令\n- 怎么量：下期次数\n", shorts)
+        self.assertEqual(check("S1 87 次、S7 12 次、S21 6 次、S27 5 次。合计 110 次，其中等于按钮 93、等于推荐 92"), [])
+        bad = check("S1 87 次、S7 12 次、S21 6 次、S27 5 次。合计 111 次，其中等于按钮 93、等于推荐 92（S7 等于按钮 0）")
+        self.assertEqual(len(bad), 1)
+        self.assertIn("合计写 111、相加是 110", bad[0]["problem"])
+        self.assertEqual(bad[0]["expected"], "合计 110 次，其中等于按钮 93、等于推荐 92")
+        self.assertIn("等于推荐写 91、相加是 92", check("S1、S7、S21、S27 合计 110 次，等于按钮 93、等于推荐 91")[0]["problem"])
+        self.assertIn("等于按钮写 90", check("S1、S7、S21、S27 合计 110 次，其中 90 次等于按钮、92 次等于推荐")[0]["problem"])
+        # 一条里分段小计：每个合计只加它那一段的编号；后面顺带提到的编号不算
+        self.assertEqual(check("S1 87 次、S7 12 次，合并类合计 99 次，等于按钮 82、等于推荐 82；另含 S21、S27，两组合计 11 次，"
+                               "等于按钮 11、等于推荐 10。S9 另说"), [])
+        self.assertEqual(len(check("S1、S7 合计 99 次，等于按钮 82、等于推荐 82；另含 S21、S27，两组合计 12 次，等于按钮 11、等于推荐 10")), 1)
+        # 编号写在合计后面的子项里
+        self.assertEqual(check("2 组合计 99 次，等于按钮 82、等于推荐 82\n  - S1 87 次\n  - S7 12 次"), [])
+        self.assertEqual(len(check("2 组合计 98 次，等于按钮 82、等于推荐 82\n  - S1 87 次\n  - S7 12 次")), 1)
+        # 第 8 轮审查 MS182-P2-14：连续几段都把编号写在合计后面，或前后混排，各段编号互不串
+        trailing = ("2 组合计 99 次，等于按钮 82、等于推荐 82\n  - S1 87 次\n  - S7 12 次\n"
+                    "2 组合计 11 次，等于按钮 11、等于推荐 10\n  - S21 6 次\n  - S27 5 次")
+        self.assertEqual(check(trailing), [])
+        self.assertEqual(len(check(trailing.replace("等于推荐 10", "等于推荐 8"))), 1)
+        self.assertEqual(check("2 组合计 99 次，等于按钮 82、等于推荐 82\n  - S1 87 次\n  - S7 12 次\n"
+                               "S21、S27 合计 11 次，等于按钮 11、等于推荐 10"), [])
+        self.assertEqual(check("S1、S7 合计 99 次，等于按钮 82、等于推荐 82；2 组合计 11 次，等于按钮 11、等于推荐 10\n"
+                               "  - S21 6 次\n  - S27 5 次"), [])
+        # 第 8 轮审查 MS182-P2-15：每段合计都要写等于按钮、等于推荐，缺哪个报哪个，并给出完整的正确写法
+        first = "S1、S7 合计 99 次，等于按钮 82、等于推荐 82；"
+        for tail, needle in (("S21、S27 合计 11 次", "没写等于按钮、等于推荐几次"),
+                             ("S21、S27 合计 11 次，等于按钮 11", "没写等于推荐几次"),
+                             ("S21、S27 合计 11 次，等于按钮 11、等于推荐 8", "等于推荐写 8、相加是 10")):
+            problems = check(first + tail)
+            self.assertEqual(len(problems), 1, tail)
+            self.assertIn(needle, problems[0]["problem"])
+            self.assertEqual(problems[0]["expected"], "合计 11 次，其中等于按钮 11、等于推荐 10")
+        # 第 9 轮审查 MS182-P2-14：同一个编号算进两段合计要报；下一个合计那一句里的编号归它，同一行前半句的编号仍归上一段
+        repeated = check("S1 合计 87 次，等于按钮 82、等于推荐 82；\nS1 合计 87 次，等于按钮 82、等于推荐 82")
+        self.assertEqual(len(repeated), 1)
+        self.assertIn("S1 在前面的合计里已经算过", repeated[0]["problem"])
+        split = check("2 组合计 98 次，等于按钮 82、等于推荐 82\n- S1 87 次；S21、S27 合计 98 次，等于按钮 93、等于推荐 92\n- S7 12 次")
+        self.assertEqual(len(split), 2)
+        self.assertIn("按 S1 相加", split[0]["problem"])
+        self.assertIn("按 S21、S27 相加", split[1]["problem"])
+        self.assertEqual(check("1 组合计 87 次，等于按钮 82、等于推荐 82\n- S1 87 次；S21、S7 合计 18 次，等于按钮 6、等于推荐 6"), [])
+        # 第 9 轮审查 MS182-P2-15：同一句里两个合计，前一个不能借后一个的等于按钮、等于推荐
+        borrowed = check("S1 合计 87 次，S7 合计 12 次，等于按钮 0、等于推荐 0")
+        self.assertEqual(len(borrowed), 1)
+        self.assertIn("按 S1 相加", borrowed[0]["problem"])
+        self.assertIn("没写等于按钮、等于推荐几次", borrowed[0]["problem"])
+        # 第 10 轮审查 MS182-P2-14：感叹号、问号、英文句点也是句子边界；「a.md」里的点不是
+        for sep in ("！", "？", "!", "?", ". "):
+            good = "S1 合计 87 次，等于按钮 82、等于推荐 82%sS7 合计 12 次，等于按钮 0、等于推荐 0" % sep
+            self.assertEqual(check(good), [], sep)
+            bad = check(good.replace("S7 合计 12 次", "S7 合计 13 次"))
+            self.assertEqual(len(bad), 1, sep)
+            self.assertIn("按 S7 相加", bad[0]["problem"])
+        self.assertEqual(check("S1、S7 合计 99 次（见 a.md），等于按钮 82、等于推荐 82"), [])
+        # 第 11 轮审查 MS182-P2-14：英文缩写末尾的点不是句尾
+        for abbr in ("i.e.", "e.g.", "vs."):
+            self.assertEqual(check("S1 合计 87 次，%s 等于按钮 82、等于推荐 82" % abbr), [], abbr)
+        # 混有 L 组或 signals 里没有的编号：报「核不了」，要求拆开写；只有 L 组的段、单组不写合计：不核
+        for mixed, needle in (("S1、L2 合计 200 次，等于按钮 82、等于推荐 82", "混有 L 组 L2"),
+                              ("S1、S99 合计 200 次，等于按钮 82、等于推荐 82", "signals 里没有 S99")):
+            problems = check(mixed)
+            self.assertEqual(len(problems), 1, mixed)
+            self.assertIn(needle, problems[0]["problem"])
+        self.assertEqual(check("L1、L2 合计 9 条，6 个会话"), [])
+        self.assertEqual(check("S1 87 次，等于按钮 82、等于推荐 82"), [])
+
+    def test_group_total_edge_layouts_are_all_checked(self):
+        # my-skills#190：几种写法原先整段不核（静默放过），都要核到
+        def short(id_, count, button, rec):
+            return {"id": id_, "text": id_, "count": count, "equal_button": button, "equal_recommended": rec, "channels": {}}
+        shorts = [short("S1", 87, 82, 82), short("S7", 12, 0, 0), short("S21", 6, 6, 6), short("S27", 5, 5, 4), short("S9", 9, 1, 1)]
+        def check(signal):
+            return sr.check_d_items("### D1 放行 · 多次\n- 重复信号：" + signal + "\n- 常浩在替 AI 做什么：点头\n"
+                                    "- 建议做法：〔改规则〕\n- 落点：全局指令\n- 怎么量：下期次数\n", shorts)
+        # 两段合计用逗号连在同一句：后一段的编号写在前一段的等于推荐之后
+        chained = "S1、S7 合计 99 次，等于按钮 82、等于推荐 82，S21、S27 合计 11 次，等于按钮 11、等于推荐 10"
+        self.assertEqual(check(chained), [])
+        bad = check(chained.replace("合计 11 次", "合计 12 次"))
+        self.assertEqual(len(bad), 1)
+        self.assertIn("按 S21、S27 相加", bad[0]["problem"])
+        # 合计在前、编号用冒号接在同一句后面
+        colon = "2 组合计 99 次，等于按钮 82、等于推荐 82：S1 87 次、S7 12 次"
+        self.assertEqual(check(colon), [])
+        bad = check(colon.replace("合计 99 次", "合计 98 次"))
+        self.assertEqual(len(bad), 1)
+        self.assertIn("按 S1、S7 相加", bad[0]["problem"])
+        # 编号紧贴汉字或紧跟「次」
+        self.assertEqual(check("编号S1、S7 合计 99 次，等于按钮 82、等于推荐 82"), [])
+        tight = check("编号S1、S7次数合计 98 次，等于按钮 82、等于推荐 82")
+        self.assertEqual(len(tight), 1)
+        self.assertIn("按 S1、S7 相加", tight[0]["problem"])
+        # 编号写在后面的，合计自己没写等于按钮、等于推荐时，不借第一个子项的数
+        lent = check("2 组合计 99 次：S1 87 次，等于按钮 82、等于推荐 82；S7 12 次")
+        self.assertEqual(len(lent), 1)
+        self.assertIn("没写等于按钮、等于推荐几次", lent[0]["problem"])
+        # 编号写在前面的，合计和等于按钮之间的括注编号不挡住找等于按钮
+        self.assertEqual(check("S1、S7 合计 99 次（含 S7 的 12 次），等于按钮 82、等于推荐 82"), [])
+        # my-skills#191 审查 MS191-P1-02：编号后面紧跟英文字母、下划线的不是编号
+        for text in ("S1abc", "S1_foo", "AS1", "xS1"):
+            self.assertIsNone(sr.ANY_ID.search(text), text)
+        for text, want in (("编号S1", "S1"), ("S3次", "S3"), ("（S10）", "S10"), ("L2、", "L2")):
+            self.assertEqual(sr.ANY_ID.search(text).group(), want)
+        self.assertEqual(check("S1abc、S7 合计 12 次，等于按钮 0、等于推荐 0"), [])
+        # my-skills#191 审查 MS191-P2-03：上一段等于推荐后面紧跟的括注，没有分号也归上一段，不算进下一段
+        self.assertEqual(check("S1、S7 合计 99 次，等于按钮 82、等于推荐 82（S7 等于按钮 0），S21、S27 合计 11 次，"
+                               "等于按钮 11、等于推荐 10"), [])
+        # my-skills#191 审查 MS182-P2-14：缩写紧贴汉字、全大写、多段缩写的点都不是句尾；「etc.。」的句号照样是句尾
+        for abbr in ("建议e.g.", "E.G.", "I.E.", "U.S.", "Prof.", "p.m."):
+            self.assertEqual(check("S1 合计 87 次，%s 等于按钮 82、等于推荐 82" % abbr), [], abbr)
+        ended = check("S1 合计 87 次，等于按钮 82、等于推荐 82 etc.。S7 合计 13 次，等于按钮 0、等于推荐 0")
+        self.assertEqual(len(ended), 1)
+        self.assertIn("按 S7 相加", ended[0]["problem"])
+        # 前一段等于推荐之后、句号之前的括注编号仍不算进下一段（原有行为不变）
+        self.assertEqual(check("S1、S7 合计 99 次，等于按钮 82、等于推荐 82（S7 等于按钮 0）；S21、S27 合计 11 次，等于按钮 11、等于推荐 10"), [])
 
     def test_parse_split_project_names(self):
         # ChatGPT 审查第 4 轮 P2-07：projects 只存前 5 个，第 6 个项目名不能被当成认不出的来源
@@ -570,6 +1489,26 @@ class ZstdTests(unittest.TestCase):
     def tearDownClass(cls):
         if hasattr(cls, "tmp"):
             shutil.rmtree(str(cls.tmp), ignore_errors=True)
+
+    def test_pinned_reading_decompresses_the_same_with_both_decompressors(self):
+        # my-skills#191 第 3 轮审查：读文件改成先固定所在目录、再从它打开，压缩记录交给标准库或 zstd 命令（从标准输入）解压，
+        # 读出来的要和未压缩原文一样；同一个 opener 读两遍（skill-evolution 读两次）也要从头读
+        folder = self.tmp / "codex-pinned" / "2026" / "10" / "30"
+        folder.mkdir(parents=True)
+        packed = folder / self.compressed.name
+        shutil.copyfile(self.compressed, packed)
+        args = argparse.Namespace(source="codex", claude_root=[], codex_root=[str(self.tmp / "codex-pinned")])
+        coverage = sr.Counter()
+        found = sr.discover(args, datetime(2026, 10, 29, tzinfo=timezone.utc), datetime(2026, 10, 31, tzinfo=timezone.utc), coverage)
+        self.assertEqual([path for _, path in found], [packed])
+        self.assertIsNotNone(found[0].dir_id)
+        want = list(sr.iter_jsonl(self.plain, coverage))
+        for stdlib in ((self.stdlib_zstd,) if self.stdlib_zstd is not None else ()) + ((None,) if self.zstd else ()):
+            with self.subTest(stdlib=stdlib is not None), unittest.mock.patch.object(sr, "_zstd", stdlib), \
+                    sr.open_pinned(found[0], coverage) as opener:
+                self.assertEqual(list(sr.iter_jsonl(packed, coverage, opener=opener)), want)
+                self.assertEqual(list(sr.iter_jsonl(packed, coverage, opener=opener)), want)
+        self.assertNotIn("dirs_unreadable", coverage)
 
     def test_compressed_and_plain_have_same_messages_and_lines(self):
         a, b = sr.Counter(), sr.Counter()

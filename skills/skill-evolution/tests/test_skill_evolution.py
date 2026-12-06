@@ -183,6 +183,71 @@ class ZstGapCase(Base):
         self.assertIn("codex_zst_unread", result["gaps"])
 
 
+class UnreadableDirCase(Base):
+    def test_unreadable_session_dir_is_a_gap(self):
+        # my-skills#190：和 session-retro 共用目录遍历，列不出的目录要进缺口列表，不能静默当成完整
+        retro = se.load_retro()
+        codex = str(self.root / "codex")
+        real = retro.os.open
+        def open_(path, *a, **k):  # 列目录先打开目录：这一步就读不了
+            if str(path) == codex:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *a, **k)
+        out = self.tmp / "out-unreadable"
+        with unittest.mock.patch.object(retro.os, "open", open_):
+            code, _, err = run_cli(self.argv(out))
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertEqual(code, 3, err)
+        self.assertIn("dirs_unreadable", result["gaps"])
+        self.assertEqual([Path(x).name for x in result["coverage"]["dirs_unreadable"]], ["codex"])
+
+class SwappedDirCase(Base):
+    def test_dir_swapped_and_restored_around_reading_is_a_gap(self):
+        # my-skills#191 第 3 轮审查 MS182-P1-05：列完之后所在目录被换掉、读完又换回原来那个（ABA），读到的不是列出时
+        # 那个目录里的文件，要记缺口，不能因为读完时路径的身份又对上了就当成完整
+        retro = se.load_retro()
+        real_discover, real_parse, state = retro.discover, retro.parse_codex, {}
+        def discover(*a, **k):
+            found = real_discover(*a, **k)
+            folder = next(path for source, path in found if source == "codex").parent
+            old = folder.with_name(folder.name + "-old")
+            folder.rename(old)
+            folder.mkdir()
+            for item in old.iterdir():
+                shutil.copy(str(item), str(folder))
+            state["folder"], state["old"] = folder, old
+            return found
+        def parse(path, coverage, *a, **k):
+            try:
+                return real_parse(path, coverage, *a, **k)
+            finally:
+                if state.get("old"):
+                    shutil.rmtree(str(state["folder"]))
+                    state.pop("old").rename(state["folder"])
+        out = self.tmp / "out-swapped"
+        with unittest.mock.patch.object(retro, "discover", discover), unittest.mock.patch.object(retro, "parse_codex", parse):
+            code, _, err = run_cli(self.argv(out))
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertTrue(state.get("folder"))
+        self.assertEqual(code, 3, err)
+        self.assertIn("dirs_unreadable", result["gaps"])
+
+
+class NoTimestampCase(Base):
+    def test_records_without_timestamp_are_a_gap(self):
+        # my-skills#191 审查 MS191-P2-04：解析时跳过的没有时间的记录，session-retro 算缺口，这里口径一致
+        project = self.root / "claude" / "notime"
+        project.mkdir(exist_ok=True)
+        (project / "notime.jsonl").write_text(json.dumps({"type": "user", "sessionId": "notime", "message": {"role": "user", "content": "x"}}) + "\n", encoding="utf-8")
+        out = self.tmp / "out-notime"
+        try:
+            code, _, err = run_cli(self.argv(out))
+        finally:
+            shutil.rmtree(str(project))
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertEqual(code, 3, err)
+        self.assertIn("records_without_timestamp", result["gaps"])
+
 class BuiltAfterWindowCase(unittest.TestCase):
     def test_skill_created_after_window_is_listed_separately(self):
         tmp = Path(tempfile.mkdtemp(prefix="skill-evolution-git-"))

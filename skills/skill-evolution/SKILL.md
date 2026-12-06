@@ -2,7 +2,7 @@
 name: skill-evolution
 description: 「skill 进化」：每周复盘一个时间窗口（默认上一个自然周）里常浩在 Claude Code 和 Codex 的全部会话，做两件事：一是找出反复出现、步骤多、容易出错、每次都要从头讲一遍的流程，判断该不该做成 skill、怎么做；二是看现有 skill 用下来的反馈（用了还被纠正、该触发没触发、每次都要补同一句、误触发、互相重叠），提怎么改。每条附会话出处，只出提案，不建 skill、不改 skill。用户说「看看最近哪些事该做成 skill」「skill 用得怎么样、该怎么迭代」「跑一下 skill 进化」，或每周定时复盘时使用。不适用：找 AI 该守的规则、踩过的坑、拍过板的决定（用 session-retro）；只看调用次数和去留（月度体检 monthly-health）；检查某个 skill 包合不合规（skill-governance-audit）；常浩已经点名要写某个 skill 时直接去写。
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
   governance:
     network: optional
     external-writes: none

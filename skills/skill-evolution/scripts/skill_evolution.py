@@ -147,11 +147,11 @@ def known_skills(roots, own_root=SKILLS_DIR):
 
 # ---------------------------------------------------------------- 认 skill 调用
 
-def skill_calls(retro, source, path, known):
+def skill_calls(retro, source, path, known, opener=None):
     """返回这份记录里的 skill 调用 [{name, ts, line, how}]，按行号排好。"""
     calls, scratch = [], Counter()
     if source == "claude":
-        for number, record in retro.iter_jsonl(path, scratch):
+        for number, record in retro.iter_jsonl(path, scratch, opener=opener):
             if record.get("isSidechain"):
                 continue
             stamp = retro.parse_ts(record.get("timestamp"))
@@ -178,7 +178,7 @@ def skill_calls(retro, source, path, known):
                         calls.append({"name": name, "ts": stamp, "line": number, "how": "斜杠命令"})
         return calls
     seen = set()
-    for number, record in retro.iter_jsonl(path, scratch, lambda raw: b"SKILL.md" not in raw):
+    for number, record in retro.iter_jsonl(path, scratch, lambda raw: b"SKILL.md" not in raw, opener):
         payload = record.get("payload") if isinstance(record.get("payload"), dict) else None
         if record.get("type") != "response_item" or not payload or payload.get("type") not in CODEX_TOOL_CALLS:
             continue
@@ -226,10 +226,15 @@ class Scan(object):
 
     def run(self):
         retro = self.retro
-        for source, path in retro.discover(self.args, self.start, self.end, self.coverage):
+        for item in retro.discover(self.args, self.start, self.end, self.coverage):
+            source, path = item
             try:
-                session = retro.parse_claude(path, self.coverage) if source == "claude" else retro.parse_codex(path, self.coverage)
-                calls = [] if session.get("subagent") else skill_calls(retro, source, path, self.known)
+                # 先固定所在目录再从它里面打开文件，两次读都读这一个（目录途中被换掉的记缺口、不读）
+                with retro.open_pinned(item, self.coverage) as opener:
+                    session = (retro.parse_claude if source == "claude" else retro.parse_codex)(path, self.coverage, opener)
+                    calls = [] if session.get("subagent") else skill_calls(retro, source, path, self.known, opener)
+            except retro.DirChanged:
+                continue
             except OSError:
                 self.coverage["files_unreadable"] += 1
                 continue
@@ -323,11 +328,8 @@ class Scan(object):
             born = created_at(own)
             (newer if born and born >= self.end else unused).append(name)
         coverage = dict(self.coverage)
-        gaps = [k for k in ("malformed_lines", "oversized_lines_skipped", "files_unreadable") if coverage.get(k)]
-        if coverage.get("roots_missing"):
-            gaps.append("roots_missing")
-        if coverage.get("codex_zst_unread"):
-            gaps.append("codex_zst_unread")
+        # 缺口名单和 session-retro 共用（retro.GAP_KEYS），这里没有来源目录快照，另加扫描时不在的来源目录
+        gaps = [k for k in self.retro.GAP_KEYS + ("roots_missing",) if coverage.get(k)]
         return {"schema": SCHEMA_VERSION, "projects": order, "sessions": [i for p in order for i in per_project[p]],
                 "usage": usage, "unused_own": unused, "built_after_window": newer, "coverage": coverage, "gaps": gaps}
 
@@ -415,8 +417,7 @@ def cmd_scan(args):
     except (ValueError, ZoneInfoNotFoundError) as error:
         sys.stderr.write("参数错误：%s\n" % error)
         return 2
-    args.claude_root = args.claude_root or [str(Path.home() / ".claude" / "projects")]
-    args.codex_root = args.codex_root or [str(Path.home() / ".codex" / "sessions"), str(Path.home() / ".codex" / "archived_sessions")]
+    args.claude_root, args.codex_root = retro.default_roots(args)
     roots = args.skills_root or [SKILLS_DIR, "~/.claude/skills", "~/.agents/skills", "~/.codex/skills"]
     out = Path(args.out).expanduser() if args.out else default_out(start_day, end_day)
     repo = retro.inside_git_repo(out if out.exists() else out.parent)
