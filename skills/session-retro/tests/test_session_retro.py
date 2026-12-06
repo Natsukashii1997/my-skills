@@ -605,8 +605,8 @@ class SinceLastTests(unittest.TestCase):
 
     def test_codex_subdir_removed_while_walking_makes_scan_partial(self):
         real_list = sr._list_dir
-        def list_dir(path, coverage):
-            listed = real_list(path, coverage)
+        def list_dir(path, coverage, *a, **k):
+            listed = real_list(path, coverage, *a, **k)
             if Path(path).name == "10" and listed and "29" in listed[0]:
                 shutil.rmtree(str(Path(path) / "29"))  # 上一层已经列出 29，还没进去
             return listed
@@ -620,8 +620,8 @@ class SinceLastTests(unittest.TestCase):
         # my-skills#191 审查 MS182-P1-05：上一层列出子目录之后、进去之前，它被删掉又在原路径重建，读到的已经不是
         # 列出时那个目录，原来的记录没读到，不能算完整
         real_list = sr._list_dir
-        def list_dir(path, coverage):
-            listed = real_list(path, coverage)
+        def list_dir(path, coverage, *a, **k):
+            listed = real_list(path, coverage, *a, **k)
             if Path(path).name == "10" and listed and "29" in listed[0]:
                 day = Path(path) / "29"
                 day.rename(Path(path) / "29-old")
@@ -635,14 +635,25 @@ class SinceLastTests(unittest.TestCase):
         self.assertIn("目录读不了", markdown)
 
     @staticmethod
-    def swap_dir(path):
-        """把目录改名移走，在原路径新建一个同名目录、放回同名文件：新目录能正常读，但已经不是原来那个"""
+    def swap_dir(path, keep_files=True):
+        """把目录改名移走，在原路径新建一个同名目录（keep_files 时放回同名文件）：新目录能正常读，但已经不是原来那个"""
         path = Path(path)
         old = path.with_name(path.name + "-old")
         path.rename(old)
         path.mkdir()
-        for item in old.iterdir():
-            shutil.copy(str(item), str(path))
+        if keep_files:
+            for item in old.iterdir():
+                shutil.copy(str(item), str(path))
+
+    @staticmethod
+    def restore_dir(path):
+        """swap_dir 的反向：删掉替代目录，把原目录改回原路径（ABA 里的第二个 A）"""
+        path = Path(path)
+        shutil.rmtree(str(path))
+        path.with_name(path.name + "-old").rename(path)
+
+    def target_dir(self, target):
+        return self.root / "claude" / "proj" if target == "proj" else self.root / "codex" / "2026" / "10" / "29"
 
     # my-skills#191 第 2 轮审查 MS182-P1-05 窗口 A：列出子目录后、取它的身份之前被换掉，取到的是新目录的身份，
     # 不能拿它当基准；Claude 的项目目录、Codex 的日期目录都要认出来
@@ -654,26 +665,52 @@ class SinceLastTests(unittest.TestCase):
                 def lstat(path, *a, **k):
                     if Path(path).name == target and not done:
                         done.append(path)
-                        self.swap_dir(path)
+                        self.swap_dir(self.target_dir(target))
                     return real_lstat(path, *a, **k)
                 code, result, manifest, _ = self.scan_trees([(sr.os, "lstat", lstat)])
                 self.assertTrue(done)
                 self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
                 self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
 
-    # 同上，窗口 B：目录身份核对通过之后、真正读文件之前被换掉，读到的是新目录里的文件
-    def test_dir_swapped_after_listing_before_reading_makes_scan_partial(self):
+    # 第 2、3 轮审查 MS182-P1-05 窗口 B 和 ABA：列完目录之后、读文件之前，目录被换掉（B），读完又换回原来那个（A）。
+    # 读完再看路径，身份和列出时一样，认不出读的是 B；要先固定目录、从它里面打开文件
+    def test_dir_swapped_and_restored_around_reading_is_not_accepted(self):
         for target, parser in (("proj", "parse_claude"), ("29", "parse_codex")):
+            for restore in (False, True):
+                with self.subTest(target=target, restore=restore):
+                    self.tearDown(); self.setUp()
+                    real_discover, real_parse, swapped = sr.discover, getattr(sr, parser), []
+                    def discover(*a, **k):
+                        found = real_discover(*a, **k)
+                        self.swap_dir(self.target_dir(target))
+                        swapped.append(True)
+                        return found
+                    def parse(path, coverage, *a, **k):
+                        try:
+                            return real_parse(path, coverage, *a, **k)
+                        finally:
+                            if restore and swapped and Path(path).parent.name == target:
+                                swapped.clear()
+                                self.restore_dir(self.target_dir(target))
+                    code, result, manifest, _ = self.scan_trees([(sr, "discover", discover), (sr, parser, parse)])
+                    self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
+                    self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
+
+    # 第 3 轮审查后同类：列目录时也一样，被换成文件更少的目录（B），列完又换回 A，A 里多出来的文件不能悄悄漏掉
+    def test_dir_swapped_and_restored_around_listing_is_not_accepted(self):
+        for target in ("proj", "29"):
             with self.subTest(target=target):
                 self.tearDown(); self.setUp()
-                real_parse, done = getattr(sr, parser), []
-                def parse(path, coverage):
-                    if Path(path).parent.name == target and not done:
-                        done.append(path)
-                        self.swap_dir(Path(path).parent)
-                    return real_parse(path, coverage)
-                code, result, manifest, _ = self.scan_trees([(sr, parser, parse)])
-                self.assertTrue(done)
+                real_list = sr._list_dir
+                def list_dir(path, coverage, *a, **k):
+                    if Path(path).name != target:
+                        return real_list(path, coverage, *a, **k)
+                    self.swap_dir(path, keep_files=False)
+                    try:
+                        return real_list(path, coverage, *a, **k)
+                    finally:
+                        self.restore_dir(path)
+                code, result, manifest, _ = self.scan_trees([(sr, "_list_dir", list_dir)])
                 self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
                 self.assertIn(target, [Path(x).name for x in result["coverage"]["dirs_unreadable"]], result["coverage"])
 
@@ -721,7 +758,7 @@ class SinceLastTests(unittest.TestCase):
                 return self.entry.inode()
 
         @contextlib.contextmanager
-        def scandir(path):
+        def scandir(path):  # 列目录用的是固定下来的目录描述符
             with real_scandir(path) as entries:
                 yield [Entry(entry) for entry in entries]
         return [(sr.os, "scandir", scandir)]
@@ -735,7 +772,7 @@ class SinceLastTests(unittest.TestCase):
 
     def test_entry_gone_before_type_check_makes_scan_partial(self):
         def behave(entry):
-            shutil.rmtree(entry.path)
+            shutil.rmtree(str(self.target_dir(entry.name)))  # 列目录用的是目录描述符，entry.path 只是名字
             return False  # DirEntry.is_dir 遇到 FileNotFoundError 就返回 False
         code, result, manifest, _ = self.scan_trees(self.entry_patch(behave))
         self.assertEqual((code, manifest["coverage_status"]), (3, "partial"))
@@ -1297,6 +1334,26 @@ class ZstdTests(unittest.TestCase):
     def tearDownClass(cls):
         if hasattr(cls, "tmp"):
             shutil.rmtree(str(cls.tmp), ignore_errors=True)
+
+    def test_pinned_reading_decompresses_the_same_with_both_decompressors(self):
+        # my-skills#191 第 3 轮审查：读文件改成先固定所在目录、再从它打开，压缩记录交给标准库或 zstd 命令（从标准输入）解压，
+        # 读出来的要和未压缩原文一样；同一个 opener 读两遍（skill-evolution 读两次）也要从头读
+        folder = self.tmp / "codex-pinned" / "2026" / "10" / "30"
+        folder.mkdir(parents=True)
+        packed = folder / self.compressed.name
+        shutil.copyfile(self.compressed, packed)
+        args = argparse.Namespace(source="codex", claude_root=[], codex_root=[str(self.tmp / "codex-pinned")])
+        coverage = sr.Counter()
+        found = sr.discover(args, datetime(2026, 10, 29, tzinfo=timezone.utc), datetime(2026, 10, 31, tzinfo=timezone.utc), coverage)
+        self.assertEqual([path for _, path in found], [packed])
+        self.assertIsNotNone(found[0].dir_id)
+        want = list(sr.iter_jsonl(self.plain, coverage))
+        for stdlib in ((self.stdlib_zstd,) if self.stdlib_zstd is not None else ()) + ((None,) if self.zstd else ()):
+            with self.subTest(stdlib=stdlib is not None), unittest.mock.patch.object(sr, "_zstd", stdlib), \
+                    sr.open_pinned(found[0], coverage) as opener:
+                self.assertEqual(list(sr.iter_jsonl(packed, coverage, opener=opener)), want)
+                self.assertEqual(list(sr.iter_jsonl(packed, coverage, opener=opener)), want)
+        self.assertNotIn("dirs_unreadable", coverage)
 
     def test_compressed_and_plain_have_same_messages_and_lines(self):
         a, b = sr.Counter(), sr.Counter()

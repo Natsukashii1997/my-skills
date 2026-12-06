@@ -147,11 +147,11 @@ def known_skills(roots, own_root=SKILLS_DIR):
 
 # ---------------------------------------------------------------- 认 skill 调用
 
-def skill_calls(retro, source, path, known):
+def skill_calls(retro, source, path, known, opener=None):
     """返回这份记录里的 skill 调用 [{name, ts, line, how}]，按行号排好。"""
     calls, scratch = [], Counter()
     if source == "claude":
-        for number, record in retro.iter_jsonl(path, scratch):
+        for number, record in retro.iter_jsonl(path, scratch, opener=opener):
             if record.get("isSidechain"):
                 continue
             stamp = retro.parse_ts(record.get("timestamp"))
@@ -178,7 +178,7 @@ def skill_calls(retro, source, path, known):
                         calls.append({"name": name, "ts": stamp, "line": number, "how": "斜杠命令"})
         return calls
     seen = set()
-    for number, record in retro.iter_jsonl(path, scratch, lambda raw: b"SKILL.md" not in raw):
+    for number, record in retro.iter_jsonl(path, scratch, lambda raw: b"SKILL.md" not in raw, opener):
         payload = record.get("payload") if isinstance(record.get("payload"), dict) else None
         if record.get("type") != "response_item" or not payload or payload.get("type") not in CODEX_TOOL_CALLS:
             continue
@@ -229,12 +229,14 @@ class Scan(object):
         for item in retro.discover(self.args, self.start, self.end, self.coverage):
             source, path = item
             try:
-                session = retro.parse_claude(path, self.coverage) if source == "claude" else retro.parse_codex(path, self.coverage)
-                calls = [] if session.get("subagent") else skill_calls(retro, source, path, self.known)
+                # 先固定所在目录再从它里面打开文件，两次读都读这一个（目录途中被换掉的记缺口、不读）
+                with retro.open_pinned(item, self.coverage) as opener:
+                    session = (retro.parse_claude if source == "claude" else retro.parse_codex)(path, self.coverage, opener)
+                    calls = [] if session.get("subagent") else skill_calls(retro, source, path, self.known, opener)
+            except retro.DirChanged:
+                continue
             except OSError:
                 self.coverage["files_unreadable"] += 1
-                continue
-            if not retro.still_in_listed_dir(item, self.coverage):  # 读完核对所在目录没被换掉，换掉的记缺口、不用
                 continue
             self.coverage["files_scanned"] += 1
             if session.get("subagent"):

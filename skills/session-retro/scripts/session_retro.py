@@ -342,16 +342,17 @@ def tool_key(name, args):
 
 
 @contextlib.contextmanager
-def _session_stream(path, coverage):
-    """以二进制行流打开会话；压缩流读完后检查解压进程是否成功。"""
+def _session_stream(path, coverage, opener=None):
+    """以二进制行流打开会话；压缩流读完后检查解压进程是否成功。opener 给了的（open_pinned 固定下来的文件），
+    从它读，不再按路径打开；path 只用来认压缩格式、写报错。"""
     path = Path(path)
     if path.suffix != ".zst":
-        with open(path, "rb") as stream:
+        with (opener() if opener else open(path, "rb")) as stream:
             yield stream
         return
     if _zstd is not None:
         try:
-            stream = _zstd.open(path, "rb")
+            stream = _zstd.open(opener() if opener else path, "rb")
         except _ZSTD_ERRORS as error:
             raise OSError("无法解压 %s: %s" % (path, error))
         with stream:
@@ -362,7 +363,11 @@ def _session_stream(path, coverage):
         coverage["codex_zst_unread"] += 1
         yield None
         return
-    process = subprocess.Popen([binary, "-dc", "--", str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if opener:
+        with opener() as source:  # 固定下来的文件从标准输入交给 zstd，不再按路径打开
+            process = subprocess.Popen([binary, "-dc"], stdin=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    else:
+        process = subprocess.Popen([binary, "-dc", "--", str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         yield process.stdout
         process.stdout.close()
@@ -393,8 +398,8 @@ def _zstd_binary():
                  if os.path.isfile(candidate) and os.access(candidate, os.X_OK)), None)
 
 
-def iter_jsonl(path, coverage, skip_hint=None):
-    with _session_stream(path, coverage) as stream:
+def iter_jsonl(path, coverage, skip_hint=None, opener=None):
+    with _session_stream(path, coverage, opener) as stream:
         if stream is None:
             return
         number = 0
@@ -480,12 +485,12 @@ def wrap_up_labels(block):
 
 # ---------------------------------------------------------------- Claude Code
 
-def parse_claude(path, coverage):
+def parse_claude(path, coverage, opener=None):
     """~/.claude/projects/<编码后的目录>/<会话>.jsonl。字段依据见 references/session-formats.md。"""
     session = {"source": "claude", "path": str(path), "session_id": path.stem, "cwd": None, "events": []}
     events = session["events"]
     calls = {}
-    for number, record in iter_jsonl(path, coverage):
+    for number, record in iter_jsonl(path, coverage, opener=opener):
         kind = record.get("type")
         if kind not in ("user", "assistant"):
             continue
@@ -607,14 +612,14 @@ def _codex_output(output):
     return text or "", int(found.group(1)) if found else None, success
 
 
-def parse_codex(path, coverage):
+def parse_codex(path, coverage, opener=None):
     """~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl。字段依据见 references/session-formats.md。"""
     session = {"source": "codex", "path": str(path), "session_id": path.stem, "cwd": None, "events": [], "subagent": False}
     events = session["events"]
     calls, pending, exit_codes = {}, {}, {}
     meta_ts = None
     has_event_user = False
-    for number, record in iter_jsonl(path, coverage, _codex_skip):
+    for number, record in iter_jsonl(path, coverage, _codex_skip, opener):
         kind = record.get("type")
         payload = record.get("payload") if isinstance(record.get("payload"), dict) else None
         if kind == "session_meta" and payload is not None:
@@ -725,7 +730,7 @@ def _unreadable(coverage, path):
 
 class Found(tuple):
     """discover 找到的一个文件，拆开是 (来源, 路径)。dir_id 是上一层列出它所在目录时、列目录读到的那个目录的身份
-    （设备号、inode）；文件直接在来源根目录下的为 None，根目录由 cmd_scan 的快照核对。读完文件用 still_in_listed_dir 核对。"""
+    （设备号、inode）；文件直接在来源根目录下的为 None，根目录由 cmd_scan 的快照核对。读的时候用 open_pinned。"""
 
     def __new__(cls, source, path, dir_id=None):
         item = tuple.__new__(cls, (source, path))
@@ -733,58 +738,84 @@ class Found(tuple):
         return item
 
 
-def still_in_listed_dir(item, coverage):
-    """一个文件读完之后，核对它所在目录还是列出时那个目录。在这之前任何时候被删掉、在原路径重建，读到的就不是当时
-    列出的文件，记缺口、返回 False，调用方不用这次读到的内容。读完再核：替换发生在读之前或读的途中，这时身份都已经变了。"""
+class DirChanged(Exception):
+    """文件所在目录已经不是列出时那个（被删掉、换掉过），这个文件这次不读；已记进 dirs_unreadable。"""
+
+
+@contextlib.contextmanager
+def open_pinned(item, coverage):
+    """先把文件所在目录固定下来再从它里面打开文件，给出 opener（每调一次从头读一遍的文件对象），交给 parse_* / iter_jsonl。
+    打开目录、核对身份、按目录描述符打开文件，三步都用同一个固定下来的目录，不再经过可变的路径：读之前、读的途中目录被
+    换掉（包括换走又换回原来那个），读到的都还是列出时那个目录里的文件；打开时已经被换掉的，身份对不上，记缺口、抛
+    DirChanged。打开文件出错照旧抛 OSError（调用方计 files_unreadable）。dir_id 为 None 的按路径读。"""
     dir_id = getattr(item, "dir_id", None)
-    return dir_id is None or _same_dir(item[1].parent, dir_id, coverage)
-
-
-def _list_dir(path, coverage):
-    """列一层目录，返回 (子目录名, 其余条目名, {子目录名: 身份})，都排好序，不跟随链接；列不出返回 None。
-    身份是设备号加 inode，进入子目录后用 _same_dir 核对，列出后被删掉又在原路径重建的认得出来。
-    不用 Path.is_dir / os.walk 判断条目类型：它们遇到错误会悄悄当成「不是目录」跳过。这里列目录出错、判断类型
-    出错、条目列出后判断前就没了，都记进 dirs_unreadable。"""
+    if dir_id is None:
+        yield None
+        return
+    folder, name = item[1].parent, item[1].name
     try:
-        with os.scandir(path) as entries:
-            entries = list(entries)
+        dir_fd = os.open(str(folder), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError:
+        _unreadable(coverage, folder)
+        raise DirChanged(str(folder))
+    try:
+        st = os.fstat(dir_fd)
+        if (st.st_dev, st.st_ino) != dir_id:
+            _unreadable(coverage, folder)
+            raise DirChanged(str(folder))
+        file_fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+
+    def opener():
+        os.lseek(file_fd, 0, os.SEEK_SET)
+        return os.fdopen(os.dup(file_fd), "rb")
+    try:
+        yield opener
+    finally:
+        os.close(file_fd)
+
+
+def _list_dir(path, coverage, expect=None):
+    """列一层目录，返回 (子目录名, 其余条目名, {子目录名: 身份})，都排好序，不跟随链接；列不出返回 None。
+    先打开目录、固定下来，核对身份（expect 是上一层列出它时记下的设备号、inode）再列：列出后被删掉、在原路径重建，
+    或列的时候被换走又换回，列到的都不会是别的目录。身份的 inode 取列目录时读到的那个条目（entry.inode()），不取随后
+    lstat 的：列出之后、lstat 之前被换成另一个目录时，lstat 拿到的已经是新目录。
+    不用 Path.is_dir / os.walk 判断条目类型：它们遇到错误会悄悄当成「不是目录」跳过。这里打开、列目录出错，身份对不上，
+    判断类型出错，条目列出后判断前就没了，都记进 dirs_unreadable。"""
+    try:
+        dir_fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
     except OSError:
         _unreadable(coverage, path)
         return None
-    dirs, others, identities = [], [], {}
-    for entry in entries:
-        try:
-            is_dir = entry.is_dir(follow_symlinks=False)
-            st = os.lstat(entry.path)  # DirEntry.is_dir 遇到 FileNotFoundError 返回 False，这里确认条目还在
-        except OSError:
-            _unreadable(coverage, entry.path)
-            continue
-        if is_dir:
-            if not stat.S_ISDIR(st.st_mode):  # 判断完类型就被换成了别的东西
-                _unreadable(coverage, entry.path)
-                continue
-            dirs.append(entry.name)
-            # 身份的 inode 取列目录时读到的那个条目（entry.inode()，不另做系统调用），不取上面 lstat 的：列出之后、
-            # lstat 之前被换成另一个目录时，lstat 拿到的已经是新目录，拿它当基准，后面的核对就永远对得上
-            identities[entry.name] = (st.st_dev, entry.inode())
-        else:
-            others.append(entry.name)
-    return sorted(dirs), sorted(others), identities
-
-
-def _same_dir(path, identity, coverage):
-    """列完一个子目录后核对它还是上一层列出时那个目录（设备号、inode 不变）。读的过程中或读之前被删掉、在原路径
-    重建过，读到的就不是当时那个目录，原来的记录没读到，记进 dirs_unreadable。列完再核：替换发生在列之前或列的途中，
-    这时身份都已经变了。"""
     try:
-        st = os.lstat(path)
+        st = os.fstat(dir_fd)
+        if expect is not None and (st.st_dev, st.st_ino) != expect:
+            _unreadable(coverage, path)
+            return None
+        with os.scandir(dir_fd) as entries:
+            entries = list(entries)
+        dirs, others, identities = [], [], {}
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+                est = os.lstat(entry.name, dir_fd=dir_fd)  # DirEntry.is_dir 遇到 FileNotFoundError 返回 False，这里确认条目还在
+            except OSError:
+                _unreadable(coverage, Path(path) / entry.name)
+                continue
+            if not is_dir:
+                others.append(entry.name)
+            elif not stat.S_ISDIR(est.st_mode):  # 判断完类型就被换成了别的东西
+                _unreadable(coverage, Path(path) / entry.name)
+            else:
+                dirs.append(entry.name)
+                identities[entry.name] = (est.st_dev, entry.inode())
+        return sorted(dirs), sorted(others), identities
     except OSError:
         _unreadable(coverage, path)
-        return False
-    if (st.st_dev, st.st_ino) != identity:
-        _unreadable(coverage, path)
-        return False
-    return True
+        return None
+    finally:
+        os.close(dir_fd)
 
 
 def discover(args, start, end, coverage):
@@ -801,8 +832,8 @@ def discover(args, start, end, coverage):
             listed = _list_dir(root, coverage)
             for name in (listed[0] if listed else []):
                 project = root / name
-                inner = _list_dir(project, coverage)  # 只取一层，子代理目录不进入
-                if inner is None or not _same_dir(project, listed[2][name], coverage):
+                inner = _list_dir(project, coverage, listed[2][name])  # 只取一层，子代理目录不进入
+                if inner is None:
                     continue
                 for file_name in inner[1]:
                     if file_name.endswith(".jsonl") and not file_name.startswith("."):
@@ -816,8 +847,8 @@ def discover(args, start, end, coverage):
             stack = [(root, None)]  # 先序深度优先，顺序和 os.walk 自顶向下一致；根目录的身份由 cmd_scan 的快照核对
             while stack:
                 folder, identity = stack.pop()
-                listed = _list_dir(folder, coverage)
-                if listed is None or (identity is not None and not _same_dir(folder, identity, coverage)):
+                listed = _list_dir(folder, coverage, identity)
+                if listed is None:
                     continue
                 dirs, names, identities = listed
                 for name in names:
@@ -1005,11 +1036,12 @@ class Scanner(object):
             if number % 200 == 0:
                 sys.stderr.write("已扫描 %d/%d 个文件，用时 %.0f 秒\n" % (number, len(files), clock.monotonic() - started))
             try:
-                session = parse_claude(path, self.coverage) if source == "claude" else parse_codex(path, self.coverage)
+                with open_pinned(item, self.coverage) as opener:
+                    session = (parse_claude if source == "claude" else parse_codex)(path, self.coverage, opener)
+            except DirChanged:
+                continue
             except OSError:
                 self.coverage["files_unreadable"] += 1
-                continue
-            if not still_in_listed_dir(item, self.coverage):
                 continue
             self.coverage["files_scanned"] += 1
             if session.get("subagent"):
