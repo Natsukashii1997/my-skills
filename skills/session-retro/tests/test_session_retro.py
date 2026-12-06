@@ -616,6 +616,24 @@ class SinceLastTests(unittest.TestCase):
         self.assertTrue(any(x.endswith("29") for x in result["coverage"]["dirs_unreadable"]), result["coverage"])
         self.assertIn("目录读不了", markdown)
 
+    def test_subdir_recreated_at_the_same_path_mid_walk_makes_scan_partial(self):
+        # my-skills#191 审查 MS182-P1-05：上一层列出子目录之后、进去之前，它被删掉又在原路径重建，读到的已经不是
+        # 列出时那个目录，原来的记录没读到，不能算完整
+        real_list = sr._list_dir
+        def list_dir(path, coverage):
+            listed = real_list(path, coverage)
+            if Path(path).name == "10" and listed and "29" in listed[0]:
+                day = Path(path) / "29"
+                day.rename(Path(path) / "29-old")
+                day.mkdir()
+                shutil.copy(str(Path(path) / "29-old" / "rollout-2026-10-29T10-00-00-x.jsonl"), str(day))
+            return listed
+        code, result, manifest, markdown = self.scan_trees([(sr, "_list_dir", list_dir)])
+        self.assertEqual(code, 3)
+        self.assertEqual((result["coverage_status"], manifest["coverage_status"]), ("partial", "partial"))
+        self.assertTrue(any(x.endswith("29") for x in result["coverage"]["dirs_unreadable"]), result["coverage"])
+        self.assertIn("目录读不了", markdown)
+
     def test_unreadable_dirs_make_scan_partial(self):
         locked = [self.root / "codex" / "2026" / "10" / "29", self.root / "claude" / "proj"]
         real_discover = sr.discover
@@ -724,8 +742,9 @@ class SinceLastTests(unittest.TestCase):
         self.assertEqual([Path(x).name for x in result["coverage"]["roots_absent"]], ["no-codex"])
         self.assertIn("来源目录不存在（没纳入）", (out / "signals.md").read_text(encoding="utf-8"))
 
-    def test_root_under_a_plain_file_is_absent_not_a_gap(self):
-        # my-skills#190：上级路径是文件（stat 报 NotADirectoryError）时这个目录不可能存在，和不存在一样，不算读不了
+    def test_root_under_a_plain_file_is_a_config_error(self):
+        # my-skills#191 审查 MS191-P1-01：上级路径是文件（stat 报 NotADirectoryError）是路径配置坏了，不是「没用过」，
+        # 和来源路径本身是文件一样按配置错误退出，不能当成正常缺失、写出完整清单
         home, claude, codex_home = self.root / "home", self.root / "claude", self.root / "codex-home"
         claude.mkdir()
         codex_home.write_text("x", encoding="utf-8")
@@ -733,12 +752,11 @@ class SinceLastTests(unittest.TestCase):
         argv = ["scan", "--start", "2026-10-28", "--end", "2026-10-30", "--timezone", "Asia/Shanghai",
                 "--claude-root", str(claude), "--codex-root", str(codex_home / "sessions"), "--no-default-rules"]
         with unittest.mock.patch.object(sr.Path, "home", return_value=home), \
-                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
             code = sr.cmd_scan(sr.build_parser().parse_args(argv))
-        result = json.loads((home / "session-retro" / "2026-10-28_2026-10-30" / "signals.json").read_text(encoding="utf-8"))
-        self.assertEqual((code, result["coverage_status"]), (0, "complete_for_found_files"))
-        self.assertEqual([Path(x).name for x in result["coverage"]["roots_absent"]], ["sessions"])
-        self.assertNotIn("dirs_unreadable", result["coverage"])
+        self.assertEqual(code, 2)
+        self.assertIn("来源路径不是目录", err.getvalue())
+        self.assertEqual(list((home / "session-retro").iterdir()), [])
 
     def test_root_that_is_not_a_directory_is_a_config_error(self):
         home, claude, codex = self.root / "home", self.root / "claude", self.root / "codex-file"
@@ -1138,6 +1156,21 @@ class OriginTests(FixtureCase):
         self.assertIn("没写等于按钮、等于推荐几次", lent[0]["problem"])
         # 编号写在前面的，合计和等于按钮之间的括注编号不挡住找等于按钮
         self.assertEqual(check("S1、S7 合计 99 次（含 S7 的 12 次），等于按钮 82、等于推荐 82"), [])
+        # my-skills#191 审查 MS191-P1-02：编号后面紧跟英文字母、下划线的不是编号
+        for text in ("S1abc", "S1_foo", "AS1", "xS1"):
+            self.assertIsNone(sr.ANY_ID.search(text), text)
+        for text, want in (("编号S1", "S1"), ("S3次", "S3"), ("（S10）", "S10"), ("L2、", "L2")):
+            self.assertEqual(sr.ANY_ID.search(text).group(), want)
+        self.assertEqual(check("S1abc、S7 合计 12 次，等于按钮 0、等于推荐 0"), [])
+        # my-skills#191 审查 MS191-P2-03：上一段等于推荐后面紧跟的括注，没有分号也归上一段，不算进下一段
+        self.assertEqual(check("S1、S7 合计 99 次，等于按钮 82、等于推荐 82（S7 等于按钮 0），S21、S27 合计 11 次，"
+                               "等于按钮 11、等于推荐 10"), [])
+        # my-skills#191 审查 MS182-P2-14：缩写紧贴汉字、全大写、多段缩写的点都不是句尾；「etc.。」的句号照样是句尾
+        for abbr in ("建议e.g.", "E.G.", "I.E.", "U.S.", "Prof.", "p.m."):
+            self.assertEqual(check("S1 合计 87 次，%s 等于按钮 82、等于推荐 82" % abbr), [], abbr)
+        ended = check("S1 合计 87 次，等于按钮 82、等于推荐 82 etc.。S7 合计 13 次，等于按钮 0、等于推荐 0")
+        self.assertEqual(len(ended), 1)
+        self.assertIn("按 S7 相加", ended[0]["problem"])
         # 前一段等于推荐之后、句号之前的括注编号仍不算进下一段（原有行为不变）
         self.assertEqual(check("S1、S7 合计 99 次，等于按钮 82、等于推荐 82（S7 等于按钮 0）；S21、S27 合计 11 次，等于按钮 11、等于推荐 10"), [])
 

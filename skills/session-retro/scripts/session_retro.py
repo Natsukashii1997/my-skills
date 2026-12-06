@@ -711,13 +711,19 @@ def parse_codex(path, coverage):
 ROLLOUT_DATE = re.compile(r"rollout-(\d{4})-(\d{2})-(\d{2})T")
 
 
+# 覆盖缺口：有这些的扫描没读全，不能算完整复盘。skill-evolution 共用这份名单（它另加 roots_missing）
+GAP_KEYS = ("malformed_lines", "oversized_lines_skipped", "files_unreadable", "records_without_timestamp", "codex_zst_unread",
+            "dirs_unreadable")
+
+
 def _unreadable(coverage, path):
     """列目录出错（读的时候没了、没权限）记成缺口：这次没读全，不能当完整复盘。"""
     coverage.setdefault("dirs_unreadable", []).append(short_path(Path(path)))
 
 
 def _list_dir(path, coverage):
-    """列一层目录，返回 (子目录名, 其余条目名)，都排好序，不跟随链接；列不出返回 None。
+    """列一层目录，返回 (子目录名, 其余条目名, {子目录名: 身份})，都排好序，不跟随链接；列不出返回 None。
+    身份是设备号加 inode，进入子目录后用 _same_dir 核对，列出后被删掉又在原路径重建的认得出来。
     不用 Path.is_dir / os.walk 判断条目类型：它们遇到错误会悄悄当成「不是目录」跳过。这里列目录出错、判断类型
     出错、条目列出后判断前就没了，都记进 dirs_unreadable。"""
     try:
@@ -726,18 +732,38 @@ def _list_dir(path, coverage):
     except OSError:
         _unreadable(coverage, path)
         return None
-    dirs, others = [], []
+    dirs, others, identities = [], [], {}
     for entry in entries:
         try:
-            if entry.is_dir(follow_symlinks=False):
-                dirs.append(entry.name)
-                continue
-            os.lstat(entry.path)  # DirEntry.is_dir 遇到 FileNotFoundError 返回 False，这里确认条目还在
+            is_dir = entry.is_dir(follow_symlinks=False)
+            st = os.lstat(entry.path)  # DirEntry.is_dir 遇到 FileNotFoundError 返回 False，这里确认条目还在
         except OSError:
             _unreadable(coverage, entry.path)
             continue
-        others.append(entry.name)
-    return sorted(dirs), sorted(others)
+        if is_dir:
+            if not stat.S_ISDIR(st.st_mode):  # 判断完类型就被换成了别的东西
+                _unreadable(coverage, entry.path)
+                continue
+            dirs.append(entry.name)
+            identities[entry.name] = (st.st_dev, st.st_ino)
+        else:
+            others.append(entry.name)
+    return sorted(dirs), sorted(others), identities
+
+
+def _same_dir(path, identity, coverage):
+    """列完一个子目录后核对它还是上一层列出时那个目录（设备号、inode 不变）。读的过程中或读之前被删掉、在原路径
+    重建过，读到的就不是当时那个目录，原来的记录没读到，记进 dirs_unreadable。列完再核：替换发生在列之前或列的途中，
+    这时身份都已经变了。"""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        _unreadable(coverage, path)
+        return False
+    if (st.st_dev, st.st_ino) != identity:
+        _unreadable(coverage, path)
+        return False
+    return True
 
 
 def discover(args, start, end, coverage):
@@ -755,7 +781,9 @@ def discover(args, start, end, coverage):
             for name in (listed[0] if listed else []):
                 project = root / name
                 inner = _list_dir(project, coverage)  # 只取一层，子代理目录不进入
-                for file_name in (inner[1] if inner else []):
+                if inner is None or not _same_dir(project, listed[2][name], coverage):
+                    continue
+                for file_name in inner[1]:
                     if file_name.endswith(".jsonl") and not file_name.startswith("."):
                         found.append(("claude", project / file_name))
     if args.source in ("all", "codex"):
@@ -764,17 +792,17 @@ def discover(args, start, end, coverage):
             if not root.is_dir():
                 coverage["roots_missing"].append(short_path(root))
                 continue
-            stack = [root]  # 先序深度优先，顺序和 os.walk 自顶向下一致
+            stack = [(root, None)]  # 先序深度优先，顺序和 os.walk 自顶向下一致；根目录的身份由 cmd_scan 的快照核对
             while stack:
-                folder = stack.pop()
+                folder, identity = stack.pop()
                 listed = _list_dir(folder, coverage)
-                if listed is None:
+                if listed is None or (identity is not None and not _same_dir(folder, identity, coverage)):
                     continue
-                dirs, names = listed
+                dirs, names, identities = listed
                 for name in names:
                     if name.startswith("rollout-") and (name.endswith(".jsonl") or name.endswith(".jsonl.zst")):
                         found.append(("codex", folder / name))
-                stack.extend(folder / d for d in reversed([d for d in dirs if not d.startswith(".")]))
+                stack.extend((folder / d, identities[d]) for d in reversed([d for d in dirs if not d.startswith(".")]))
     kept = []
     latest_start_date = (end + timedelta(days=1)).date()
     for source, path in found:
@@ -1162,7 +1190,7 @@ class Scanner(object):
         for prefix, items in (("U", users), ("R", self.rejections), ("F", self.failures)):
             for number, item in enumerate(items, 1):
                 item["id"] = "%s%d" % (prefix, number)
-        problems = [k for k in ("malformed_lines", "oversized_lines_skipped", "files_unreadable", "records_without_timestamp", "codex_zst_unread", "dirs_unreadable") if coverage.get(k)]
+        problems = [k for k in GAP_KEYS if coverage.get(k)]
         result = {
             "schema_version": SCHEMA_VERSION,
             "tool": "session-retro",
@@ -1213,7 +1241,7 @@ def render_markdown(result):
     if cov.get("roots_missing"):
         gaps.append("来源目录扫描途中没了：" + "、".join(cov["roots_missing"]))
     if cov.get("dirs_unreadable"):
-        gaps.append("目录读不了（途中被删或没权限）：" + "、".join(cov["dirs_unreadable"]))
+        gaps.append("目录读不了（途中被删、删后重建或没权限）：" + "、".join(cov["dirs_unreadable"]))
     if cov.get("roots_changed"):
         gaps.append("来源目录扫描途中被换掉：" + "、".join(cov["roots_changed"]))
     if gaps:
@@ -1342,7 +1370,7 @@ def snapshot_roots(args):
     一次扫描只取一次：窗口接续、实际读取、完整性清单都用这一份，扫描途中新出现的目录这次不读、也不记进身份，
     留给下一次扫描按「来源目录变了」断开接续。是不是目录和身份（设备号、inode）出自同一次 stat，中间没有空档。
     没纳入的来源每个都有原因：{"absent": 不存在（照常，比如没用过 Codex）, "unreadable": 读不了（这次算缺口）,
-    "not_dir": 不是目录（配置错了，扫描直接报错）}。"""
+    "not_dir": 不是目录或上级是文件（配置错了，扫描直接报错）}。"""
     claude, codex = default_roots(args)
     identities = {}
     skipped = {"absent": [], "unreadable": [], "not_dir": []}
@@ -1353,7 +1381,10 @@ def snapshot_roots(args):
             path = str(Path(root).expanduser().resolve())
             try:
                 st = os.stat(path)
-            except (FileNotFoundError, NotADirectoryError):  # 上级路径是文件，这个目录也不可能存在
+            except NotADirectoryError:  # 上级路径是文件：路径配置坏了，和来源路径本身是文件一样按配置错误
+                skipped["not_dir"].append(path)
+                continue
+            except FileNotFoundError:
                 skipped["absent"].append(path)
                 continue
             except OSError:
@@ -1556,7 +1587,7 @@ def cmd_scan(args):
         args.claude_root, args.codex_root, identities, skipped = snapshot_roots(args)
         roots = args.claude_root + args.codex_root
         if skipped["not_dir"]:
-            raise ValueError("来源路径不是目录：%s" % "、".join(short_path(Path(x)) for x in skipped["not_dir"]))
+            raise ValueError("来源路径不是目录（或上级路径是文件）：%s" % "、".join(short_path(Path(x)) for x in skipped["not_dir"]))
         start, end, start_day, end_day = resolve_window(args, zone, roots)
         if args.min_streak < 2 or args.max_items < 1 or args.short_min < 1 or (args.days is not None and args.days < 1):
             raise ValueError("--min-streak 至少 2，--max-items、--short-min、--days 至少 1")
@@ -1766,14 +1797,17 @@ def check_proposal(text, shorts):
 LOOSE_SPAN = 25  # 名字和次数隔开写时，两者之间最多隔几个字
 SENTENCE_ENDS = "。！？；;!?\n"
 # 句子边界只在这里定义一次：上面这些字符，加上后面跟空白或在行尾的英文句点。「a.md」里的点、常见英文缩写
-# （e.g.、i.e.、etc.、vs.、Mr.、Dr. 等）末尾的点不算
-ABBREVIATIONS = ("e.g", "i.e", "E.g", "I.e", "etc", "vs", "cf", "Mr", "Mrs", "Ms", "Dr", "No")
+# （e.g.、i.e.、etc.、vs.、U.S.、p.m. 等，不分大小写，前面可以紧贴汉字）末尾的点不算。
+# 缩写正好在句末时：中文行文句末用「。」「；」或换行，这些照样是边界（「…etc.。」）；缩写后面什么标点都没有、直接接
+# 下一句的，并成一句，宁可让隔开写的次数多看几个字（最多 LOOSE_SPAN），不把缩写里的点当句尾拆错
+ABBREVIATIONS = ("e.g", "i.e", "etc", "vs", "cf", "mr", "mrs", "ms", "dr", "no", "prof", "jr", "sr", "st",
+                 "u.s", "u.k", "a.m", "p.m", "approx", "fig", "inc", "ltd")
 SENTENCE_BREAK = re.compile("[%s]|%s\\.(?=\\s|$)" % (
-    re.escape(SENTENCE_ENDS), "".join("(?<!\\b%s)" % re.escape(a) for a in ABBREVIATIONS)))
+    re.escape(SENTENCE_ENDS), "".join("(?<!(?<![A-Za-z])(?i:%s))" % re.escape(a) for a in ABBREVIATIONS)))
 CLAUSE_ENDS = "，,、"
 QUOTES = "「」“”『』\""  # 和 check_proposal 里名字两边认的引号一致：不跨过别的带引号的名字
-# S / L 编号：前后不能是英文字母、数字，可以紧贴汉字（「编号S1」「S3次」），不用 \b（汉字也算单词字符）
-_GROUP_ID = "(?<![A-Za-z0-9_])%s\\d+(?!\\d)"
+# S / L 编号：前后不能是英文字母、数字、下划线，可以紧贴汉字（「编号S1」「S3次」），不用 \b（汉字也算单词字符）
+_GROUP_ID = "(?<![A-Za-z0-9_])%s\\d+(?![A-Za-z0-9_])"
 S_ID, L_ID, ANY_ID = (re.compile(_GROUP_ID % x) for x in ("S", "L", "[SL]"))
 
 
@@ -1843,8 +1877,10 @@ def check_total(signal, shorts):
         label_end = total.end() + max([m.end() for m in found if m] or [0])
         bounds = [m.end() for m in SENTENCE_BREAK.finditer(signal, label_end, nxt)]
         if before:
-            # 下一段从这一句结束处起；这一句没结束就到了下一个合计（逗号连写），从这一段的等于推荐之后起
-            start = max(start, bounds[0] if bounds else label_end)
+            # 下一段从这一句结束处起；这一句没结束就到了下一个合计（逗号连写），从这一段的等于推荐之后起，
+            # 紧跟在等于推荐后面的括注（「等于推荐 82（S7 等于按钮 0）」）是这一段的说明，一并算这一段的
+            note = re.match(r"\s*[（(][^）)\n]*[）)]", signal[label_end:nxt])
+            start = max(start, bounds[0] if bounds else label_end + (note.end() if note else 0))
         else:
             # 编号写在后面（冒号接在同一句，或分行列）：用到下一个合计为止；下一个合计那一句里写了编号的，那一句归它
             cut = len(signal)

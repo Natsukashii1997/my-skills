@@ -4,7 +4,7 @@
 
 ## 1.1.1 - 2026-12-06
 
-- 修复（my-skills#190，同 session-retro 0.5.0）：和 session-retro 共用的目录遍历不再吞掉列目录的错，读不了的目录记进 `dirs_unreadable`；这里的覆盖缺口列表同步加上这一项，否则这类缺口会被当成完整扫描。默认会话目录改用 session-retro 的 `default_roots`，不再各写一份。测试加 1 条。
+- 修复（my-skills#190，同 session-retro 0.5.0）：和 session-retro 共用的目录遍历不再吞掉列目录的错，读不了的目录记进 `dirs_unreadable`；这里的覆盖缺口列表同步加上这一项，否则这类缺口会被当成完整扫描。默认会话目录改用 session-retro 的 `default_roots`，不再各写一份。覆盖缺口名单改用 session-retro 的 `GAP_KEYS`（另加 `roots_missing`），补上原来漏掉的 `records_without_timestamp`：解析时跳过的没有时间的记录，原来不算缺口（my-skills#191 审查 MS191-P2-04）。测试加 2 条。
 
 ## 1.1.0 - 2026-12-01
 

@@ -323,13 +323,8 @@ class Scan(object):
             born = created_at(own)
             (newer if born and born >= self.end else unused).append(name)
         coverage = dict(self.coverage)
-        gaps = [k for k in ("malformed_lines", "oversized_lines_skipped", "files_unreadable") if coverage.get(k)]
-        if coverage.get("roots_missing"):
-            gaps.append("roots_missing")
-        if coverage.get("dirs_unreadable"):
-            gaps.append("dirs_unreadable")
-        if coverage.get("codex_zst_unread"):
-            gaps.append("codex_zst_unread")
+        # 缺口名单和 session-retro 共用（retro.GAP_KEYS），这里没有来源目录快照，另加扫描时不在的来源目录
+        gaps = [k for k in self.retro.GAP_KEYS + ("roots_missing",) if coverage.get(k)]
         return {"schema": SCHEMA_VERSION, "projects": order, "sessions": [i for p in order for i in per_project[p]],
                 "usage": usage, "unused_own": unused, "built_after_window": newer, "coverage": coverage, "gaps": gaps}
 

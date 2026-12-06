@@ -201,6 +201,21 @@ class UnreadableDirCase(Base):
         self.assertIn("dirs_unreadable", result["gaps"])
         self.assertEqual([Path(x).name for x in result["coverage"]["dirs_unreadable"]], ["codex"])
 
+class NoTimestampCase(Base):
+    def test_records_without_timestamp_are_a_gap(self):
+        # my-skills#191 审查 MS191-P2-04：解析时跳过的没有时间的记录，session-retro 算缺口，这里口径一致
+        project = self.root / "claude" / "notime"
+        project.mkdir(exist_ok=True)
+        (project / "notime.jsonl").write_text(json.dumps({"type": "user", "sessionId": "notime", "message": {"role": "user", "content": "x"}}) + "\n", encoding="utf-8")
+        out = self.tmp / "out-notime"
+        try:
+            code, _, err = run_cli(self.argv(out))
+        finally:
+            shutil.rmtree(str(project))
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertEqual(code, 3, err)
+        self.assertIn("records_without_timestamp", result["gaps"])
+
 class BuiltAfterWindowCase(unittest.TestCase):
     def test_skill_created_after_window_is_listed_separately(self):
         tmp = Path(tempfile.mkdtemp(prefix="skill-evolution-git-"))
