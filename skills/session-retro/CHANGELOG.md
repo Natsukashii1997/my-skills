@@ -1,6 +1,13 @@
 # session-retro 修订记录
 
-版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。还没过准入（闸 2），所以是 0.x。
+版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。
+
+## 1.0.0 - 2026-12-07
+
+首次通过准入（闸 2），内容和 0.5.0 相同，只定版本号（my-skills#191 合并，41d4568）。
+
+- 准入三件：pre-install 审计 PASS（候选自身 0 错误、0 警告）；盲测 E1～E5 5/5（evals.md 末行，受审 d624c97，之后的返修经 ChatGPT 判定不需整组重跑）；CI 通过，ChatGPT 审查链 r1a24a9260f400 第 5 轮（受审 623c1e1）「通过」。
+- 过闸前的历史见下面 0.x 各条。
 
 ## 0.5.0 - 2026-12-01
 
