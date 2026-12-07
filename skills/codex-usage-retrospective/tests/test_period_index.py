@@ -181,13 +181,67 @@ class PeriodIndexCompressedTests(unittest.TestCase):
         self.assertIn("compressed_decompress_incomplete", result["coverage"]["issue_counts"])
         self.assertLessEqual(result["coverage"]["budgets"]["read_bytes"], 8 * 1024 * 1024)
 
-    def test_decompression_time_budget_stops_without_index(self):
+    def test_decompression_stage_time_budget_stops_without_index(self):
         path = self.write_zst(self.root / "rollout-time.jsonl.zst", self.content(events=1))
+        ticks = iter([0, 0, 0, 0, 100])
+        with mock.patch.object(period_index.clock, "monotonic", side_effect=lambda: next(ticks, 100)):
+            result = self.index([path], max_seconds=1)
+        self.assertEqual(result["parent_thread_count"], 0)
+        self.assertIn("compressed_decompress_incomplete", result["coverage"]["issue_counts"])
+
+    def test_parsing_stage_time_budget_stops_without_index(self):
+        path = self.write_zst(self.root / "rollout-parse-time.jsonl.zst", self.content(events=1))
         ticks = iter([0, 0, 0, 0, 0, 100])
         with mock.patch.object(period_index.clock, "monotonic", side_effect=lambda: next(ticks, 100)):
             result = self.index([path], max_seconds=1)
         self.assertEqual(result["parent_thread_count"], 0)
         self.assertIn("time_budget_reached", result["coverage"]["issue_counts"])
+
+    def test_compressed_budget_exact_eof_and_one_byte_over(self):
+        raw = self.content(events=1)
+        exact = self.write_zst(self.root / "rollout-exact-budget.jsonl.zst", raw)
+        exact_result = self.index([exact], max_bytes=len(raw), max_file_bytes=len(raw))
+        self.assertEqual(exact_result["parent_thread_count"], 1)
+        self.assertNotIn("compressed_decompress_incomplete", exact_result["coverage"]["issue_counts"])
+
+        extra = self.write_zst(self.root / "rollout-over-budget.jsonl.zst", raw + b"x")
+        over_result = self.index([extra], max_bytes=len(raw), max_file_bytes=len(raw))
+        self.assertEqual(over_result["parent_thread_count"], 0)
+        self.assertIn("compressed_decompress_incomplete", over_result["coverage"]["issue_counts"])
+
+    def test_command_decoder_cleanup_survives_stat_error(self):
+        path = self.root / "rollout-running.jsonl.zst"
+        path.write_bytes(b"placeholder")
+        binary = self.root / "fake-zstd"
+        header = self.session_bytes("42345678-1234-5678-1234-567812345678", "/agent")
+        binary.write_text("#!/usr/bin/python3\nimport os\nos.write(1, %r)\nwhile True: os.write(1, b'x' * 65536)\n" % header)
+        binary.chmod(0o755)
+        processes = []
+        popen = subprocess.Popen
+
+        def tracking_popen(*args, **kwargs):
+            process = popen(*args, **kwargs)
+            processes.append(process)
+            return process
+
+        signatures = [period_index._stat_signature(path)]
+
+        def stat_signature(unused):
+            if signatures:
+                return signatures.pop()
+            raise OSError("source stat failed after child started")
+
+        with mock.patch.object(period_index, "_zstd", None), \
+                mock.patch.object(period_index, "_zstd_binary", return_value=str(binary)), \
+                mock.patch.object(period_index.subprocess, "Popen", side_effect=tracking_popen), \
+                mock.patch.object(period_index, "_stat_signature", side_effect=stat_signature):
+            result = self.index([path])
+
+        self.assertEqual(result["coverage"]["issue_counts"]["compressed_source_unreadable"], 1)
+        self.assertEqual(len(processes), 1)
+        self.assertIsNotNone(processes[0].poll())
+        self.assertTrue(processes[0].stdout.closed)
+        self.assertTrue(processes[0].stderr.closed)
 
     def test_compressed_source_open_error_has_distinct_issue(self):
         path = self.root / "rollout-source.jsonl.zst"
@@ -266,6 +320,41 @@ class PeriodIndexCompressedTests(unittest.TestCase):
         with mock.patch.object(period_index, "MAX_LINE_BYTES", 64):
             plain_result = self.index([plain], max_bytes=100000)
             zst_result = self.index([compressed], max_bytes=100000)
+        zst_threads = [dict(row, local_files=[]) for row in zst_result["threads"]]
+        plain_threads = [dict(row, local_files=[]) for row in plain_result["threads"]]
+        self.assertEqual(zst_threads, plain_threads)
+        self.assertEqual(zst_result["coverage"]["issue_counts"], plain_result["coverage"]["issue_counts"])
+        self.assertEqual(zst_result["coverage"]["inventory"].get("bytes_not_scanned_before_tail", 0),
+                         plain_result["coverage"]["inventory"].get("bytes_not_scanned_before_tail", 0))
+
+    def test_unterminated_tail_fragment_matches_plain_sampling(self):
+        event = self.content(events=1).split(b"\n", 1)[1].rstrip(b"\n")
+        body = b" " * 300 + event
+        header = self.session_bytes().split(b"\n", 1)[0] + b"\n"
+        plain = self.root / "rollout-no-newline.jsonl"
+        compressed = self.root / "rollout-no-newline-copy.jsonl.zst"
+        plain.write_bytes(header + body)
+        self.write_zst(compressed, header + body)
+        max_file_bytes = len(body) - 100
+        plain_result = self.index([plain], max_file_bytes=max_file_bytes, max_bytes=10000)
+        zst_result = self.index([compressed], max_file_bytes=max_file_bytes, max_bytes=10000)
+        self.assertEqual(zst_result["parent_thread_count"], 0)
+        self.assertEqual(zst_result["coverage"]["issue_counts"], plain_result["coverage"]["issue_counts"])
+        self.assertEqual(zst_result["coverage"]["inventory"].get("bytes_not_scanned_before_tail", 0),
+                         plain_result["coverage"]["inventory"].get("bytes_not_scanned_before_tail", 0))
+
+    def test_tail_starting_with_newline_matches_plain_sampling(self):
+        events = self.content(events=2).splitlines()[1:]
+        body = b"x" * 80 + b"\n" + b"\n".join(events) + b"\n"
+        header = self.session_bytes().split(b"\n", 1)[0] + b"\n"
+        tail_limit = len(body) - 80
+        self.assertEqual(body[-tail_limit], 10)  # 第一个尾部字节是换行符。
+        plain = self.root / "rollout-leading-newline.jsonl"
+        compressed = self.root / "rollout-leading-newline-copy.jsonl.zst"
+        plain.write_bytes(header + body)
+        self.write_zst(compressed, header + body)
+        plain_result = self.index([plain], max_file_bytes=tail_limit, max_bytes=10000)
+        zst_result = self.index([compressed], max_file_bytes=tail_limit, max_bytes=10000)
         zst_threads = [dict(row, local_files=[]) for row in zst_result["threads"]]
         plain_threads = [dict(row, local_files=[]) for row in plain_result["threads"]]
         self.assertEqual(zst_threads, plain_threads)

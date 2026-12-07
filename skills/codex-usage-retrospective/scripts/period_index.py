@@ -79,20 +79,29 @@ class Budget:
         self.files_attempted = 0
         self.stop_reason = None
 
-    def check(self):
-        if self.read_bytes >= self.max_bytes:
-            self.stop_reason = "total_byte_budget_reached"
-        elif clock.monotonic() - self.started >= self.max_seconds:
+    def check_time(self):
+        if clock.monotonic() - self.started >= self.max_seconds:
             self.stop_reason = "time_budget_reached"
         if self.stop_reason:
             raise BudgetEnd(self.stop_reason)
 
+    def check_bytes(self):
+        if self.read_bytes >= self.max_bytes:
+            self.stop_reason = "total_byte_budget_reached"
+        if self.stop_reason:
+            raise BudgetEnd(self.stop_reason)
+
+    def check(self):
+        self.check_bytes()
+        self.check_time()
+
     def readline(self, stream, size, count=True):
-        self.check()
         if count:
+            self.check()
             data = stream.readline(min(size, self.max_bytes - self.read_bytes))
             self.read_bytes += len(data)
         else:
+            self.check_time()
             data = stream.readline(size)
         return data
 
@@ -164,8 +173,7 @@ class CompressedSession:
                 return self.header
             if (self.budget.read_bytes >= self.budget.max_bytes
                     and not self.header.endswith(b"\n")):
-                self.budget.stop_reason = "total_byte_budget_reached"
-                raise CompressedBudgetEnd("total_byte_budget_reached")
+                self._probe_budget_end()
         except BudgetEnd as error:
             raise CompressedBudgetEnd(str(error))
         except _ZSTD_CORRUPTION_ERRORS as error:
@@ -176,15 +184,17 @@ class CompressedSession:
         return self.header
 
     def finish_body(self):
+        if self.complete:
+            return
         while True:
             try:
-                self.budget.check()
+                self.budget.check_time()
             except BudgetEnd as error:
                 raise CompressedBudgetEnd(str(error))
             remaining = self.budget.max_bytes - self.budget.read_bytes
             if remaining <= 0:
-                self.budget.stop_reason = "total_byte_budget_reached"
-                raise CompressedBudgetEnd("total_byte_budget_reached")
+                self._probe_budget_end()
+                break
             try:
                 chunk = self.source.read(min(64 * 1024, remaining))
             except _ZSTD_CORRUPTION_ERRORS as error:
@@ -199,6 +209,22 @@ class CompressedSession:
             self.tail.extend(chunk)
             if len(self.tail) > self.budget.max_file_bytes:
                 del self.tail[:-self.budget.max_file_bytes]
+
+    def _probe_budget_end(self):
+        """预算用尽时多探 1 字节：EOF 表示恰好结束，否则判为不完整；探测字节不计入索引。"""
+        try:
+            self.budget.check_time()
+            extra = self.source.read(1)
+        except BudgetEnd as error:
+            raise CompressedBudgetEnd(str(error))
+        except _ZSTD_CORRUPTION_ERRORS as error:
+            raise CompressedRecordError(str(error))
+        except OSError as error:
+            raise CompressedSourceError(str(error))
+        if extra:
+            self.budget.stop_reason = "total_byte_budget_reached"
+            raise CompressedBudgetEnd("total_byte_budget_reached")
+        self.complete = True
 
     def close(self):
         try:
@@ -242,24 +268,44 @@ def _compressed_record_stream(path, budget, coverage):
         yield None
         return
     session = CompressedSession(process.stdout, path, budget, before)
+    failure = None
     try:
         yield session
         if session.complete or session.header_eof:
             process.stdout.close()
             stderr = process.stderr.read()
             if process.wait():
-                raise CompressedRecordError(stderr.decode("utf-8", "replace"))
+                failure = CompressedRecordError(stderr.decode("utf-8", "replace"))
+    except BaseException as error:
+        failure = error
     finally:
-        session.close()
+        for pipe in (process.stdout, process.stderr):
+            try:
+                if pipe and not pipe.closed:
+                    pipe.close()
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+        try:
+            if process.poll() is None:
+                process.kill()
+        except BaseException as error:
+            if failure is None:
+                failure = error
+        try:
+            process.wait()
+        except BaseException as error:
+            if failure is None:
+                failure = error
+        try:
+            session.close()
+        except BaseException as error:
+            if failure is None:
+                failure = error
         if session.changed:
             coverage.issue("file_changed_during_scan", path)
-        if process.stdout and not process.stdout.closed:
-            process.stdout.close()
-        if process.stderr:
-            process.stderr.close()
-        if process.poll() is None:
-            process.kill()
-            process.wait()
+    if failure is not None:
+        raise failure
 
 
 def records(stream, byte_limit, path, coverage, budget, count_budget=True, start_line=0):
@@ -464,7 +510,8 @@ def scan_file(path, start, end, excluded, coverage, inventory, budget, history_c
                 coverage.issue("large_file_tail_sample_only", path)
                 inventory["bytes_not_scanned_before_tail"] += remaining_size - budget.max_file_bytes
                 if compressed:
-                    tail_start = session.tail.find(b"\n") + 1
+                    newline = session.tail.find(b"\n")
+                    tail_start = newline + 1 if newline >= 0 else len(session.tail)
                     tail_stream = DecompressedView(session.tail, tail_start)
                     tail_remaining = len(session.tail) - tail_start
                     iterator = records(tail_stream, tail_remaining, path, coverage, budget, count_budget=False)
