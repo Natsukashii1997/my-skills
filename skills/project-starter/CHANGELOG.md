@@ -12,6 +12,7 @@
 - 新增：「先判断适不适用」一节放在最前面：已有 AGENTS.md 的直接指向 `setup-matt-pocock-skills`，不出铺骨架计划（第一轮盲测 E3 照常铺骨架，这条原来只写在「不做」里）。
 - 第 8b 步补全（#195 审查返修）：没有远端跳过；登记前按完整仓库名查名册，已有就不再登记，冻结、对不上、重复登记的停下交常浩；名册 PR 合入后拉齐 digital-twin 主目录才算准入完成；分支保护不是独立兜底；非 Node 项目保留骨架测试另加自己的测试；钉的 agent-kit 提交号怎么升级。骨架 CI 加 `permissions: contents: read`，第一个 checkout 不留凭据。
 - #195 第 2 轮审查返修：第 6 步非网页项目的计划要逐项写出删哪三个文件、从 `checkRules.allowedDeps` 删 `@playwright/test`、删 AGENTS.md 哪几处，不用概括；8b 查名册时 `projects` 和 `inventory` 都查，inventory 里的不自动加回；仓库身份、路径、主分支冲突时只报告、暂停，不推荐改 origin、另建替代仓库或给别的仓库加名册条目；origin 配了 GitHub 地址的先只读核验仓库在不在，不存在问要不要建，网络或权限问题停下不当作不存在。
+- #195 第 3 轮审查（通过）的非阻断意见：inventory 的分类写全（冻结、待删、退役、沙盒、拆外壳、只登记），`github` 字段和 `path` 里 `github:owner/repo` 写法都要查；没有远端、用户同意建仓库的，建好后接着走 8b，名册和分支保护仍各自要同意；冲突时只暂停和该仓库有关的远端操作，本地铺不铺另问；frontmatter 的 `network`、`credentials` 改为 required，依赖加 git、gh（实际用 `gh repo view`、`gh label create`、`gh api`、`git push`）。
 - evals 新增 E4（有远端的新项目）、E5（已在名册里的项目），E2/E4/E5 判定收紧；三轮盲测（严读 2/5 → 3/5 → 5/5）结果见 evals.md。
 - 新增：第 8b 步，有 GitHub 远端时登记进 digital-twin 名册（进名册就在执行器覆盖范围里），并给 main 开分支保护、要求 `check`。两项都是外部写入，列进第 3 步计划。登记名册的 PR 要常浩回一次「合并」作准入（执行器不自己合扩大覆盖的名册改动）。
 

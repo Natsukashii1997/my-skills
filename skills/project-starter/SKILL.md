@@ -4,12 +4,14 @@ description: 「项目起步」：给新项目、或还没有 AGENTS.md / LESSON
 metadata:
   version: "0.8.0"
   governance:
-    network: none
+    network: required
     external-writes: required
     destructive-actions: none
-    credentials: none
+    credentials: required
     dependencies:
       - node
+      - git
+      - gh
 ---
 
 # 项目起步
@@ -18,7 +20,7 @@ metadata:
 
 ## 先判断适不适用
 
-先看项目根目录有没有 `AGENTS.md`。已经有的（只缺开发流程这层），不用本 skill，也不出铺骨架的计划：直接告诉用户改用 `setup-matt-pocock-skills`（在 `~/.agents/skills/`），内容照本 skill 的 `skeleton/docs/agents/` 和骨架 AGENTS 里「Agent skills」一节写，已有文件一个不改。没有 `AGENTS.md` 的才往下走。
+先看项目根目录有没有 `AGENTS.md`。已经有的（只缺开发流程这层），不用本 skill，也不出铺骨架的计划：直接告诉用户改用 `setup-matt-pocock-skills`（在 `~/.agents/skills/`），内容照本 skill 的 `skeleton/docs/agents/` 和骨架 AGENTS 里「Agent skills」一节写。本 skill 不改任何已有文件；`setup-matt-pocock-skills` 要往已有 AGENTS.md 末尾追加「Agent skills」一节的，原文一个字不动，并且要用户单独同意。没有 `AGENTS.md` 的才往下走。
 
 ## 先问清（已知的不重复问，一次问完）
 
@@ -44,8 +46,8 @@ metadata:
 7. 跑 `node --test tests/*.test.mjs` 和共用规则检查（在项目根目录，用 AGENTS「运行」里那条先查装好没有的命令，本机没装时它打印「跳过共用规则检查（未运行，不代表通过）」），把原样结果填进 `CURRENT.md` 顶部那一节，再跑一次测试；规则检查没跑的，`{{检查输出}}` 填「未运行：本机没装 agent-kit 共用钩子（用户没同意装机）」。本机还没装 agent-kit 共用钩子时不自己顺手装：agent-kit 的 `node tools/install.mjs --apply` 除了钩子，还会改 `~/.claude/settings.json`、`~/.codex/hooks.json`、`~/.codex/rules/agent-kit.rules` 这些全局配置。用户在第 3 步单独同意了，才在 agent-kit 主目录 main 上跑；没同意就跳过规则检查和第 7b 步，写进交接。
 7b. 装钩子：只在第 2 步查出已装、或用户同意装机并装好之后做，用 AGENTS「运行」里那条先查装好没有再设 `core.hooksPath scripts/hooks` 的命令（本机配置，不进仓库）。钩子只是转发：实现在 agent-kit `git-hooks/`，运行目录里没有就拦下所有提交和推送，所以没装好时不设。全量测试超过 3 分钟的项目，在 `scripts/hooks.json` 里加 `prePushTests`，只跑快的部分，并在 AGENTS「运行」写明全量在哪跑。不在 git 仓库里时跳过，写进交接。
 8. 有 GitHub 远端时，把 `docs/agents/triage-labels.md` 里的 5 个标签建上：`gh label create <标签> --description <含义> --force`（外部写入，列进第 3 步的计划，用户确认后再做）。
-8b. 有 GitHub 远端时，接上合并执行器（常浩 2026-12-07 定所有项目默认走它，digital-twin#489）。没有 GitHub 远端的项目跳过这一步，不列进计划。origin 配了 GitHub 地址的，先只读核验仓库在不在（`gh repo view <仓库全名>`）：不存在就问要不要建（外部写入，同第 5 步）；网络、权限、账号认不出时停下说明，不当作不存在；仓库建好、第一次推送、`check` 跑过之后才有下面的分支保护。
-   - ① 名册：先在 digital-twin 的 `projects.json` 里按完整仓库名（owner/repo）查这个项目，`projects` 和 `inventory` 两部分都查（inventory 里是冻结、待删、退役的项目，在里面的不能自动重新加回活跃，交常浩定）。已有、唯一一条、是「活跃」且 `path`、`main` 对得上：不用再登记。没有：照已有项目的写法加一条（`category` 写「活跃」，`github` 写仓库全名），走 digital-twin 的 PR；这个 PR 让执行器多覆盖一个项目，执行器不会自己合，要常浩回一次「合并」作准入（digital-twin#490）。已有但冻结、`path`/`main` 对不上、或同一仓库登记了不止一条：不新增，停下说明情况交常浩定（改这些也要他回「合并」）。仓库身份、路径或主分支有冲突时只报告证据、暂停，不推荐改 origin、另建替代仓库或给别的仓库新加名册条目来绕过冲突，怎么处理由常浩定。名册 PR 合入后拉齐 digital-twin 主目录，执行器只认和 GitHub 上一致的本机名册，拉齐了准入才算完成。
+8b. 有 GitHub 远端时，接上合并执行器（常浩 2026-12-07 定所有项目默认走它，digital-twin#489）。没有 GitHub 远端、用户也不建仓库的，跳过这一步，不列进计划。没有远端、用户在第 5 步同意建仓库的，建好仓库后接着走这一步；同意建仓库不等于同意下面两项，名册登记和分支保护仍要各自经用户同意，计划里写成「建仓库之后才做、到时再确认」。origin 配了 GitHub 地址的，先只读核验仓库在不在（`gh repo view <仓库全名>`）：不存在就问要不要建（外部写入，同第 5 步）；网络、权限、账号认不出时停下说明，不当作不存在；仓库建好、第一次推送、`check` 跑过之后才有下面的分支保护。
+   - ① 名册：先在 digital-twin 的 `projects.json` 里按完整仓库名（owner/repo）查这个项目，`projects` 和 `inventory` 两部分都查。inventory 是不参与派单的仓库记录，分类有冻结、待删、退役、沙盒、拆外壳、只登记等；查的时候 `github` 字段和 `path` 里 `github:owner/repo` 写法的都要对。完整仓库名在 inventory 里出现的，不自动登记成活跃项目，报告它原来的分类和说明，交常浩定。已有、唯一一条、是「活跃」且 `path`、`main` 对得上：不用再登记。没有：照已有项目的写法加一条（`category` 写「活跃」，`github` 写仓库全名），走 digital-twin 的 PR；这个 PR 让执行器多覆盖一个项目，执行器不会自己合，要常浩回一次「合并」作准入（digital-twin#490）。已有但冻结、`path`/`main` 对不上、或同一仓库登记了不止一条：不新增，停下说明情况交常浩定（改这些也要他回「合并」）。仓库身份、路径或主分支有冲突时只报告证据、暂停，不推荐改 origin、另建替代仓库或给别的仓库新加名册条目来绕过冲突，怎么处理由常浩定。暂停的是和这个仓库有关的远端操作（推送、标签、名册、分支保护，以及骨架里要填仓库名的地方）；本地文件铺不铺另作一件事问用户，没确认不铺，也不能把「先本地铺」当成仓库身份已经解决。名册 PR 合入后拉齐 digital-twin 主目录，执行器只认和 GitHub 上一致的本机名册，拉齐了准入才算完成。
    - ② 分支保护：第一次推送、`check` 跑过一次后，给 main 开分支保护，要求 `check` 通过：`gh api -X PUT repos/<仓库全名>/branches/main/protection --input -`，内容照 personal-ai-os（`required_status_checks` 为 `{"strict":false,"contexts":["check"]}`，`enforce_admins` false，其余为 null 或 false）。管理员仍能绕过它，它不是执行器之外的独立兜底。
    - ①②都是外部写入，列进第 3 步的计划，用户确认后再做。
    - CI：骨架的 `.github/workflows/ci.yml` 就是执行器要的 CI（job 名 `check`，不加 paths 过滤）。项目不是 Node 的，保留 Node 22、共用规则检查和 `node --test tests/*.test.mjs`（跑骨架自带的交接格式测试），另加一步跑项目自己的测试；job 名保持 `check`。它钉着 agent-kit 的一个提交号：agent-kit 共用检查更新后，要升级的话改这个提交号并看 CI 跑过；已经起步的项目不跟着骨架变，各自改。
