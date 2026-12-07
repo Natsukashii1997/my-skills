@@ -209,6 +209,21 @@ class PeriodIndexCompressedTests(unittest.TestCase):
         self.assertEqual(over_result["parent_thread_count"], 0)
         self.assertIn("compressed_decompress_incomplete", over_result["coverage"]["issue_counts"])
 
+    def test_oversized_compressed_record_at_exact_total_budget_keeps_scanning(self):
+        header = self.session_bytes().split(b"\n", 1)[0] + b"\n"
+        oversized = b'{"type":"response_item","padding":"' + b"x" * 600 + b'"}\n'
+        event = self.content(events=1).split(b"\n", 1)[1]
+        raw = header + oversized + event
+        path = self.write_zst(self.root / "rollout-oversized-at-budget.jsonl.zst", raw)
+
+        with mock.patch.object(period_index, "MAX_LINE_BYTES", 256):
+            result = self.index([path], max_bytes=len(raw), max_file_bytes=len(raw))
+
+        self.assertEqual(result["parent_thread_count"], 1)
+        self.assertEqual(result["threads"][0]["first_event_at"], "2026-12-01T12:00:00Z")
+        self.assertEqual(result["coverage"]["issue_counts"]["oversized_record_skipped"], 1)
+        self.assertNotIn("total_byte_budget_reached", result["coverage"]["issue_counts"])
+
     def test_command_decoder_cleanup_survives_stat_error(self):
         path = self.root / "rollout-running.jsonl.zst"
         path.write_bytes(b"placeholder")

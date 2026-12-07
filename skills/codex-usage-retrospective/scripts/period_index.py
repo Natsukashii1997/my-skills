@@ -320,7 +320,10 @@ def records(stream, byte_limit, path, coverage, budget, count_budget=True, start
         remaining -= len(raw)
         line_number += 1
         if remaining > 0 and not raw.endswith(b"\n") and budget.read_bytes >= budget.max_bytes:
-            budget.check()
+            if count_budget:
+                budget.check()
+            else:
+                budget.check_time()
         if len(raw) > MAX_LINE_BYTES:
             while remaining > 0 and not raw.endswith(b"\n"):
                 raw = budget.readline(stream, min(MAX_LINE_BYTES + 1, remaining), count=count_budget)
