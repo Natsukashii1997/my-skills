@@ -4,6 +4,13 @@
 
 还没过闸 2（没做 `skill-governance-audit` 审计，也没经常浩在 PR 上按准入批准），所以停在 0.x。
 
+## 0.8.0 - 2026-12-07
+
+常浩 2026-12-07 定所有项目默认走合并执行器（digital-twin#489，my-skills#194）。
+
+- 新增：骨架 `.github/workflows/ci.yml`，跑共用规则检查和 `node --test tests/*.test.mjs`，job 名 `check`。合并执行器只合检查非空且全部通过的版本，没有 CI 的新项目走不了执行器。
+- 新增：第 8b 步，有 GitHub 远端时登记进 digital-twin 名册（进名册就在执行器覆盖范围里），并给 main 开分支保护、要求 `check`。两项都是外部写入，列进第 3 步计划。
+
 ## 0.7.0 - 2026-11-30
 
 agent-kit 深度梳理批阅单第 8 项（常浩 2026-11-27「1～11 都按推荐」，Natsukashii1997/agent-kit#133）。

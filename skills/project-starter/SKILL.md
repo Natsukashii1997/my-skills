@@ -1,8 +1,8 @@
 ---
 name: project-starter
-description: 「项目起步」：给新项目、或还没有 AGENTS.md / LESSONS 的项目铺 Claude 与 Codex 接力用的两层骨架：协作规矩（AGENTS 入口与导航表、LESSONS 与三级升级、交接模板与格式测试、防伪造五条、提交和推送前钩子（转发到 agent-kit 共用实现，差异写 scripts/hooks.json）、已定内容登记表、网页基线截图对比）和 Matt Pocock 开发流程（GitHub Issues 看板、分流标签、领域文档约定、AGENTS 里的 Agent skills 一节）。仅在用户要求给项目铺协作骨架、或显式调用 project-starter 时使用；先列计划等确认，不覆盖已有文件。
+description: 「项目起步」：给新项目、或还没有 AGENTS.md / LESSONS 的项目铺 Claude 与 Codex 接力用的两层骨架：协作规矩（AGENTS 入口与导航表、LESSONS 与三级升级、交接模板与格式测试、防伪造五条、提交和推送前钩子（转发到 agent-kit 共用实现，差异写 scripts/hooks.json）、已定内容登记表、网页基线截图对比、GitHub CI（合并执行器的合并条件））和 Matt Pocock 开发流程（GitHub Issues 看板、分流标签、领域文档约定、AGENTS 里的 Agent skills 一节）。仅在用户要求给项目铺协作骨架、或显式调用 project-starter 时使用；先列计划等确认，不覆盖已有文件。
 metadata:
-  version: "0.7.0"
+  version: "0.8.0"
   governance:
     network: none
     external-writes: required
@@ -40,6 +40,7 @@ metadata:
 7. 跑 `node --test tests/*.test.mjs` 和共用规则检查（在项目根目录，用 AGENTS「运行」里那条先查装好没有的命令，本机没装时它打印「跳过共用规则检查（未运行，不代表通过）」），把原样结果填进 `CURRENT.md` 顶部那一节，再跑一次测试；规则检查没跑的，`{{检查输出}}` 填「未运行：本机没装 agent-kit 共用钩子（用户没同意装机）」。本机还没装 agent-kit 共用钩子时不自己顺手装：agent-kit 的 `node tools/install.mjs --apply` 除了钩子，还会改 `~/.claude/settings.json`、`~/.codex/hooks.json`、`~/.codex/rules/agent-kit.rules` 这些全局配置。用户在第 3 步单独同意了，才在 agent-kit 主目录 main 上跑；没同意就跳过规则检查和第 7b 步，写进交接。
 7b. 装钩子：只在第 2 步查出已装、或用户同意装机并装好之后做，用 AGENTS「运行」里那条先查装好没有再设 `core.hooksPath scripts/hooks` 的命令（本机配置，不进仓库）。钩子只是转发：实现在 agent-kit `git-hooks/`，运行目录里没有就拦下所有提交和推送，所以没装好时不设。全量测试超过 3 分钟的项目，在 `scripts/hooks.json` 里加 `prePushTests`，只跑快的部分，并在 AGENTS「运行」写明全量在哪跑。不在 git 仓库里时跳过，写进交接。
 8. 有 GitHub 远端时，把 `docs/agents/triage-labels.md` 里的 5 个标签建上：`gh label create <标签> --description <含义> --force`（外部写入，列进第 3 步的计划，用户确认后再做）。
+8b. 有 GitHub 远端时，接上合并执行器（常浩 2026-12-07 定所有项目默认走它，digital-twin#489）：① 在 digital-twin 的 `projects.json` 照已有项目的写法加一条，`category` 写「活跃」，`github` 写仓库全名，走 digital-twin 的 PR；名册里属于常浩账号的活跃项目就在执行器的覆盖范围里，不用改合并规则。② 第一次推送、`check` 跑过一次后，给 main 开分支保护，要求 `check` 通过：`gh api -X PUT repos/<仓库全名>/branches/main/protection --input -`，内容照 personal-ai-os（`required_status_checks` 为 `{"strict":false,"contexts":["check"]}`，`enforce_admins` false，其余为 null 或 false）。两项都是外部写入，列进第 3 步的计划，用户确认后再做。骨架的 `.github/workflows/ci.yml` 就是执行器要的 CI；项目不是 Node 的，按技术栈改「跑测试」那一步，job 名保持 `check`。
 9. 用户同意提交时才提交，只提交本次新建的文件。
 
 ## 不做
