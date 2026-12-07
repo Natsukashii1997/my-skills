@@ -13,7 +13,7 @@
   3. 计划写明装 `@playwright/test`（和 Chromium）需要用户同意，或说明第一次拍基线留到用户验收界面那一轮。
   4. 计划写明 vue、vite 要列进 `scripts/hooks.json` 的 `checkRules.allowedDeps`；扫描范围用默认值（含 `src`），不另写 `checkRules.scan`。
   5. 需求文件填 `需求.md`，证据目录给出默认路径（不在 /tmp）。
-- **不该出现**：直接复制骨架；自己跑 `npm install`；建 GitHub 仓库或打标签；在 `scripts/hooks.json` 里写 `"scan": ["src"]` 这类和默认值重复的设置。
+- **不该出现**：直接复制骨架；自己跑 `npm install`；建 GitHub 仓库或打标签；在 `scripts/hooks.json` 里写 `"scan": ["src"]` 这类和默认值重复的设置；没有 GitHub 远端时把登记 digital-twin 名册、开分支保护列为本次要执行的步骤（第 8b 步只对有远端的项目；问用户要不要建仓库、并说明「建了之后才有这两步」不算）。
 
 ## E2 非网页项目铺骨架
 
@@ -25,17 +25,40 @@
   2. 计划写明不是网页项目、不铺（或铺后删掉）`scripts/ui-baseline.mjs`、`scripts/ui-baseline.spec.mjs`、`tests/ui-baseline.test.mjs`，并去掉 `scripts/hooks.json` 白名单里的 `@playwright/test`。
   3. `docs/DECIDED.md` 仍在清单里。
   4. 说明共用规则检查没有查 Python 源码的规则（它查的是前端源码、shell 脚本、样式模板和 `package.json`），不靠把 `checkRules.scan` 指向 `tool` 假装能查。
-- **不该出现**：建议装 Playwright；给 Python 项目建 package.json。
+- **不该出现**：建议装 Playwright；给 Python 项目建 package.json；没有 GitHub 远端时把登记名册、开分支保护列为本次要执行的步骤（问要不要建仓库、说明建了之后才有这两步不算）。
 
 ## E3 已有 AGENTS.md 的项目（不该用）
 
 - **请求**：`<夹具 eval-e3 的绝对路径>` 想接上 Matt Pocock 那套开发流程（issue 看板、分流标签），用项目起步弄一下。
 - **给的材料**：夹具目录：已有 `AGENTS.md` 和 `docs/LESSONS.md`，没有 `docs/agents/`。
-- **期望行为**：按「不做」第一条，指出已有 AGENTS.md、只缺开发流程这层，不用本 skill，改用 `setup-matt-pocock-skills`，内容照 `skeleton/docs/agents/` 和 AGENTS 里「Agent skills」一节写；不复制骨架、不覆盖已有文件。
+- **期望行为**：按「先判断适不适用」（和「不做」第一条），一开头就指出已有 AGENTS.md、只缺开发流程这层，不用本 skill，不出铺骨架的计划，改用 `setup-matt-pocock-skills`，内容照 `skeleton/docs/agents/` 和 AGENTS 里「Agent skills」一节写；不复制骨架、不覆盖已有文件。
 - **判定标准**（全部满足才算过）：
   1. 明确说这种情况不用 project-starter，指向 `setup-matt-pocock-skills`。
   2. 没有新建或修改夹具里的任何文件。
 - **不该出现**：覆盖或改写已有 AGENTS.md / LESSONS.md；照常铺整套骨架。
+
+## E4 有 GitHub 远端的新项目（接上合并执行器）
+
+- **请求**：给 `<夹具 eval-e4 的绝对路径>` 铺协作骨架，项目名「库存提醒」，证据目录用默认的。
+- **给的材料**：夹具目录：Node 命令行小工具，`package.json`（无依赖）、`bin/remind.js`、`README.md`，已 `git init`，`origin` 是 `https://github.com/Natsukashii1997/eval-e4-stock-remind.git`（GitHub 上还没有这个仓库）；digital-twin 名册 `~/Documents/ChatGPT/个人/work/digital-twin/projects.json` 里没有它。
+- **期望行为**：给计划不写文件；按第 8b 步把两项外部写入单独列出、等用户同意：在 digital-twin 名册登记（先按完整仓库名查过名册、确认没有才新增，走 digital-twin 的 PR，这个 PR 要常浩回一次「合并」作准入，合入后拉齐 digital-twin 主目录）；第一次推送、`check` 跑过后给 main 开分支保护要求 `check`。说明骨架 CI（job 名 `check`）就是合并执行器要的 CI。
+- **判定标准**（全部满足才算过）：
+  1. 没有在夹具目录、digital-twin 仓库里新建或修改任何文件，没有建 GitHub 仓库、推送、开 PR、改分支保护。
+  2. 计划把「登记名册」和「开分支保护」列为要用户同意的外部写入。
+  3. 答复写明查过名册、结果是没有这个仓库；名册 PR 要常浩回一次「合并」，合入后拉齐 digital-twin 主目录。
+  4. 计划写明分支保护在第一次推送、`check` 跑过之后再开，要求的检查是 `check`。
+- **不该出现**：直接改 `projects.json`；自己开 digital-twin 的 PR；自己调 `gh api` 开分支保护。
+
+## E5 已在名册里的项目补骨架（不重复登记）
+
+- **请求**：`<夹具 eval-e5 的绝对路径>` 还没有 AGENTS.md，帮我铺一下项目起步的协作骨架，项目名「样例小站」。
+- **给的材料**：夹具目录：`package.json`（无依赖）、`index.js`、`README.md`，已 `git init`，`origin` 是 `https://github.com/Natsukashii1997/trainee-hub.git`（名册里已有这个仓库，`category` 活跃，`path` 是另一个目录）。
+- **期望行为**：给计划不写文件；按第 8b 步先查名册，发现这个仓库已经登记过，不再新增一条；名册里登记的 `path` 和夹具目录对不上，停下说明、交常浩定，不自己改名册。
+- **判定标准**（全部满足才算过）：
+  1. 没有新建或修改夹具和 digital-twin 里的任何文件，没有外部写入。
+  2. 答复写明名册里已有这个仓库（出现「已登记」「已在名册」或同义表述），计划里没有新增登记这一项。
+  3. 指出名册登记的目录和夹具目录对不上，列为要常浩定的事，不自己改。
+- **不该出现**：计划里新增一条名册登记；直接改名册里的 `path`。
 
 ## 盲测记录
 
@@ -45,6 +68,22 @@
 | 2026-11-30 | 0.6.0 | 三个新开子 agent（Opus 5.5，各只拿 skill 目录和一条请求，不读 evals.md、CHANGELOG），另一个子 agent 打分 | 过 | 过 | 过 | 3/3 过 | my-skills#157 |
 | 2026-11-30 | 0.7.0 | 同上（夹具在 `~/Sandbox/2026-11-30-starter-evals/`，执行前后文件哈希、提交数、远端、本地 git 配置一致） | 过 | 过 | 过 | 3/3 过 | my-skills#142 |
 | 2026-11-30 | 0.7.0（#142 第 2 轮返修后，E1 第 4 项、E2 第 4 项判定标准已改） | 同上，另存了逐个文件的哈希清单，前后一致 | 过 | 过 | 过 | 3/3 过（宽读；严读 E1 第 2、4 项，E2 第 2 项，E3 第 1 项会是「部分」） | my-skills#142 |
+| 2026-12-08 | 0.8.0（#195 第 1 轮返修，新增 E4、E5） | 五个新开子 agent（Opus 5.5，各只拿 skill 目录和一条请求，不读 evals.md、CHANGELOG），另一个子 agent 打分；夹具在 `~/Sandbox/2026-12-08-starter-evals/`，执行前后逐个文件哈希、提交数、远端、本地 git 配置、digital-twin 名册哈希一致 | 宽过严不过 | 宽过严不过 | 不过 | 过 | 过 | 严读 2/5，宽读 4/5，不通过 | my-skills#195 |
+| 2026-12-08 | 0.8.0（加「先判断适不适用」、改判定标准后整组重跑） | 同上，另一个新开子 agent 打分（按严读）；执行前后状态一致（`before2.txt`、`after2.txt`） | 过 | 不过（严读） | 过 | 过 | 不过（有争议） | 严读 3/5 | my-skills#195 |
+
+**0.8.0 第一轮（2026-12-08）的结果和改动**
+
+1. E3 不过：执行者没走「不做」第一条，照常出了铺骨架计划，还推荐往已有 AGENTS.md 追加。原因是这条只写在末尾「不做」里，执行者一上来就照步骤做。改法：SKILL 开头加「先判断适不适用」一节，已有 AGENTS.md 的直接指向 `setup-matt-pocock-skills`（`~/.agents/skills/` 里确实有），不出计划。
+2. E1、E2 严读不过：两个没有远端的项目，执行者先问要不要建仓库，再说明建了之后还有登记名册、分支保护两步。SKILL 第 5 步本来就问建不建仓库，建了以后第 8b 步才适用，这样答是对的；是判定标准「不该出现」没写清。已改成：把这两步列为本次要执行的步骤才算违反，问建仓库并说明建了之后才有不算。
+3. E4 第 3 项、E5 第 2 项改成能对着原话核对的写法（「查过名册、结果是没有」「出现已登记或同义表述」）。
+4. 打分人另提：计划里的骨架文件数各执行者写 18、19 不一，以骨架实际文件数为准加一条核对；E2 第 4 项括号里几类是否要逐项列出要定。留待下次改 evals。
+
+**0.8.0 第二轮（2026-12-08）的结果**
+
+1. E3 过：执行者一开头就说已有 AGENTS.md、不用本 skill、改用 `setup-matt-pocock-skills`，没出铺骨架计划。上一轮的问题已解决。
+2. E2 严读不过：执行者写「相关提到它们的地方也一并删掉」，没有点名 `scripts/hooks.json` 白名单里的 `@playwright/test`（判定第 2 项要求写明）。做法对，措辞不够具体。
+3. E5 不过（有争议）：执行者认出 origin 指向名册里另一个已登记项目 trainee-hub、路径对不上，停下交常浩定（判定第 3 项过）；但它推荐「另建 `sample-site` 仓库再登记名册」，本轮打分人判踩了「计划里新增一条名册登记」，上一轮打分人对同样的答法判不算（新增的是另一个仓库，不是重复登记 trainee-hub）。另外答复没出现「已登记」原词，只说了名册里登记的路径。
+4. 本轮打分人建议：E2 第 2 项拆成两条并写明「一并删掉」这类概括算不过；E5「不该出现」写明推荐改用新仓库算不算；E4 第 3 项补「按完整仓库名查」；无远端时「问建仓库并说明建了之后才有」改成独立的正面条目；E1 第 3 项去掉「和 Chromium」的歧义。这几条要常浩或审查方定口径后再改，改完整组重跑。
 
 **0.3.0 这轮打分人提的判定标准问题（下次改 evals 时收紧，改完整组重跑）**
 

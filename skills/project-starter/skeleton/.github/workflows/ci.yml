@@ -1,10 +1,13 @@
-# 合并执行器的合并条件：PR 这个版本的 GitHub 检查非空且全部通过（agent-kit《工程流程》第 5 节）。
+# 合并执行器只合 GitHub 检查非空、没有失败或还在跑的版本（agent-kit《工程流程》第 5 节；跳过的检查目前也算过，见 digital-twin#492），
+# 所以 check 不加 paths 过滤、不加跳过条件。
 # main 的分支保护要求的检查名是下面的 job 名 `check`，改名要同步改分支保护。
 name: ci
 on:
   pull_request:
   push:
     branches: [main]
+permissions:
+  contents: read                     # 只读：PR 里的代码在这里跑，不给写权限
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -13,6 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22

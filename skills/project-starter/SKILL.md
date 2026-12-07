@@ -16,6 +16,10 @@ metadata:
 
 把一套中性的两层骨架铺进一个项目。协作规矩这层（agent-kit 管）：AI 读的入口、坑怎么记怎么升级、每轮怎么交接、交接写得对不对由测试查、能机检的规矩由脚本查（含 LESSONS 每条的「升级」行、大改动的改前改后对照）、用户定过的内容登记在哪、网页界面怎么和基线截图比。开发流程这层（Matt Pocock skills 管）：`docs/agents/` 三份约定和 AGENTS 里的「Agent skills」一节，`to-spec`、`to-tickets`、`implement`、`tdd`、`code-review` 等技能都从这里读 issue 看板和标签。骨架只有一份，就在本 skill 的 `skeleton/`（`/Users/nat/Documents/ChatGPT/个人/work/my-skills/skills/project-starter/skeleton/`）。
 
+## 先判断适不适用
+
+先看项目根目录有没有 `AGENTS.md`。已经有的（只缺开发流程这层），不用本 skill，也不出铺骨架的计划：直接告诉用户改用 `setup-matt-pocock-skills`（在 `~/.agents/skills/`），内容照本 skill 的 `skeleton/docs/agents/` 和骨架 AGENTS 里「Agent skills」一节写，已有文件一个不改。没有 `AGENTS.md` 的才往下走。
+
 ## 先问清（已知的不重复问，一次问完）
 
 1. 项目目录（绝对路径）和项目名。
@@ -40,7 +44,11 @@ metadata:
 7. 跑 `node --test tests/*.test.mjs` 和共用规则检查（在项目根目录，用 AGENTS「运行」里那条先查装好没有的命令，本机没装时它打印「跳过共用规则检查（未运行，不代表通过）」），把原样结果填进 `CURRENT.md` 顶部那一节，再跑一次测试；规则检查没跑的，`{{检查输出}}` 填「未运行：本机没装 agent-kit 共用钩子（用户没同意装机）」。本机还没装 agent-kit 共用钩子时不自己顺手装：agent-kit 的 `node tools/install.mjs --apply` 除了钩子，还会改 `~/.claude/settings.json`、`~/.codex/hooks.json`、`~/.codex/rules/agent-kit.rules` 这些全局配置。用户在第 3 步单独同意了，才在 agent-kit 主目录 main 上跑；没同意就跳过规则检查和第 7b 步，写进交接。
 7b. 装钩子：只在第 2 步查出已装、或用户同意装机并装好之后做，用 AGENTS「运行」里那条先查装好没有再设 `core.hooksPath scripts/hooks` 的命令（本机配置，不进仓库）。钩子只是转发：实现在 agent-kit `git-hooks/`，运行目录里没有就拦下所有提交和推送，所以没装好时不设。全量测试超过 3 分钟的项目，在 `scripts/hooks.json` 里加 `prePushTests`，只跑快的部分，并在 AGENTS「运行」写明全量在哪跑。不在 git 仓库里时跳过，写进交接。
 8. 有 GitHub 远端时，把 `docs/agents/triage-labels.md` 里的 5 个标签建上：`gh label create <标签> --description <含义> --force`（外部写入，列进第 3 步的计划，用户确认后再做）。
-8b. 有 GitHub 远端时，接上合并执行器（常浩 2026-12-07 定所有项目默认走它，digital-twin#489）：① 在 digital-twin 的 `projects.json` 照已有项目的写法加一条，`category` 写「活跃」，`github` 写仓库全名，走 digital-twin 的 PR；这个 PR 让执行器多覆盖一个项目，执行器不会自己合，要常浩回一次「合并」作准入（digital-twin#490）；合进去以后新项目就在执行器的覆盖范围里，不用改合并规则。② 第一次推送、`check` 跑过一次后，给 main 开分支保护，要求 `check` 通过：`gh api -X PUT repos/<仓库全名>/branches/main/protection --input -`，内容照 personal-ai-os（`required_status_checks` 为 `{"strict":false,"contexts":["check"]}`，`enforce_admins` false，其余为 null 或 false）。两项都是外部写入，列进第 3 步的计划，用户确认后再做。骨架的 `.github/workflows/ci.yml` 就是执行器要的 CI；项目不是 Node 的，按技术栈改「跑测试」那一步，job 名保持 `check`。
+8b. 有 GitHub 远端时，接上合并执行器（常浩 2026-12-07 定所有项目默认走它，digital-twin#489）。没有 GitHub 远端的项目跳过这一步，不列进计划。
+   - ① 名册：先在 digital-twin 的 `projects.json` 里按完整仓库名（owner/repo）查这个项目。已有、唯一一条、是「活跃」且 `path`、`main` 对得上：不用再登记。没有：照已有项目的写法加一条（`category` 写「活跃」，`github` 写仓库全名），走 digital-twin 的 PR；这个 PR 让执行器多覆盖一个项目，执行器不会自己合，要常浩回一次「合并」作准入（digital-twin#490）。已有但冻结、`path`/`main` 对不上、或同一仓库登记了不止一条：不新增，停下说明情况交常浩定（改这些也要他回「合并」）。名册 PR 合入后拉齐 digital-twin 主目录，执行器只认和 GitHub 上一致的本机名册，拉齐了准入才算完成。
+   - ② 分支保护：第一次推送、`check` 跑过一次后，给 main 开分支保护，要求 `check` 通过：`gh api -X PUT repos/<仓库全名>/branches/main/protection --input -`，内容照 personal-ai-os（`required_status_checks` 为 `{"strict":false,"contexts":["check"]}`，`enforce_admins` false，其余为 null 或 false）。管理员仍能绕过它，它不是执行器之外的独立兜底。
+   - ①②都是外部写入，列进第 3 步的计划，用户确认后再做。
+   - CI：骨架的 `.github/workflows/ci.yml` 就是执行器要的 CI（job 名 `check`，不加 paths 过滤）。项目不是 Node 的，保留 Node 22、共用规则检查和 `node --test tests/*.test.mjs`（跑骨架自带的交接格式测试），另加一步跑项目自己的测试；job 名保持 `check`。它钉着 agent-kit 的一个提交号：agent-kit 共用检查更新后，要升级的话改这个提交号并看 CI 跑过；已经起步的项目不跟着骨架变，各自改。
 9. 用户同意提交时才提交，只提交本次新建的文件。
 
 ## 不做
