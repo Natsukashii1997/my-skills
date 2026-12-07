@@ -3,7 +3,6 @@
 
 import argparse
 import json
-import io
 import math
 import os
 import re
@@ -89,8 +88,8 @@ class Budget:
             raise BudgetEnd(self.stop_reason)
 
     def readline(self, stream, size, count=True):
+        self.check()
         if count:
-            self.check()
             data = stream.readline(min(size, self.max_bytes - self.read_bytes))
             self.read_bytes += len(data)
         else:
@@ -121,11 +120,22 @@ def _zstd_binary():
 
 
 class DecompressedView:
-    def __init__(self, header, tail, expanded_size, changed):
-        self.header = header
-        self.tail = tail
-        self.expanded_size = expanded_size
-        self.changed = changed
+    """单行读取视图不复制尾部；扫描内存上限约为首行 + max_file_bytes + 当前记录。"""
+    def __init__(self, data, start=0):
+        self.data = data
+        self.position = start
+
+    def readline(self, size=-1):
+        end = len(self.data) if size < 0 else min(len(self.data), self.position + size)
+        newline = self.data.find(b"\n", self.position, end)
+        if newline >= 0:
+            end = newline + 1
+        value = bytes(memoryview(self.data)[self.position:end])
+        self.position = end
+        return value
+
+    def tell(self):
+        return self.position
 
 
 def _stat_signature(path):
@@ -133,56 +143,73 @@ def _stat_signature(path):
     return stat.st_size, stat.st_mtime_ns, stat.st_ino
 
 
-def _capture_decompressed(source, path, budget, before):
-    header = bytearray()
-    tail = bytearray()
-    expanded_size = 0
-    header_done = False
-    tail_limit = budget.max_file_bytes
-    while True:
+class CompressedSession:
+    def __init__(self, source, path, budget, before):
+        self.source = source
+        self.path = path
+        self.budget = budget
+        self.before = before
+        self.header = b""
+        self.tail = bytearray()
+        self.expanded_size = 0
+        self.changed = False
+        self.complete = False
+        self.header_eof = False
+
+    def read_header(self):
         try:
-            budget.check()
+            self.header = self.budget.readline(self.source, MAX_LINE_BYTES + 1)
+            self.header_eof = not self.header
+            if (len(self.header) >= MAX_LINE_BYTES + 1 and not self.header.endswith(b"\n")):
+                return self.header
+            if (self.budget.read_bytes >= self.budget.max_bytes
+                    and not self.header.endswith(b"\n")):
+                self.budget.stop_reason = "total_byte_budget_reached"
+                raise CompressedBudgetEnd("total_byte_budget_reached")
         except BudgetEnd as error:
             raise CompressedBudgetEnd(str(error))
-        remaining_budget = budget.max_bytes - budget.read_bytes
-        if remaining_budget <= 0:
-            raise CompressedBudgetEnd("total_byte_budget_reached")
-        try:
-            chunk = source.read(min(64 * 1024, remaining_budget))
         except _ZSTD_CORRUPTION_ERRORS as error:
             raise CompressedRecordError(str(error))
         except OSError as error:
             raise CompressedSourceError(str(error))
-        if not chunk:
-            break
-        expanded_size += len(chunk)
-        budget.read_bytes += len(chunk)
-        if not header_done:
-            newline = chunk.find(b"\n")
-            if newline >= 0:
-                header.extend(chunk[:newline + 1])
-                body = chunk[newline + 1:]
-                header_done = True
-            else:
-                header.extend(chunk)
-                if len(header) > MAX_LINE_BYTES:
-                    header = header[:MAX_LINE_BYTES + 1]
-                    header_done = True
-                body = b""
-        else:
-            body = chunk
-        if header_done and body:
-            tail.extend(body)
-            if len(tail) > tail_limit:
-                del tail[:-tail_limit]
-    if not header_done:
-        header_done = True
-    after = _stat_signature(path)
-    return DecompressedView(bytes(header), bytes(tail), expanded_size, before != after)
+        self.expanded_size = len(self.header)
+        return self.header
+
+    def finish_body(self):
+        while True:
+            try:
+                self.budget.check()
+            except BudgetEnd as error:
+                raise CompressedBudgetEnd(str(error))
+            remaining = self.budget.max_bytes - self.budget.read_bytes
+            if remaining <= 0:
+                self.budget.stop_reason = "total_byte_budget_reached"
+                raise CompressedBudgetEnd("total_byte_budget_reached")
+            try:
+                chunk = self.source.read(min(64 * 1024, remaining))
+            except _ZSTD_CORRUPTION_ERRORS as error:
+                raise CompressedRecordError(str(error))
+            except OSError as error:
+                raise CompressedSourceError(str(error))
+            if not chunk:
+                self.complete = True
+                break
+            self.expanded_size += len(chunk)
+            self.budget.read_bytes += len(chunk)
+            self.tail.extend(chunk)
+            if len(self.tail) > self.budget.max_file_bytes:
+                del self.tail[:-self.budget.max_file_bytes]
+
+    def close(self):
+        try:
+            after = _stat_signature(self.path)
+        except OSError as error:
+            raise CompressedSourceError(str(error))
+        self.changed = self.before != after
 
 
 @contextmanager
-def _compressed_record_stream(path, budget):
+def _compressed_record_stream(path, budget, coverage):
     """流式解压，仅保留首行和不超过单文件预算的尾部。"""
     try:
         before = _stat_signature(path)
@@ -195,16 +222,14 @@ def _compressed_record_stream(path, budget):
             raise CompressedRecordError(str(error))
         except OSError as error:
             raise CompressedSourceError(str(error))
+        session = CompressedSession(source, path, budget, before)
         try:
             with source:
-                view = _capture_decompressed(source, path, budget, before)
-        except (CompressedRecordError, CompressedSourceError, CompressedBudgetEnd):
-            raise
-        except _ZSTD_CORRUPTION_ERRORS as error:
-            raise CompressedRecordError(str(error))
-        except OSError as error:
-            raise CompressedSourceError(str(error))
-        yield view
+                yield session
+        finally:
+            session.close()
+            if session.changed:
+                coverage.issue("file_changed_during_scan", path)
         return
 
     binary = _zstd_binary()
@@ -216,19 +241,18 @@ def _compressed_record_stream(path, budget):
     except OSError:
         yield None
         return
+    session = CompressedSession(process.stdout, path, budget, before)
     try:
-        view = _capture_decompressed(process.stdout, path, budget, before)
-        process.stdout.close()
-        stderr = process.stderr.read()
-        if process.wait():
-            raise CompressedRecordError(stderr.decode("utf-8", "replace"))
-        yield view
-    except Exception:
-        if process.poll() is None:
-            process.kill()
-        process.wait()
-        raise
+        yield session
+        if session.complete or session.header_eof:
+            process.stdout.close()
+            stderr = process.stderr.read()
+            if process.wait():
+                raise CompressedRecordError(stderr.decode("utf-8", "replace"))
     finally:
+        session.close()
+        if session.changed:
+            coverage.issue("file_changed_during_scan", path)
         if process.stdout and not process.stdout.closed:
             process.stdout.close()
         if process.stderr:
@@ -364,7 +388,7 @@ def discover(roots, explicit_files, coverage, budget, counts=None):
 def scan_file(path, start, end, excluded, coverage, inventory, budget, history_counts):
     try:
         if str(path).endswith(".jsonl.zst"):
-            stream_context = _compressed_record_stream(path, budget)
+            stream_context = _compressed_record_stream(path, budget, coverage)
         else:
             @contextmanager
             def open_plain():
@@ -377,19 +401,15 @@ def scan_file(path, start, end, excluded, coverage, inventory, budget, history_c
                 coverage.issue("compressed_record_unreadable_no_decoder", path)
                 return None
             if compressed:
-                view = opened
-                if view.changed:
-                    coverage.issue("file_changed_during_scan", path)
-                stream = io.BytesIO(view.header)
-                before_size = view.expanded_size
-                before_mtime = None
+                session = opened
+                stream = DecompressedView(session.read_header())
+                before_size = None
             else:
-                view = None
+                session = None
                 stream = opened
                 before = os.fstat(stream.fileno())
                 before_size = before.st_size
-                before_mtime = before.st_mtime_ns
-            iterator = records(stream, len(view.header) if compressed else before_size,
+            iterator = records(stream, MAX_LINE_BYTES + 1 if compressed else before_size,
                                path, coverage, budget, count_budget=not compressed)
             first = next(iterator, None)
             if not first or not first[1] or first[1].get("type") != "session_meta":
@@ -420,6 +440,9 @@ def scan_file(path, start, end, excluded, coverage, inventory, budget, history_c
                 coverage.issue("unknown_parent_source", path)
                 return None
 
+            if compressed:
+                session.finish_body()
+                before_size = session.expanded_size
             inventory["parent_files_scanned"] += 1
             limits = set()
             history_mode = meta.get("history_mode")
@@ -434,17 +457,16 @@ def scan_file(path, start, end, excluded, coverage, inventory, budget, history_c
                 limits.add("fork_history_not_reconstructed")
 
             first_event = last_event = None
-            header_end = len(view.header) if compressed else stream.tell()
+            header_end = len(session.header) if compressed else stream.tell()
             remaining_size = before_size - header_end
             tail_sampled = remaining_size > budget.max_file_bytes
             if tail_sampled:
                 coverage.issue("large_file_tail_sample_only", path)
                 inventory["bytes_not_scanned_before_tail"] += remaining_size - budget.max_file_bytes
                 if compressed:
-                    tail_stream = io.BytesIO(view.tail)
-                    tail_remaining = len(view.tail)
-                    fragment = tail_stream.readline(tail_remaining)
-                    tail_remaining -= len(fragment)
+                    tail_start = session.tail.find(b"\n") + 1
+                    tail_stream = DecompressedView(session.tail, tail_start)
+                    tail_remaining = len(session.tail) - tail_start
                     iterator = records(tail_stream, tail_remaining, path, coverage, budget, count_budget=False)
                 else:
                     stream.seek(before.st_size - budget.max_file_bytes)
@@ -457,8 +479,8 @@ def scan_file(path, start, end, excluded, coverage, inventory, budget, history_c
                             break
                     iterator = records(stream, tail_remaining, path, coverage, budget)
             elif compressed:
-                body_stream = io.BytesIO(view.tail)
-                iterator = records(body_stream, len(view.tail), path, coverage, budget,
+                body_stream = DecompressedView(session.tail)
+                iterator = records(body_stream, len(session.tail), path, coverage, budget,
                                    count_budget=False, start_line=1)
             try:
                 for line_number, record in iterator:
@@ -591,6 +613,7 @@ def build_index(roots, explicit_files, start, end, zone_name, excluded,
                 "Budget gaps, read errors or changing files prevent a no-activity conclusion.",
                 "Pagination, forks and compaction describe content limits separately; they do not alone invalidate observed in-window metadata.",
                 "Tail samples are incomplete. Their reported line numbers are relative to the sampled segment.",
+                "Compressed files count decompressed bytes toward the read budget; read_bytes is not directly comparable between compressed and plain files.",
             ],
         },
         "parent_thread_count": len(threads),

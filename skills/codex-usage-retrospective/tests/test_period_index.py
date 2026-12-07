@@ -66,8 +66,15 @@ class PeriodIndexCompressedTests(unittest.TestCase):
     def index(self, paths, **kwargs):
         roots = kwargs.pop("roots", [])
         max_seconds = kwargs.pop("max_seconds", 10)
-        return period_index.build_index(roots, paths, self.start, self.end, "UTC", set(),
+        excluded = kwargs.pop("excluded", set())
+        return period_index.build_index(roots, paths, self.start, self.end, "UTC", excluded,
                                         max_seconds=max_seconds, **kwargs)
+
+    def session_bytes(self, thread_id=None, agent_path="/root", body=b""):
+        header = {"type": "session_meta", "payload": {
+            "id": thread_id or self.thread_id, "source": "cli", "agent_path": agent_path
+        }}
+        return json.dumps(header).encode("utf-8") + b"\n" + body
 
     def test_plain_and_compressed_records_match_and_keep_source_path(self):
         rows = self.content(events=2).splitlines()
@@ -176,11 +183,11 @@ class PeriodIndexCompressedTests(unittest.TestCase):
 
     def test_decompression_time_budget_stops_without_index(self):
         path = self.write_zst(self.root / "rollout-time.jsonl.zst", self.content(events=1))
-        ticks = iter([0, 0, 0, 100])
+        ticks = iter([0, 0, 0, 0, 0, 100])
         with mock.patch.object(period_index.clock, "monotonic", side_effect=lambda: next(ticks, 100)):
             result = self.index([path], max_seconds=1)
         self.assertEqual(result["parent_thread_count"], 0)
-        self.assertIn("compressed_decompress_incomplete", result["coverage"]["issue_counts"])
+        self.assertIn("time_budget_reached", result["coverage"]["issue_counts"])
 
     def test_compressed_source_open_error_has_distinct_issue(self):
         path = self.root / "rollout-source.jsonl.zst"
@@ -198,6 +205,73 @@ class PeriodIndexCompressedTests(unittest.TestCase):
             result = self.index([path])
         self.assertEqual(result["parent_thread_count"], 1)
         self.assertIn("file_changed_during_scan", result["coverage"]["issue_counts"])
+
+    def test_rejected_compressed_headers_do_not_consume_body_budget(self):
+        subagent_id = "22345678-1234-5678-1234-567812345678"
+        subagent = self.write_zst(self.root / "rollout-subagent.jsonl.zst",
+                                  self.session_bytes(subagent_id, "/agent", b"x" * (4 * 1024 * 1024)))
+        parent = self.write_zst(self.root / "rollout-parent.jsonl.zst",
+                                self.content(events=1))
+        now = 1_800_000_000_000_000_000
+        os.utime(parent, ns=(now - 2_000_000_000, now - 2_000_000_000))
+        os.utime(subagent, ns=(now, now))
+        budget = len(self.session_bytes(subagent_id, "/agent")) + len(self.content(events=1)) + 100
+        result = self.index([subagent, parent], max_bytes=budget, max_file_bytes=budget)
+        self.assertEqual(result["parent_thread_count"], 1)
+        self.assertEqual(result["threads"][0]["local_files"], [str(parent)])
+        self.assertLess(result["coverage"]["budgets"]["read_bytes"], 4096)
+
+        excluded_id = "32345678-1234-5678-1234-567812345678"
+        excluded = self.write_zst(self.root / "rollout-excluded.jsonl.zst",
+                                  self.session_bytes(excluded_id, body=b"x" * 1024 * 1024))
+        excluded_result = self.index([excluded], excluded={excluded_id})
+        self.assertEqual(excluded_result["parent_thread_count"], 0)
+        self.assertLess(excluded_result["coverage"]["budgets"]["read_bytes"], 1024)
+
+        invalid = self.write_zst(self.root / "rollout-invalid-header.jsonl.zst",
+                                 b"not-json\n" + b"x" * 1024 * 1024)
+        invalid_result = self.index([invalid])
+        self.assertEqual(invalid_result["parent_thread_count"], 0)
+        self.assertEqual(invalid_result["coverage"]["issue_counts"]["malformed_record"], 1)
+        self.assertLess(invalid_result["coverage"]["budgets"]["read_bytes"], 1024)
+
+    def test_tail_boundaries_and_oversized_header_match_plain_files(self):
+        header = self.session_bytes().split(b"\n", 1)[0] + b"\n"
+        body = self.content(events=1).split(b"\n", 1)[1]
+        body_len = len(body)
+        for label, max_file_bytes in (("equal", body_len), ("smaller", body_len + 1), ("greater", body_len - 1)):
+            with self.subTest(label=label):
+                raw = header + body
+                plain = self.root / ("rollout-%s.jsonl" % label)
+                compressed = self.root / ("rollout-%s-copy.jsonl.zst" % label)
+                plain.write_bytes(raw)
+                self.write_zst(compressed, raw)
+                plain_result = self.index([plain], max_file_bytes=max_file_bytes, max_bytes=100000)
+                zst_result = self.index([compressed], max_file_bytes=max_file_bytes, max_bytes=100000)
+                zst_threads = [dict(row, local_files=[]) for row in zst_result["threads"]]
+                plain_threads = [dict(row, local_files=[]) for row in plain_result["threads"]]
+                self.assertEqual(zst_threads, plain_threads)
+                self.assertEqual(zst_result["coverage"]["issue_counts"], plain_result["coverage"]["issue_counts"])
+                self.assertEqual(zst_result["coverage"]["inventory"].get("bytes_not_scanned_before_tail", 0),
+                                 plain_result["coverage"]["inventory"].get("bytes_not_scanned_before_tail", 0))
+
+        oversized_header = json.dumps({"type": "session_meta", "payload": {"id": self.thread_id,
+                                                                                "source": "cli", "agent_path": "/root",
+                                                                                "extra": "x" * 200}}).encode() + b"\n"
+        raw = oversized_header + self.content(events=1).split(b"\n", 1)[1]
+        plain = self.root / "rollout-oversized.jsonl"
+        compressed = self.root / "rollout-oversized-copy.jsonl.zst"
+        plain.write_bytes(raw)
+        self.write_zst(compressed, raw)
+        with mock.patch.object(period_index, "MAX_LINE_BYTES", 64):
+            plain_result = self.index([plain], max_bytes=100000)
+            zst_result = self.index([compressed], max_bytes=100000)
+        zst_threads = [dict(row, local_files=[]) for row in zst_result["threads"]]
+        plain_threads = [dict(row, local_files=[]) for row in plain_result["threads"]]
+        self.assertEqual(zst_threads, plain_threads)
+        self.assertEqual(zst_result["coverage"]["issue_counts"], plain_result["coverage"]["issue_counts"])
+        self.assertEqual(zst_result["coverage"]["inventory"].get("bytes_not_scanned_before_tail", 0),
+                         plain_result["coverage"]["inventory"].get("bytes_not_scanned_before_tail", 0))
 
 
 if __name__ == "__main__":
