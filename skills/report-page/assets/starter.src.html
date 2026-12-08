@@ -6,10 +6,10 @@
 <title>【待填：报告标题】</title>
 <meta name="claude:search" content="【待填：两到四句，说这份报告是什么、读者在里面做什么、页面长什么样】">
 <!-- 可视化方案（写页面前先填；检查脚本会找这一段）
-| 节 | 回答读者的哪个问题 | 图的种类（场景 / 数据 / 结构） | 用什么画（组件名，或现画） | 为什么不用别的 |
-|---|---|---|---|---|
-| 【待填】 |  |  |  |  |
-场景图另写：谁、在哪、用什么、在做什么、关键的一步；静态 SVG 还是交互，为什么。
+| 节 | 回答读者的哪个问题 | 图前观点（这张图证明了什么） | 图的种类（场景 / 数据 / 结构） | 用什么画（组件名，或现画） | 为什么不用别的 |
+|---|---|---|---|---|---|
+| 【待填】 |  |  |  |  |  |
+场景图另写：谁、在哪、眼前是哪块界面或场合（写进 data-surface）、在做什么、关键的一步；静态 SVG 还是压缩演示（10–20 秒），为什么。
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -28,8 +28,8 @@
 <main>
 <header class="hero">
  <div class="wrap">
-  <h1>【待填：一句带判断的论点，不是题目】</h1>
-  <p class="lede">【待填：用一句人话讲最关键的发现】</p>
+  <h1>【待填：一句不超过证据的论点，24 字内，只用读者认得的词】<mark>【待填：最该记住的词】</mark></h1>
+  <p class="lede">【待填：一句人话讲这个数怎么测出来的（样本、单位），还说明不了什么】</p>
   <div class="evid">
    <figure class="fig">
     <p>【待填：一样证据：一张数据图或一张场景图】</p>
@@ -50,12 +50,13 @@
 
 <section class="sec" id="s-1">
  <div class="wrap">
-  <div class="sh"><h2 data-n="01">【待填：这一节的结论句】</h2></div>
+  <div class="sh"><h2 data-n="01">【待填：这一节的结论句，只放一个观点，20 字内】<mark>【待填：关键词】</mark></h2></div>
   <div class="bd">
-   <p class="lead">【待填：先摆证据（原话或数字），再下判断；一两句】</p>
+   <p class="lead">【待填：先摆证据（原话或数字），再下判断；一两句，不重复标题】</p>
+   <h3 class="pt">【待填：这张图证明了什么，一句话，24 字内；一节只有一张数据图时删掉这一行，标题就是它的观点】</h3>
    <figure class="fig">
     <p>【待填：这一节的图】</p>
-    <figcaption class="cap"><b>图 2</b>【待填：这张图说明了什么】</figcaption>
+    <figcaption class="cap"><b>图 2</b>【待填：怎么读这张图、单位、样本、口径；观点已写在图前，这里不复述】</figcaption>
    </figure>
   </div>
  </div>

@@ -7,9 +7,11 @@
 | 组件 | 写法 | 注意 |
 |---|---|---|
 | 顶栏导航 | `header.top > .in > .brand + nav.nav > a[href=#id]` | 标签 4 个字；点击平滑滚动，当前节自动高亮 |
-| 首屏 | `header.hero > .wrap > h1(em) + p.lede + .evid(figure[data-viz] + ul.figs) + dl.meta` | `.figs` 每行 `<li><b>数字</b><span>说明</span></li>`；`.meta` 里必须有“口径” |
-| 章节 | `section.sec[#id]`（隔一节加 `.alt`）`> .wrap > .sh > h2[data-n]` + `.bd` | 不加 kicker、eyebrow |
-| 读法 | `p.lead`，原话用 `<q>「…」</q>`，重点用 `<b>` | 先证据后判断 |
+| 首屏 | `header.hero > .wrap > h1(mark) + p.lede + .evid(figure[data-viz] + ul.figs) + dl.meta` | h1 不超过 24 字、`<mark>` 高亮一处；`.figs` 每行 `<li><b>数字</b><span>说明</span></li>`；`.meta` 里必须有“口径” |
+| 章节 | `section.sec[#id]`（隔一节加 `.alt`）`> .wrap > .sh > h2[data-n](mark)` + `.bd` | h2 一个观点、不超过 20 字、`<mark>` 高亮一处；不加 kicker、eyebrow |
+| 高亮 | 标题里 `<mark>关键词</mark>`；`<mark class="c">` 只变色 | 默认荧光笔下划线；每个 h1 / h2 恰好一处，同一页用同一种 |
+| 读法 | `p.lead`，原话用 `<q>「…」</q>`，重点用 `<b>` | 先证据后判断，一两句，不重复标题 |
+| 图前观点 | `h3.pt`，紧挨在它说的那张图前面 | 这张图证明了什么，一句话、不超过 24 字；一节两张以上数据图时每张都要有 |
 | 结论清单 | `ol.concl > li > span.tg + p.cl + p.ev` | 一页结论专用 |
 | 数据事实 | `.facts > div > .v + b + p` | 一组带大数字的发现，最多 3 个 |
 | 材料台账 | `.ledger > div > b + p + span.bdg.t-acc / t-acc2 / t-mute / t-risk` | 可直接用 / 要拍板 / 只看方向 / 待补 |
@@ -72,11 +74,11 @@
 
 ## 通用底座（给现画的场景图用）
 
-场景图没有组件：画什么、长什么样，每份报告按任务自己画（默认内嵌 SVG，必须看先后才懂的才做交互）。组件库只给两样不管画什么都用得上的底座，用不用由报告自己定。
+场景图没有组件：画什么、长什么样，每份报告按任务自己画这个人眼前真实的界面或场合（默认内嵌 SVG，必须看先后才懂的才做压缩演示）。组件库只给两样不管画什么都用得上的底座，用不用由报告自己定。
 
 ### 场景图的标注
 
-场景图的 figure 加 `data-kind="scene"`，图注或画板说明里写明哪些是“示意”（真实截图写“截图”），检查脚本会查；一节放两张以上场景图会提示。颜色只用令牌（SVG 里写 `fill="var(--acc)"`、`stroke="var(--line3)"`），图标用 `RK.icon(名字)`（`chat`、`user`、`cal`、`grid`、`search`、`bell`、`edit`、`tag`、`next`、`play`、`pause`、`redo`、`diamond`、`arr`）。
+场景图的 figure 加 `data-kind="scene"` 和 `data-surface="画的是哪块真实界面或场合"`（如“班主任的企微电脑端会话窗口”；装进画板的算写了），图注或画板说明里写明哪些是“示意”（真实截图写“截图”），这两样检查脚本都会查；一节放两张以上场景图会提示。泳道、时间轴不是场景图。颜色只用令牌（SVG 里写 `fill="var(--acc)"`、`stroke="var(--line3)"`），图标用 `RK.icon(名字)`（`chat`、`user`、`cal`、`grid`、`search`、`bell`、`edit`、`tag`、`next`、`play`、`pause`、`redo`、`diamond`、`arr`）。
 
 ### 画板 `figure[data-board]`
 
