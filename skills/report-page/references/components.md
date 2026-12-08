@@ -35,7 +35,7 @@
 加 `data-frame="none"` 不要外框。`tone` 只能是 `acc`（主线 / 系统）、`acc2`（人 / 对照 / 要拍板）、`risk`（风险）、`cat`（分类）、`mute`（中性）。带 ★ 的是必填字段，检查脚本会查。
 
 ### units 份额格
-`★total` 总量；`per` 每格多少（或 `cells` 直接给格数）；`cols` 每行几格；`title`、`unitNote`、`aria`；`★parts[]`：`share`（0–1）、`tone`、`big`（大字，如“60%”）、`label`、`sub`。最后一组自动补满剩余格。
+`★total` 总量；`per` 每格多少（或 `cells` 直接给格数）；`cols` 每行几格；`title`、`unitNote`、`aria`；`★parts[]`：`share`（0–1）、`tone`、`hollow`（画成空心点，适合“没发生 / 缺失”的那部分）、`big`（大字，如“60%”）、`label`、`sub`。最后一组自动补满剩余格。颜色自动压低到 55–78%，不要用整块实色。
 
 ### dayline 一天场景
 `★hours` 24 个数；`peaks` 尖峰小时；`night` 如 `[23,7]`；`unit`、`counter`（“已来信”）、`title`、`feedTitle`、`seconds`（指针走完 24 小时的秒数，默认 18，不含停顿）、`hold`（每个推送时刻停顿的毫秒数，默认 1200；四个时刻时一共约 23 秒）；`★moments[]`：`t`（“08:30”）、`title`、`sub`、`lines[]`、`fact`。默认显示终态，进入视口自动播一次；能暂停、重播、拖动。

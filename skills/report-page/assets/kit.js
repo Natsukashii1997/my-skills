@@ -30,7 +30,7 @@ RK.units = (h, s) => {
   need(s, ['total', 'parts']);
   const per = s.per || 1, n = s.cells || Math.ceil(s.total / per);
   let cells = '', used = 0;
-  s.parts.forEach((p, i) => { const c = i === s.parts.length - 1 ? n - used : Math.round(n * p.share); used += c; cells += `<i class="${tone(p.tone)}"></i>`.repeat(Math.max(0, c)); });
+  s.parts.forEach((p, i) => { const c = i === s.parts.length - 1 ? n - used : Math.round(n * p.share); used += c; cells += `<i class="${tone(p.tone)}${p.hollow ? ' hollow' : ''}"></i>`.repeat(Math.max(0, c)); });
   h.innerHTML = (s.title ? `<div class="fh"><b>${esc(s.title)}</b>${s.unitNote ? `<span>${esc(s.unitNote)}</span>` : ''}</div>` : '') +
     `<div class="units"><div class="u-grid" style="--cols:${s.cols || 35}" role="img" aria-label="${esc(s.aria || s.title || '')}">${cells}</div>` +
     `<div class="u-legend">${s.parts.map(p => `<div class="u-part ${tone(p.tone)}"><b>${esc(p.big)}</b><span>${esc(p.label)}</span>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</div>`).join('')}</div></div>`;
