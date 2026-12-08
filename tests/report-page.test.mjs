@@ -97,6 +97,19 @@ test('新组件缺必填字段判不通过', () => {
   assert.match(r.stdout, /组件 heatmap 缺必填字段 values/);
 });
 
+test('字号层级：主标题、小标题 / 图前观点、副标题、正文、小字，相邻两级差 1.2 倍以上', () => {
+  const css = fs.readFileSync(path.join(skill, 'assets', 'kit.css'), 'utf8');
+  const tok = (n) => { const m = css.match(new RegExp(`--${n}:\\s*(?:clamp\\(\\s*)?([\\d.]+)px`)); assert.ok(m, `kit.css 缺 --${n}`); return +m[1]; };
+  const rule = (sel) => { const m = css.match(new RegExp(`(?:^|\\n)${sel.replace('.', '\\.')}\\{[^}]*font-size:\\s*([^;}]+)`)); assert.ok(m, `kit.css 缺 ${sel} 的字号`); const v = m[1].trim(); const r = v.match(/^var\(--([\w-]+)\)$/); return r ? tok(r[1]) : parseFloat(v); };
+  const lv = [['主标题 h2（最小值）', tok('fs-1')], ['小标题 .h3', rule('.h3')], ['图前观点 .pt', rule('.pt')], ['副标题 .lead', rule('.lead')], ['正文', tok('fs-3')], ['小字', tok('fs-4')]];
+  assert.equal(lv[1][1], lv[2][1], '小标题和图前观点同一级');
+  for (const [i, [name, px]] of lv.entries()) {
+    if (i === 0 || i === 2) continue;
+    const [pn, pp] = lv[i === 3 ? 2 : i - 1];
+    assert.ok(pp / px >= 1.2, `${pn} ${pp}px 和 ${name} ${px}px 只差 ${(pp / px).toFixed(2)} 倍`);
+  }
+});
+
 // ---------- 真浏览器 ----------
 const hasPlaywright = () => { try { return Boolean(findPlaywright()); } catch { return false; } };
 const skip = { skip: !hasPlaywright() && '本机没有 Playwright' };
