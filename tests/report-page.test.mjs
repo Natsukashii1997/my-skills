@@ -87,7 +87,7 @@ test('画板和场景图：没写“示意”判不通过，写了就通过', ()
 });
 
 test('一节放两张场景图给提示，不拦', () => {
-  const r = lintHtml(mini(scene('', '示意：上午', 1) + scene('', '示意：下午', 2)));
+  const r = lintHtml(mini(scene(' data-surface="企微会话窗口"', '示意：上午', 1) + scene(' data-surface="企微会话窗口"', '示意：下午', 2)));
   assert.equal(r.status, 0, r.stdout);
   assert.match(r.stdout, /放了 2 张场景图/);
 });

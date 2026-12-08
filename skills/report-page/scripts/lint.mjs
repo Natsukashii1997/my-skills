@@ -3,10 +3,13 @@
 // 用法：node lint.mjs <报告.html> [--final]
 //   --final  交付前用：还没内联组件库（没跑 build.mjs）就算不通过
 // ❌ 不通过：导航和章节对不上；某节没有 h2 或没有视觉锚点；图注没以「图 N / 表 N」开头或编号不连续；
+//            标题：h1 超过 24 字、h2 超过 20 字、图前观点（h3.pt）超过 24 字、用分号塞几个观点；h1 / h2 没高亮关键词（<mark>）或高亮不止一处；
+//            一节两张以上数据图时，某张图前面没有图前观点；
 //            data-viz 的数据不是合法 JSON、组件名不认识、缺必填字段；画板（data-board）和场景图（data-kind="scene"）没写「示意」；
+//            场景图没写画的是哪块真实界面或场合（data-surface，画板算写了）；时间轴演示（seconds）超过 20 秒；
 //            雷达图图注没写怎么归一；首屏没有证据图或数字列、没有口径行；标题上方挂小标签（kicker / eyebrow）；远程图片；
 //            --final 时：还有「【待填」、没有「可视化方案」、没内联组件库
-// ⚠️ 提示：h2 太短像标签；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板；一节放了两张以上场景图；留着参考页的「示例数据」
+// ⚠️ 提示：h2 太短像标签；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板；一节放了两张以上场景图、超过 5 张数据图；留着参考页的「示例数据」
 // 退出码：0 通过（可以有提示）；1 有不通过；2 用法错误。
 import { readFileSync } from 'node:fs';
 
@@ -38,12 +41,33 @@ for (const id of navIds) if (!secs.some(s => s.id === id)) fails.push(`导航指
 for (const s of secs) if (!navIds.includes(s.id)) fails.push(`#${s.id} 这一节不在导航里`);
 if (secs.map(s => s.id).filter(id => navIds.includes(id)).join() !== navIds.filter(id => secs.some(s => s.id === id)).join()) fails.push('导航顺序和章节顺序不一致');
 
+// 标题：一个标题只放一个观点，关键词高亮一处（SKILL.md 第四步）。还是占位的不查，交给「【待填」那一条
+const vis = s => [...text(s)].filter(c => /[\p{L}\p{N}]/u.test(c)).length;
+const head = (where, inner, max, mark) => {
+  if (/【待填/.test(inner)) return;
+  const t = text(inner), n = vis(inner), k = (inner.match(/<mark\b/g) || []).length;
+  if (n > max) fails.push(`${where}「${t}」${n} 字，超过 ${max} 字：只留一个判断，解释挪进副标题`);
+  if (/[；;]/.test(t)) fails.push(`${where}「${t}」用分号塞了几个观点：只留一个，其余挪进副标题或正文`);
+  if (mark && !k) fails.push(`${where}「${t}」没有高亮：把最关键的那个词放进 <mark>`);
+  if (mark && k > 1) fails.push(`${where}「${t}」高亮了 ${k} 处：只留最关键的一处`);
+};
+const h1 = (html.match(/<header class="hero">[\s\S]*?<h1\b[^>]*>([\s\S]*?)<\/h1>/) || [])[1];
+if (h1 != null) head('首屏论点', h1, 24, true);
+for (const m of html.matchAll(/<h3\b[^>]*class="[^"]*\bpt\b[^"]*"[^>]*>([\s\S]*?)<\/h3>/g)) head('图前观点', m[1], 24, false);
+
 for (const s of secs) {
   const h2 = s.body.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/);
   if (!h2) { fails.push(`#${s.id} 没有 h2 结论句`); continue; }
   const t = text(h2[1]);
   if ([...t].length <= 6) warns.push(`#${s.id} 的标题「${t}」太短，像标签不像结论`);
+  head(`#${s.id} 的标题`, h2[1], 20, true);
   if (!/<figure\b|class="concl"|class="chk"/.test(s.body)) fails.push(`#${s.id}「${t}」没有视觉锚点（figure / 结论清单 / 待确认清单）`);
+  // 图前观点：一节两张以上数据图（图注以「图」开头、不是场景图），每张图前先用一句话说它证明了什么
+  const seq2 = [...s.body.matchAll(/<figure\b[\s\S]*?<\/figure>|<h3\b[^>]*class="[^"]*\bpt\b/g)].map(m => m[0]);
+  const isData = f => /^<figure/.test(f) && !/^<figure\b[^>]*data-kind="scene"/.test(f) && /^图/.test(text((f.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/) || [])[1] || ''));
+  const nData = seq2.filter(isData).length;
+  if (nData > 5) warns.push(`#${s.id} 放了 ${nData} 张数据图：只留直接支撑本节结论的，补充验证和明细挪进附录`);
+  if (nData >= 2) { let pt = false; for (const f of seq2) { if (!/^<figure/.test(f)) { pt = true; continue; } if (isData(f) && !pt) fails.push(`#${s.id}：${(text(f.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/)[1]).match(/^图\s*\d+/) || ['一张图'])[0]} 前面没有图前观点（<h3 class="pt">）：一节两张以上数据图时，每张图前先用一句话说它证明了什么`); pt = false; } }
 }
 
 // 标题上方的小标签（impeccable 禁用，SKILL.md 第四步）
@@ -77,8 +101,14 @@ for (const f of html.matchAll(/<figure\b[^>]*>[\s\S]*?<\/figure>/g)) {
   const board = tag.match(/data-board="([^"]*)"/);
   if (board && !/示意|截图/.test(board[1])) fails.push(`画板「${(tag.match(/data-title="([^"]*)"/) || [])[1] || ''}」的 data-board 没写“示意”（真实截图写“截图”）`);
   if (/data-kind="scene"/.test(tag) && !/示意|截图/.test(cap + (board ? board[1] : ''))) fails.push(`场景图没写“示意”：${cap.slice(0, 24)}…（图注或画板说明里写明哪些是示意）`);
+  if (/data-kind="scene"/.test(tag) && !board && !/data-surface="[^"]+"/.test(tag)) fails.push(`场景图没写画的是哪块真实界面或场合：${cap.slice(0, 24)}…（figure 上加 data-surface，如「班主任的企微电脑端会话窗口」；泳道、时间轴是结构图，不是场景图）`);
 }
 for (const s of secs) { const n = (s.body.match(/<figure\b[^>]*data-kind="scene"/g) || []).length; if (n > 1) warns.push(`#${s.id} 放了 ${n} 张场景图：讲场景的节一张核心场景图就够`); }
+// 时间轴演示是压缩的：整段 10–20 秒（组件库自带的播放器代码不算）
+for (const sc of raw.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+  if (/RK\.timeline = \(/.test(sc[1])) continue;
+  for (const m of sc[1].matchAll(/\bseconds\s*:\s*(\d+(?:\.\d+)?)/g)) if (+m[1] > 20) fails.push(`时间轴演示 ${m[1]} 秒，超过 20 秒：演示是压缩的，整段 10–20 秒走完，不按真实时长`);
+}
 const vizCount = (html.match(/data-viz="/g) || []).length, specCount = (html.match(/data-viz="[\w-]+"[^>]*>\s*<script type="application\/json">/g) || []).length;
 if (vizCount !== specCount) fails.push(`有 ${vizCount - specCount} 个 data-viz 后面没紧跟数据（<script type="application/json">）`);
 
