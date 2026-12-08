@@ -9,7 +9,7 @@
 //            场景图没写画的是哪块真实界面或场合（data-surface，画板算写了）；时间轴演示（seconds）超过 20 秒；
 //            雷达图图注没写怎么归一；首屏没有证据图或数字列、没有口径行；标题上方挂小标签（kicker / eyebrow）；远程图片；
 //            --final 时：还有「【待填」、没有「可视化方案」、没内联组件库
-// ⚠️ 提示：h2 太短像标签；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板；一节放了两张以上场景图、超过 5 张数据图；留着参考页的「示例数据」
+// ⚠️ 提示：h2 太短像标签；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板；一节放了两张以上场景图、正文（折叠区外）超过 5 张数据图；留着参考页的「示例数据」
 // 退出码：0 通过（可以有提示）；1 有不通过；2 用法错误。
 import { readFileSync } from 'node:fs';
 
@@ -66,7 +66,9 @@ for (const s of secs) {
   const seq2 = [...s.body.matchAll(/<figure\b[\s\S]*?<\/figure>|<h3\b[^>]*class="[^"]*\bpt\b/g)].map(m => m[0]);
   const isData = f => /^<figure/.test(f) && !/^<figure\b[^>]*data-kind="scene"/.test(f) && /^图/.test(text((f.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/) || [])[1] || ''));
   const nData = seq2.filter(isData).length;
-  if (nData > 5) warns.push(`#${s.id} 放了 ${nData} 张数据图：只留直接支撑本节结论的，补充验证和明细挪进附录`);
+  // 放进折叠区（<details>）的补充验证不算在正文里
+  const nShown = [...s.body.replace(/<details\b[\s\S]*?<\/details>/g, '').matchAll(/<figure\b[\s\S]*?<\/figure>/g)].map(m => m[0]).filter(isData).length;
+  if (nShown > 5) warns.push(`#${s.id} 正文放了 ${nShown} 张数据图：只留直接支撑本节结论的，补充验证放节末折叠区，明细挪进附录`);
   if (nData >= 2) { let pt = false; for (const f of seq2) { if (!/^<figure/.test(f)) { pt = true; continue; } if (isData(f) && !pt) fails.push(`#${s.id}：${(text(f.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/)[1]).match(/^图\s*\d+/) || ['一张图'])[0]} 前面没有图前观点（<h3 class="pt">）：一节两张以上数据图时，每张图前先用一句话说它证明了什么`); pt = false; } }
 }
 
