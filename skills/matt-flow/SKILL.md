@@ -2,7 +2,7 @@
 name: matt-flow
 description: 「Matt 流程向导」：常浩要做软件、改代码时使用：做功能、改东西、修代码 bug、开新项目、「我想做个 X 软件 / 功能」，或开发流程进行中问「下一步呢」。先判 0–3 档（顺手改 / 轻量 / 标准 / 大雾）或认出半路入口，按 Matt Pocock 技能的顺序带着走，每站结束告诉他下一步回什么。只管判档、导航和衔接。不用于：纯问答、只跑某个命令、写文章、和开发无关的查资料、飞书操作；本机定时任务、后台服务、机器人没反应（用 automation-checkup）；业务流程要不要用 AI、飞书自动化（不是开发任务，直接对话聊清楚）；常浩点名某个技能时直接用那个技能。
 metadata:
-  version: "2.2.1"
+  version: "2.3.0"
   governance:
     network: optional
     external-writes: optional
