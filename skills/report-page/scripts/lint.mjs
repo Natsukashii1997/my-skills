@@ -47,7 +47,7 @@ for (const s of secs) {
   if (!/<figure\b|class="concl"|class="chk"/.test(s.body)) fails.push(`#${s.id}「${t}」没有视觉锚点（figure / 结论清单 / 待确认清单）`);
 }
 
-// 标题上方的小标签（impeccable 禁用，规则第 1 条）
+// 标题上方的小标签（impeccable 禁用，SKILL.md 第四步）
 if (/class="[^"]*\b(kicker|eyebrow|no)\b/.test(html)) fails.push('标题上方挂了小标签（kicker / eyebrow / .no）：删掉，让标题自己说话；节号写在 h2 的 data-n 上');
 
 // 图注编号（图和表共用一套编号）
@@ -69,7 +69,7 @@ for (const m of html.matchAll(/data-viz="([\w-]+)"[^>]*>\s*<script type="applica
   if (/^(mock|scene)-/.test(type) && !/示意/.test(spec.board?.note || '')) fails.push(`画板 ${spec.board?.title || type} 的 note 没写“示意”`);
   if (type === 'scene-day' && spec.hours && spec.hours.length !== 24) fails.push('scene-day 的 hours 要正好 24 个数');
 }
-// 雷达图各轴量纲不同，必须先归一，并在图注里写怎么归一（规则三）
+// 雷达图各轴量纲不同，必须先归一，并在图注里写怎么归一（SKILL.md 第五步）
 for (const f of html.matchAll(/<figure\b[^>]*data-viz="radar"[\s\S]*?<\/figure>/g)) {
   const cap = (f[0].match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/) || [])[1] || '';
   if (!/归一/.test(text(cap))) fails.push('雷达图的图注没写怎么归一（如“各轴除以三人里的最大值”）');
