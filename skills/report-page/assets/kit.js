@@ -348,9 +348,11 @@ const boardify = fig => {
 };
 
 /* ---------- 通用底座二：时间轴播放器。给现画的交互场景用：场景自己画（SVG / HTML），播放器只管时间。
-   RK.timeline(容器, {render(t, {playing}), start, end, marks:[{t, until, label}], density, format, ticks, seconds, slow, hold, autoplay})
-   render 按 t 画出这一刻的画面，返回这一刻的旁白（可不返回）。默认停在终点（完整终态）；播放到每个关键时刻前后放慢；
-   能暂停、重播、拖动、跳到关键时刻；开了「减少动态效果」不连续走，只逐个跳到每个关键时刻处理完（until）的样子 ---------- */
+   RK.timeline(容器, {render(t, {playing}), start, end, marks:[{t, until, label}], density, format, ticks, seconds, hold, autoplay})
+   render 按 t 画出这一刻的画面，返回这一刻的旁白（可不返回）。默认停在终点（完整终态）。
+   演示是压缩的：整段固定 seconds 秒（默认 12，上限 20），和场景里真实过了多久无关；每个关键时刻（t 到 until）各占约 1 秒，
+   其余时间按长短分给关键时刻之间的空档。能暂停、重播、拖动、跳到关键时刻；
+   开了「减少动态效果」不连续走，只逐个跳到每个关键时刻处理完（until）的样子 ---------- */
 RK.timeline = (host, o) => {
   if (!host || typeof o?.render !== 'function') throw new Error('RK.timeline(容器, {render}) 要给容器和 render(t)');
   const A = o.start ?? 0, B = o.end ?? 1440, span = B - A;
@@ -369,14 +371,25 @@ RK.timeline = (host, o) => {
   const q = s => wrap.querySelector(s), now = q('.tlc-now'), say = q('.tlc-say'), range = q('input'), pb = q('[data-a=play]');
   const st = {t: B, playing: false, raf: 0, last: 0};
   const draw = t => { t = Math.max(A, Math.min(B, t)); st.t = t; const s = o.render(t, {playing: st.playing && !reduce}); now.textContent = fmt(t); range.value = t; if (s != null) say.textContent = s; };
-  const v0 = span / ((o.seconds || 12) * 1000), slow = o.slow || 40, pad = [span / 2880, span / 960], Z = K.map(k => [k.t - pad[0], k.done + pad[1]]);
+  // 压缩演示：先排一张“场景时间 → 演示毫秒”的分段表，关键时刻的窗口各占 W 毫秒，空档按长短分剩下的时间
+  if (o.seconds > 20) console.warn('RK.timeline：seconds 上限 20 秒，演示是压缩的，不按真实时长走；已按 20 秒播');
+  const T = Math.max(1, Math.min(20, o.seconds || 12)) * 1000, pad = span / 400, W = Math.min(1200, T * .5 / Math.max(1, K.length));
+  const win = [];
+  for (const k of K) { const a = Math.max(A, k.t - pad), b = Math.min(B, k.done + pad), l = win.at(-1); if (l && a <= l.b) { l.b = Math.max(l.b, b); l.ms += W; } else win.push({a, b, ms: W}); }
+  const segs = []; let x = A;
+  for (const w of win) { if (w.a > x) segs.push({a: x, b: w.a}); segs.push(w); x = w.b; }
+  if (x < B) segs.push({a: x, b: B});
+  const gap = segs.filter(g => g.ms == null), gapLen = gap.reduce((n, g) => n + g.b - g.a, 0), rest = Math.max(T * .3, T - win.reduce((n, w) => n + w.ms, 0));
+  gap.forEach(g => { g.ms = rest * (g.b - g.a) / gapLen; });
   const setBtn = on => { pb.querySelector('svg').innerHTML = ICON[on ? 'pause' : 'play']; pb.querySelector('span').textContent = on ? '暂停' : (o.playLabel || '播放'); };
   const stop = () => { st.playing = false; cancelAnimationFrame(st.raf); clearTimeout(st.raf); setBtn(false); };
   const frame = ts => {
     if (!st.playing) return;
-    const dt = Math.min(64, ts - st.last); st.last = ts;
-    const p = st.t; let n = p + dt * (Z.some(([a, b]) => p >= a && p < b) ? v0 / slow : v0);
-    const z = Z.find(([a]) => a > p && a <= n); if (z) n = z[0];
+    let dt = Math.min(64, ts - st.last), n = st.t; st.last = ts;
+    while (dt > 0 && n < B) {
+      const g = segs.find(s => n >= s.a && n < s.b) || segs.at(-1), rate = (g.b - g.a) / Math.max(1, g.ms), need = (g.b - n) / rate;
+      if (dt < need) { n += dt * rate; dt = 0; } else { n = g.b; dt -= need; }
+    }
     draw(n);
     if (n >= B) { stop(); return; }
     st.raf = requestAnimationFrame(frame);
