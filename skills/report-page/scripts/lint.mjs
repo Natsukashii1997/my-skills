@@ -3,7 +3,7 @@
 // 用法：node lint.mjs <报告.html> [--final]
 //   --final  交付前用：还没内联组件库（没跑 build.mjs）就算不通过
 // ❌ 不通过：导航和章节对不上；某节没有 h2 或没有视觉锚点；图注没以「图 N / 表 N」开头或编号不连续；
-//            data-viz 的数据不是合法 JSON、组件名不认识、缺必填字段；产品画板的 note 没写「示意」；
+//            data-viz 的数据不是合法 JSON、组件名不认识、缺必填字段；产品画板和场景图的 note 没写「示意」；雷达图图注没写怎么归一；
 //            首屏没有证据图或数字列、没有口径行；标题上方挂小标签（kicker / eyebrow）；远程图片
 // ⚠️ 提示：h2 太短像标签；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板
 // 退出码：0 通过（可以有提示）；1 有不通过；2 用法错误。
@@ -14,14 +14,17 @@ if (!file) { console.error('用法：node lint.mjs <报告.html> [--final]'); pr
 const raw = readFileSync(file, 'utf8');
 // 内联进来的组件库（无属性的 <script> / <style>）不算报告内容，先去掉；数据块 <script type="application/json"> 保留
 const html = raw.replace(/<script>[\s\S]*?<\/script>/g, '').replace(/<style>[\s\S]*?<\/style>/g, '');
-const text = s => s.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+// 去标签时补一个空格：「<b>图 1</b>5 / 8…」不能被读成「图 15」
+const text = s => s.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const fails = [], warns = [];
 
 // 组件和必填字段（和 kit.js 的渲染器一一对应；加组件时两边一起加）
 const NEED = {
-  units: ['total', 'parts'], dayline: ['hours', 'moments'], graph: ['nodes', 'edges'], states: ['main'],
+  units: ['total', 'parts'], graph: ['nodes', 'edges'], states: ['main'],
   flow: ['columns', 'steps'], compare: ['a', 'b', 'metrics'], roadmap: ['phases', 'lanes', 'items'],
   scorecard: ['rows'], bars: ['items'],
+  line: ['x', 'series'], donut: ['groups'], heatmap: ['rows', 'cols', 'values'], radar: ['axes', 'series'],
+  'scene-day': ['board', 'hours', 'chats', 'moments'],
   'mock-workbench': ['board', 'app', 'list', 'detail', 'side'], 'mock-calendar': ['board', 'app', 'year', 'month', 'events', 'legend'],
   'mock-chat': ['board', 'chats', 'thread', 'side']
 };
@@ -63,8 +66,13 @@ for (const m of html.matchAll(/data-viz="([\w-]+)"[^>]*>\s*<script type="applica
   let spec; try { spec = JSON.parse(raw); } catch (e) { fails.push(`组件 ${type} 的数据不是合法 JSON：${e.message}`); continue; }
   if (!NEED[type]) { fails.push(`不认识的组件：${type}（要先在 kit.js 加渲染器、在这里登记必填字段）`); continue; }
   for (const k of NEED[type]) if (spec[k] == null) fails.push(`组件 ${type} 缺必填字段 ${k}`);
-  if (type.startsWith('mock-') && !/示意/.test(spec.board?.note || '')) fails.push(`画板 ${spec.board?.title || type} 的 note 没写“示意”`);
-  if (type === 'dayline' && spec.hours && spec.hours.length !== 24) fails.push('dayline 的 hours 要正好 24 个数');
+  if (/^(mock|scene)-/.test(type) && !/示意/.test(spec.board?.note || '')) fails.push(`画板 ${spec.board?.title || type} 的 note 没写“示意”`);
+  if (type === 'scene-day' && spec.hours && spec.hours.length !== 24) fails.push('scene-day 的 hours 要正好 24 个数');
+}
+// 雷达图各轴量纲不同，必须先归一，并在图注里写怎么归一（规则三）
+for (const f of html.matchAll(/<figure\b[^>]*data-viz="radar"[\s\S]*?<\/figure>/g)) {
+  const cap = (f[0].match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/) || [])[1] || '';
+  if (!/归一/.test(text(cap))) fails.push('雷达图的图注没写怎么归一（如“各轴除以三人里的最大值”）');
 }
 const vizCount = (html.match(/data-viz="/g) || []).length, specCount = (html.match(/data-viz="[\w-]+"[^>]*>\s*<script type="application\/json">/g) || []).length;
 if (vizCount !== specCount) fails.push(`有 ${vizCount - specCount} 个 data-viz 后面没紧跟数据（<script type="application/json">）`);

@@ -36,69 +36,6 @@ RK.units = (h, s) => {
     `<div class="u-legend">${s.parts.map(p => `<div class="u-part ${tone(p.tone)}"><b>${esc(p.big)}</b><span>${esc(p.label)}</span>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</div>`).join('')}</div></div>`;
 };
 
-/* ---------- 一天的场景：时间指针走过 24 小时，柱子随时间点亮，到点推送卡片 ---------- */
-RK.dayline = (h, s) => {
-  need(s, ['hours', 'moments']);
-  const H = s.hours; if (!Array.isArray(H) || H.length !== 24) throw new Error('hours 要正好 24 个数');
-  const toMin = t => { const [a, b] = String(t).split(':').map(Number); return a * 60 + (b || 0); };
-  const M = s.moments.map((m, i) => ({...m, i, min: toMin(m.t)}));
-  const mx = Math.max(...H), pk = new Set(s.peaks || []), unit = s.unit || '条', total = H.reduce((a, b) => a + b, 0);
-  let night = '';
-  if (s.night) {
-    const [a, b] = s.night, sum = H.reduce((t, v, i) => t + ((i >= a || i < b) ? v : 0), 0);
-    night = `<div class="dl-nt" style="left:0;width:${pct(b, 24)}"></div><div class="dl-nt" style="left:${pct(a, 24)};right:0"></div><span class="dl-ntl" style="left:0">${esc(s.nightLabel || '夜间')} ${a}–${String(b).padStart(2, '0')} 时 · ${sum} ${esc(unit)}</span>`;
-  }
-  h.innerHTML = `<div class="dl">
-    <div class="dl-top"><div class="dl-clock"><b>24:00</b><span>${esc(s.counter || '已来信')} <em>${total.toLocaleString('zh-CN')}</em> ${esc(unit)}</span></div>
-      <div class="dl-ctl"><button class="btn pri" type="button" data-a="play">${icon('play')}<span>播放这一天</span></button><button class="btn" type="button" data-a="replay">${icon('redo')}重播</button><input type="range" min="0" max="1440" step="5" value="1440" aria-label="拖动时间"></div></div>
-    <div class="dl-body"><div class="dl-chart">
-      <div class="fh"><b>${esc(s.title || '')}</b><span class="lg"><span><i style="background:#59626E"></i>已过的时段</span><span><i style="background:var(--acc)"></i>当天尖峰</span><span><i style="background:var(--bar)"></i>还没到</span></span></div>
-      <div class="dl-plot" role="img" aria-label="${esc(s.aria || '')}">${night}<div class="dl-cols">${H.map((v, i) => `<div class="dl-c${pk.has(i) ? ' pk' : ''}"><i style="height:${(v / mx * 100).toFixed(2)}%"></i>${pk.has(i) ? `<em style="bottom:${(v / mx * 100).toFixed(2)}%"><span class="hh">${i} 时 </span>${v}</em>` : ''}</div>`).join('')}</div><div class="dl-cur" style="left:100%;opacity:0"></div></div>
-      <div class="dl-ax">${H.map((_, i) => `<span>${i % 3 === 0 ? i : ''}</span>`).join('')}</div>
-      <div class="dl-mkrow">${M.map(m => `<span class="dl-mk in" style="left:${pct(m.min, 1440)}">${m.i + 1}</span>`).join('')}</div>
-    </div><div class="dl-feed"><p class="h5">${esc(s.feedTitle || '工作台推送')}<span>${M.length} 张</span></p><ol class="dl-cards">${M.map(m => `<li class="dl-card in"><p class="h6"><span class="n">${m.i + 1}</span><time>${esc(m.t)}</time>${esc(m.title)}</p>${m.sub ? `<p class="sub">${esc(m.sub)}</p>` : ''}<ul>${(m.lines || []).map(l => `<li>${esc(l)}</li>`).join('')}</ul>${m.fact ? `<p class="fact">${esc(m.fact)}</p>` : ''}</li>`).join('')}</ol></div></div></div>`;
-  const q = sel => h.querySelector(sel), cols = [...h.querySelectorAll('.dl-c')], cards = [...h.querySelectorAll('.dl-card')], mks = [...h.querySelectorAll('.dl-mk')];
-  const clock = q('.dl-clock b'), cnt = q('.dl-clock em'), cur = q('.dl-cur'), range = q('input[type=range]'), pb = q('[data-a=play]');
-  const st = {m: 1440, playing: false, raf: 0, last: 0, hold: 0};
-  const update = m => {
-    m = Math.max(0, Math.min(1440, m)); st.m = m;
-    clock.textContent = m >= 1440 ? '24:00' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
-    let c = 0; H.forEach((v, i) => { const a = i * 60; if (m >= a + 60) c += v; else if (m > a) c += v * (m - a) / 60; });
-    cnt.textContent = Math.round(c).toLocaleString('zh-CN');
-    cols.forEach((el, i) => { el.classList.toggle('past', m >= (i + 1) * 60); el.classList.toggle('now', m < 1440 && m >= i * 60 && m < (i + 1) * 60); });
-    cur.style.left = pct(m, 1440); cur.style.opacity = m >= 1440 ? 0 : 1;
-    let last = -1;
-    M.forEach((mo, j) => { const on = m >= mo.min; if (on) last = j; cards[j].classList.toggle('in', on); mks[j].classList.toggle('in', on); });
-    cards.forEach((el, j) => el.classList.toggle('cur', j === last && m < 1440));
-    range.value = m;
-  };
-  const speed = 1440 / ((s.seconds || 18) * 1000);
-  const setBtn = on => { pb.querySelector('svg').innerHTML = ICON[on ? 'pause' : 'play']; pb.querySelector('span').textContent = on ? '暂停' : '播放这一天'; };
-  const stop = () => { st.playing = false; cancelAnimationFrame(st.raf); clearTimeout(st.raf); setBtn(false); };
-  const pop = j => { if (reduce) return; const el = cards[j]; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); };
-  const frame = t => {
-    if (!st.playing) return;
-    const dt = Math.min(64, t - st.last); st.last = t;
-    if (st.hold > 0) st.hold -= dt;
-    else {
-      const prev = st.m; let next = prev + dt * speed;
-      const hit = M.find(mo => mo.min > prev && mo.min <= next);
-      if (hit) { next = hit.min; st.hold = s.hold ?? 1200; }
-      update(next); if (hit) pop(hit.i);
-      if (next >= 1440) { stop(); return; }
-    }
-    st.raf = requestAnimationFrame(frame);
-  };
-  // 减少动态效果：不连续扫过，直接逐个跳到推送时刻，每处停一下
-  const stepPlay = () => { const seq = [...M.map(mo => mo.min), 1440]; let k = 0; const go = () => { if (!st.playing) return; update(seq[k++]); if (k >= seq.length) { stop(); return; } st.raf = setTimeout(go, s.hold ?? 1200); }; go(); };
-  const play = () => { if (st.m >= 1440) update(0); st.playing = true; setBtn(true); if (reduce) { stepPlay(); return; } st.last = performance.now(); st.raf = requestAnimationFrame(frame); };
-  pb.addEventListener('click', () => st.playing ? stop() : play());
-  q('[data-a=replay]').addEventListener('click', () => { stop(); update(0); play(); });
-  range.addEventListener('input', () => { stop(); update(+range.value); });
-  update(1440);
-  onceVisible(h, () => { update(0); play(); }, .45);
-};
-
 /* ---------- 对象关系图：按网格自动排位、自动走线，点一个对象看它连着谁 ---------- */
 RK.graph = (h, s) => {
   need(s, ['nodes', 'edges']);
@@ -282,6 +219,115 @@ RK.bars = (h, s) => {
     s.items.map(i => `<div class="br-row ${tone(i.tone)}"><div class="lb">${esc(i.label)}${i.sub ? `<small>${esc(i.sub)}</small>` : ''}</div><div class="br-trk"><i style="width:${pct(i.value, mx)}"></i></div><div class="v">${esc(i.value)}${esc(s.unit || '')}</div><div class="tag">${i.tag ? '→ ' + esc(i.tag) : ''}</div></div>`).join('');
 };
 
+/* ---------- 数据图共用：刻度取整、数字格式、图头（标题 + 图例） ---------- */
+const niceStep = x => { const p = 10 ** Math.floor(Math.log10(x)), f = x / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
+const fmtN = (v, dp) => dp == null ? String(v) : Number(v).toFixed(dp);
+const figHead = (s, legend = '') => s.title || s.unitNote || legend ? `<div class="fh">${s.title ? `<b>${esc(s.title)}</b>` : ''}${s.unitNote ? `<span>${esc(s.unitNote)}</span>` : ''}${legend ? `<span class="lg">${legend}</span>` : ''}</div>` : '';
+
+/* ---------- 折线 / 面积 / 柱：一条横轴（时段、日期）上一到几组数怎么变；悬停或方向键看每一格的值 ---------- */
+RK.line = (h, s) => {
+  need(s, ['x', 'series']);
+  const X = s.x, n = X.length, S = s.series, unit = s.unit || '';
+  S.forEach((se, i) => { if (!Array.isArray(se.values) || se.values.length !== n) throw new Error(`series[${i}].values 要和 x 一样长（${n} 个）`); });
+  const top = s.max || (v => { const st = niceStep(v / 4); return Math.ceil(v / st) * st; })(Math.max(...S.flatMap(se => se.values))), step = s.step || niceStep(top / 4);
+  const W = 1000, HH = 300, xp = i => (i + .5) / n * W, yp = v => HH - v / top * HH;
+  const cols = S.filter(se => se.type === 'col'), bw = W / n * .72, cw = bw / Math.max(1, cols.length);
+  const svg = S.map(se => {
+    const t = tone(se.tone);
+    if (se.type === 'col') { const j = cols.indexOf(se); return se.values.map((v, i) => `<rect class="lc-col ${t}" x="${(xp(i) - bw / 2 + j * cw).toFixed(2)}" y="${yp(v).toFixed(2)}" width="${Math.max(1, cw - 2).toFixed(2)}" height="${(HH - yp(v)).toFixed(2)}"/>`).join(''); }
+    const pts = se.values.map((v, i) => `${xp(i).toFixed(2)},${yp(v).toFixed(2)}`);
+    return (se.type === 'area' ? `<path class="lc-area ${t}" d="M${xp(0).toFixed(2)},${HH}L${pts.join('L')}L${xp(n - 1).toFixed(2)},${HH}Z"/>` : '') + `<path class="lc-ln ${t}${se.dash ? ' dash' : ''}" d="M${pts.join('L')}"/>`;
+  }).join('');
+  let grid = ''; for (let v = 0; v <= top + 1e-9; v += step) grid += `<i class="lc-g" style="bottom:${(v / top * 100).toFixed(2)}%"><span>${+v.toFixed(4)}${esc(unit)}</span></i>`;
+  const every = s.xEvery || Math.ceil(n / 12);
+  const xl = X.map((x, i) => i % every ? '' : `<span style="left:${((i + .5) / n * 100).toFixed(2)}%">${esc(x)}</span>`).join('');
+  const bands = (s.bands || []).map(b => `<div class="lc-band" style="left:${(b.from / n * 100).toFixed(2)}%;width:${((b.to - b.from) / n * 100).toFixed(2)}%"><span>${esc(b.label || '')}</span></div>`).join('');
+  const marks = (s.marks || []).map(mk => { const se = S[mk.s || 0], v = se.values[mk.i]; return `<span class="lc-mk ${tone(se.tone)}${mk.side ? ' ' + esc(mk.side) : ''}" style="left:${((mk.i + .5) / n * 100).toFixed(2)}%;bottom:${(v / top * 100).toFixed(2)}%"><b>${esc(mk.text ?? fmtN(v, s.dp) + unit)}</b></span>`; }).join('');
+  const lg = S.map(se => `<span class="${tone(se.tone)}"><i class="lc-sw${se.dash ? ' dash' : ''}${se.type === 'col' ? ' col' : ''}"></i>${esc(se.name)}</span>`).join('');
+  const hint = s.hint || '把鼠标放到图上，或点一下图再按左右方向键，看每一格的值。';
+  h.innerHTML = figHead(s, S.length > 1 || s.legend ? lg : '') + `<div class="lc"><div class="lc-plot" tabindex="0" role="img" aria-label="${esc(s.aria || s.title || '')}">${grid}${bands}<svg viewBox="0 0 ${W} ${HH}" preserveAspectRatio="none" aria-hidden="true">${svg}</svg>${marks}<i class="lc-x" hidden></i>${S.map(se => `<i class="lc-dot ${tone(se.tone)}" hidden></i>`).join('')}</div><div class="lc-xa" aria-hidden="true">${xl}</div><p class="lc-read" aria-live="polite">${esc(hint)}</p></div>`;
+  const plot = h.querySelector('.lc-plot'), gx = h.querySelector('.lc-x'), dots = [...h.querySelectorAll('.lc-dot')], rd = h.querySelector('.lc-read');
+  let cur = -1;
+  const show = i => {
+    cur = i; const on = i >= 0; gx.hidden = !on; dots.forEach(d => { d.hidden = !on; }); plot.classList.toggle('hov', on);
+    if (!on) { rd.textContent = hint; return; }
+    const x = ((i + .5) / n * 100).toFixed(2) + '%'; gx.style.left = x;
+    dots.forEach((d, k) => { d.style.left = x; d.style.bottom = (S[k].values[i] / top * 100).toFixed(2) + '%'; });
+    rd.innerHTML = `<b>${esc(X[i])}${esc(s.xUnit || '')}</b>` + S.map(se => `<span class="${tone(se.tone)}"><i class="lc-sw${se.dash ? ' dash' : ''}${se.type === 'col' ? ' col' : ''}"></i>${esc(se.name)} <em>${esc(fmtN(se.values[i], s.dp))}${esc(unit)}</em></span>`).join('');
+  };
+  plot.addEventListener('pointermove', e => { const r = plot.getBoundingClientRect(); show(Math.max(0, Math.min(n - 1, Math.floor((e.clientX - r.left) / r.width * n)))); });
+  plot.addEventListener('pointerleave', () => { if (document.activeElement !== plot) show(-1); });
+  plot.addEventListener('blur', () => show(-1));
+  plot.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); show(cur < 0 ? 0 : Math.max(0, Math.min(n - 1, cur + (e.key === 'ArrowRight' ? 1 : -1)))); }
+    else if (e.key === 'Escape') show(-1);
+  });
+};
+
+/* ---------- 环形：一个整体分成几份（≤5 份）；几个整体并排比构成。同一种颜色的份按顺序自动由深到浅 ---------- */
+RK.donut = (h, s) => {
+  need(s, ['groups']);
+  const dp = s.dp ?? 1, AL = [78, 58, 42, 30, 20], R = 40, CIR = 2 * Math.PI * R;
+  const ring = (g, gi) => {
+    if (!Array.isArray(g.parts) || !g.parts.length) throw new Error(`groups[${gi}] 缺 parts`);
+    if (g.parts.length > 5) throw new Error('环形图最多 5 份；份数多用横条 bars');
+    const tot = g.parts.reduce((t, p) => t + p.value, 0), seen = {};
+    let off = 0;
+    const P = g.parts.map((p, j) => {
+      const tn = TONES.includes(p.tone) ? p.tone : 'cat', a = AL[Math.min(4, seen[tn] = (seen[tn] ?? -1) + 1)], L = tot ? p.value / tot * CIR : 0, gap = L > 3 ? 1.4 : 0;
+      const seg = L ? `<circle class="dnt-s ${tone(tn)}" data-j="${j}" r="${R}" cx="50" cy="50" style="--a:${a}%" stroke-dasharray="${(L - gap).toFixed(3)} ${(CIR - L + gap).toFixed(3)}" stroke-dashoffset="${(-off).toFixed(3)}"/>` : '';
+      off += L; return {p, j, a, tn, seg, pc: tot ? p.value / tot * 100 : 0};
+    });
+    return `<div class="dnt-g"><p class="dnt-t"><b>${esc(g.name || '')}</b>${g.sub ? `<span>${esc(g.sub)}</span>` : ''}</p><div class="dnt-b">
+      <div class="dnt-r"><svg viewBox="0 0 100 100" role="img" aria-label="${esc(`${g.name || ''}：${P.map(x => `${x.p.label} ${x.pc.toFixed(dp)}%`).join('，')}`)}"><circle class="dnt-bg" r="${R}" cx="50" cy="50"/><g transform="rotate(-90 50 50)">${P.map(x => x.seg).join('')}</g></svg><div class="dnt-c"><b>${esc(g.center ?? tot.toLocaleString('zh-CN'))}</b><span>${esc(g.centerLabel ?? s.unit ?? '')}</span></div></div>
+      <ul class="dnt-l">${P.map(x => `<li class="${tone(x.tn)}" data-j="${x.j}" tabindex="0" style="--a:${x.a}%"><i></i><span>${esc(x.p.label)}</span><b>${x.pc.toFixed(dp)}%</b></li>`).join('')}</ul></div></div>`;
+  };
+  h.innerHTML = figHead(s) + `<div class="dnt">${s.groups.map(ring).join('')}</div>`;
+  h.querySelectorAll('.dnt-g').forEach(g => {
+    const hl = j => g.querySelectorAll('[data-j]').forEach(x => x.classList.toggle('dim', j != null && x.dataset.j !== j));
+    g.addEventListener('pointerover', e => { const t = e.target.closest('[data-j]'); hl(t ? t.dataset.j : null); });
+    g.addEventListener('pointerleave', () => hl(null));
+    g.addEventListener('focusin', e => hl(e.target.dataset.j ?? null));
+    g.addEventListener('focusout', () => hl(null));
+  });
+};
+
+/* ---------- 热力图：两个维度交叉（行 × 列），颜色越深值越大；可加一列“两组差多少” ---------- */
+RK.heatmap = (h, s) => {
+  need(s, ['rows', 'cols', 'values']);
+  const R = s.rows, Cl = s.cols, V = s.values, unit = s.unit || '', dp = s.dp ?? 1, D = s.diff, lo = 6, hi = 42;
+  if (V.length !== R.length || V.some(r => !Array.isArray(r) || r.length !== Cl.length)) throw new Error(`values 要是 ${R.length} 行 × ${Cl.length} 列`);
+  if (D && !(Array.isArray(D.plus) && Array.isArray(D.minus))) throw new Error('diff 要写 plus 和 minus（列序号数组）');
+  const lab = x => typeof x === 'string' ? {name: x} : x, mx = s.max || Math.max(...V.flat());
+  const mean = (r, ix) => ix.reduce((t, i) => t + r[i], 0) / ix.length;
+  const th = x => `${esc(lab(x).name)}${lab(x).sub ? `<small>${esc(lab(x).sub)}</small>` : ''}`;
+  const body = V.map((r, i) => `<tr><th scope="row">${th(R[i])}</th>${r.map((v, j) => `<td class="hm-c ${tone(s.tone)}" style="--a:${(lo + (hi - lo) * Math.max(0, v) / mx).toFixed(1)}%">${esc(fmtN(v, dp))}</td>`).join('')}${D ? (d => `<td class="hm-d ${tone(d >= 0 ? D.plusTone || 'acc2' : D.minusTone || 'acc')}">${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(dp)}</td>`)(mean(r, D.plus) - mean(r, D.minus)) : ''}</tr>`).join('');
+  const lg = `<span class="hm-lg ${tone(s.tone)}">${[0, .25, .5, .75, 1].map(k => `<i style="--a:${(lo + (hi - lo) * k).toFixed(1)}%"></i>`).join('')}<span>0 → ${esc(fmtN(mx, dp))}${esc(unit)}</span></span>`;
+  h.innerHTML = figHead(s, lg) + `<div class="hm-w"><table class="hm"><thead><tr><th scope="col"><span class="hm-vh">${esc(s.rowTitle || '')}</span></th>${Cl.map(c => `<th scope="col">${th(c)}</th>`).join('')}${D ? `<th scope="col" class="hm-dh"><span>${esc(D.label || '差')}</span>${D.sub ? `<small>${esc(D.sub)}</small>` : ''}</th>` : ''}</tr></thead><tbody>${body}</tbody></table></div>`;
+};
+
+/* ---------- 雷达图：两三个对象在多个维度上的画像。各轴先按“三者里的最大值 = 外圈”归一，旁边列出原始值 ---------- */
+RK.radar = (h, s) => {
+  need(s, ['axes', 'series']);
+  const Ax = s.axes, S = s.series, N = Ax.length;
+  if (N < 3) throw new Error('雷达图至少 3 个轴');
+  Ax.forEach((a, i) => { if (!Array.isArray(a.values) || a.values.length !== S.length) throw new Error(`axes[${i}].values 要和 series 一样多（${S.length} 个）`); });
+  const nv = Ax.map(a => { const m = s.norm === 'none' ? (s.max || 100) : Math.max(...a.values); return a.values.map(v => m > 0 ? Math.max(0, v) / m : 0); });
+  const VW = 480, VH = 400, cx = 240, cy = 200, R = 128, ang = i => -Math.PI / 2 + i * 2 * Math.PI / N, pt = (i, r) => [cx + Math.cos(ang(i)) * r, cy + Math.sin(ang(i)) * r];
+  const poly = k => Ax.map((_, i) => pt(i, R * nv[i][k]).map(v => v.toFixed(1)).join(',')).join(' ');
+  const svg = [.25, .5, .75, 1].map(k => `<polygon class="rd-g" points="${Ax.map((_, i) => pt(i, R * k).map(v => v.toFixed(1)).join(',')).join(' ')}"/>`).join('') +
+    Ax.map((_, i) => { const [x, y] = pt(i, R); return `<line class="rd-g" x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}"/>`; }).join('') +
+    S.map((se, k) => `<g class="rd-s ${tone(se.tone)}${se.dash ? ' dash' : ''}" data-k="${k}"><polygon points="${poly(k)}"/>${Ax.map((_, i) => { const [x, y] = pt(i, R * nv[i][k]); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5"/>`; }).join('')}</g>`).join('');
+  const labels = Ax.map((a, i) => { const [x, y] = pt(i, R + 18), c = Math.cos(ang(i)); return `<span class="rd-lb ${Math.abs(c) < .3 ? 'c' : c > 0 ? 'l' : 'r'}${Math.sin(ang(i)) < -.9 ? ' t' : Math.sin(ang(i)) > .9 ? ' b' : ''}" style="left:${(x / VW * 100).toFixed(2)}%;top:${(y / VH * 100).toFixed(2)}%">${esc(a.label)}</span>`; }).join('');
+  const sw = se => `<i class="rd-sw${se.dash ? ' dash' : ''}"></i>`;
+  const tbl = `<table class="rd-t"><thead><tr><th scope="col">${esc(s.axisTitle || '维度')}</th>${S.map((se, k) => `<th scope="col" class="${tone(se.tone)}" data-k="${k}">${sw(se)}${esc(se.name)}</th>`).join('')}</tr></thead><tbody>${Ax.map((a, i) => `<tr><th scope="row">${esc(a.label)}${a.note ? `<small>${esc(a.note)}</small>` : ''}</th>${a.values.map((v, k) => `<td${nv[i][k] === 1 ? ' class="mx"' : ''}>${esc(fmtN(v, a.dp))}${esc(a.unit || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  h.innerHTML = figHead(s) + `<div class="rd"><div class="rd-v"><svg viewBox="0 0 ${VW} ${VH}" role="img" aria-label="${esc(s.aria || s.title || '')}">${svg}</svg>${labels}</div>${tbl}</div>`;
+  const rd = h.querySelector('.rd');
+  const hl = k => rd.querySelectorAll('[data-k]').forEach(x => x.classList.toggle('dim', k != null && x.dataset.k !== k));
+  rd.addEventListener('pointerover', e => { const t = e.target.closest('[data-k]'); hl(t ? t.dataset.k : null); });
+  rd.addEventListener('pointerleave', () => hl(null));
+};
+
 /* ---------- 产品画板：1440 宽的产品界面整体等比缩放，可切到原尺寸 ---------- */
 const board = (h, b, inner) => {
   need(b || {}, ['title', 'note']);
@@ -357,6 +403,171 @@ RK['mock-chat'] = (h, s) => {
   board(h, {h: 900, ...s.board}, inner);
 };
 
+/* ---------- 场景图：一位销售的一天。按电脑桌面画：左边企微会话，右边工作台；
+   时钟往前走，客户消息一条条进来（会话列表未读数涨），到点工作台推卡片，销售点开、回复（人的动作用琥珀色）。
+   任一时刻的画面都由“时间 → 状态”算出来，所以能播放、暂停、拖动、跳到某个时刻；默认显示一天结束时的完整终态 ---------- */
+RK['scene-day'] = (h, s) => {
+  need(s, ['board', 'hours', 'chats', 'moments']);
+  const H = s.hours; if (!Array.isArray(H) || H.length !== 24) throw new Error('hours 要正好 24 个数');
+  const toMin = t => { const [a, b] = String(t).split(':').map(Number); if (!(a >= 0 && a <= 24)) throw new Error(`时间写错了：${t}`); return a * 60 + (b || 0); };
+  const hm = m => m >= 1440 ? '24:00' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
+  const A = s.app || {}, me = A.user || '我';
+  const C = s.chats.map((c, i) => ({...c, i})), byId = Object.fromEntries(C.map(c => [c.id, c]));
+  const M = s.moments.map((mo, i) => {
+    const open = mo.act && mo.act.open;
+    if (open && !byId[open]) throw new Error(`第 ${i + 1} 个时刻要打开的会话 ${open} 不存在`);
+    if (mo.reply && !open) throw new Error(`第 ${i + 1} 个时刻有 reply，但 act.open 没写回复的是哪个会话`);
+    const t = toMin(mo.t), act = mo.act ? toMin(mo.act.t) : t + 2, rep = mo.reply ? toMin(mo.reply.t) : null;
+    if (act < t || (rep != null && rep <= act)) throw new Error(`第 ${i + 1} 个时刻的时间要按 推送 ≤ 点开 < 回复 排`);
+    return {...mo, i, tm: t, am: act, rm: rep, open, typeAt: rep != null ? act + Math.min(1, (rep - act) / 3) : null};
+  });
+  const RANK = {push: 0, msg: 1, act: 2, rep: 3}, EV = [];
+  C.forEach(c => (c.msgs || []).forEach(x => EV.push({k: 'msg', m: toMin(x.t), c: c.id, x})));
+  M.forEach(mo => { EV.push({k: 'push', m: mo.tm, mo}, {k: 'act', m: mo.am, mo}); if (mo.rm != null) EV.push({k: 'rep', m: mo.rm, mo}); });
+  EV.sort((a, b) => a.m - b.m || RANK[a.k] - RANK[b.k]);
+
+  // 时间 → 状态：把 m 之前发生的事件按顺序过一遍
+  const at = m => {
+    const S = {n: 0, open: s.open || null, unread: {}, last: {}, live: {}, card: M.map(() => ''), cardT: M.map(() => ''), toast: -1, cur: 'rest', say: s.intro || '', typing: ''};
+    C.forEach(c => { S.unread[c.id] = c.unread || 0; S.last[c.id] = {text: c.last || '', time: c.time || '', m: -1}; S.live[c.id] = []; });
+    for (const e of EV) {
+      if (e.m > m) break;
+      S.n++;
+      if (e.k === 'msg') {
+        const x = e.x; S.live[e.c].push(x); S.last[e.c] = {text: (byId[e.c].group && x.who ? x.who + '：' : '') + x.text, time: x.t, m: e.m};
+        if (x.me) S.unread[e.c] = 0; else if (S.open !== e.c) S.unread[e.c] += x.n || 1;
+        if (x.say) S.say = x.say;
+      } else if (e.k === 'push') {
+        const mo = e.mo; S.card[mo.i] = 'new'; S.toast = mo.i; S.say = mo.say || `${mo.t} 工作台推来「${mo.title}」${mo.sub ? '：' + mo.sub : ''}`;
+      } else if (e.k === 'act') {
+        const mo = e.mo; S.card[mo.i] = 'open'; S.cardT[mo.i] = hm(mo.am); S.toast = -1; S.cur = mo.rm != null ? 'toast' : 'c' + mo.i;
+        if (mo.open) { S.open = mo.open; S.unread[mo.open] = 0; }
+        if (mo.act && mo.act.say) S.say = mo.act.say;
+      } else {
+        const mo = e.mo, x = {t: hm(mo.rm), who: me, text: mo.reply.text, me: true};
+        S.live[mo.open].push(x); S.last[mo.open] = {text: (byId[mo.open].group ? me + '：' : '') + x.text, time: x.t, m: e.m};
+        S.card[mo.i] = 'done'; S.cardT[mo.i] = x.t; S.cur = 'send';
+        if (mo.reply.say) S.say = mo.reply.say;
+      }
+    }
+    const ty = M.find(mo => mo.rm != null && m >= mo.typeAt && m < mo.rm);
+    if (ty) { const ch = [...ty.reply.text], k = (m - ty.typeAt) / (ty.rm - ty.typeAt); S.typing = ch.slice(0, Math.max(1, Math.ceil(k * ch.length))).join(''); S.cur = 'input'; }
+    return S;
+  };
+
+  const rowHtml = c => `<div class="sn-ci" data-c="${esc(c.id)}"><b>${esc(c.name)}</b><time></time><p></p><span class="sn-u"></span></div>`;
+  const cardHtml = mo => `<li class="sn-card" data-i="${mo.i}"><p class="sn-ch"><time>${esc(mo.t)}</time><b>${esc(mo.title)}</b><span class="sn-st"></span></p>${mo.sub ? `<p class="sn-sub">${esc(mo.sub)}</p>` : ''}<ul>${(mo.lines || []).map(l => `<li>${esc(l)}</li>`).join('')}</ul>${mo.fact ? `<p class="sn-fact">${esc(mo.fact)}</p>` : ''}</li>`;
+  const inner = `<div class="app sn" style="height:${s.board.h || 860}px">
+    <div class="sn-bar">${icon('user')}<b>${esc(me)}</b><span>${esc(A.org || '')}</span><span class="sn-date">${esc(A.date || '')}</span><b class="sn-clock">24:00</b></div>
+    <div class="sn-desk">
+      <section class="sn-win sn-wc" aria-label="会话窗口"><header class="sn-wh"><b>${esc(A.chatApp || '企业微信')}</b><span>${esc(s.counter || '今日客户来信')} <em class="sn-cnt">0</em> ${esc(s.unit || '条')}</span></header>
+        <div class="sn-wcb"><nav class="sn-rail">${['chat', 'user', 'cal', 'grid'].map((n, i) => `<svg class="${i ? '' : 'on'}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`).join('')}</nav>
+          <aside class="sn-list"><div class="sn-search">${icon('search')}搜索</div><div class="sn-rows">${C.map(rowHtml).join('')}</div></aside>
+          <div class="sn-chat"><header class="sn-th"><b></b><small></small></header><div class="sn-msgs"></div><div class="sn-in"><p class="sn-typed"></p><span class="sn-send">发送</span></div></div></div></section>
+      <section class="sn-win sn-wb" aria-label="工作台窗口"><header class="sn-wh"><b>${esc(A.name || '工作台')}</b><span>${esc(s.feedTitle || '今日推送')} <em class="sn-fc">0</em> / ${M.length}</span></header>
+        <p class="sn-empty">${esc(s.empty || '还没有推送。')}</p><ol class="sn-feed">${M.slice().reverse().map(cardHtml).join('')}</ol></section>
+      <div class="sn-toast">${icon('bell')}<div><small>${esc(A.name || '工作台')} · <time></time></small><b></b><span></span></div></div>
+    </div>
+    <div class="sn-cur"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5l15.5 10.2-6.9 1.4-3.8 6.4z"/></svg><i></i></div>
+  </div>`;
+  board(h, {h: 860, ...s.board}, inner);
+  const mx = Math.max(...H);
+  h.insertAdjacentHTML('beforeend', `<div class="sn-ctl">
+    <div class="sn-top"><button class="btn pri" type="button" data-a="play">${icon('play')}<span>播放这一天</span></button><button class="btn" type="button" data-a="replay">${icon('redo')}重播</button>
+      <span class="sn-now"><b>24:00</b><span>${esc(s.counter || '今日客户来信')} <em class="sn-cnt">0</em> ${esc(s.unit || '条')}</span></span>
+      <span class="sn-jump" role="group" aria-label="跳到推送时刻">${M.map(mo => `<button class="btn" type="button" data-j="${mo.i}"><time>${esc(mo.t)}</time> ${esc(mo.short || mo.title)}</button>`).join('')}</span></div>
+    <div class="sn-trk"><div class="sn-rail2" aria-hidden="true"><div class="sn-dens">${H.map(v => `<i style="height:${Math.max(4, v / mx * 100).toFixed(1)}%"></i>`).join('')}</div>${M.map(mo => `<span class="sn-mk" style="left:${pct(mo.tm, 1440)}">${mo.i + 1}</span>`).join('')}</div><input type="range" min="0" max="1440" step="1" value="1440" aria-label="拖动时间（0 到 24 时）"></div>
+    <div class="sn-ax" aria-hidden="true">${[0, 3, 6, 9, 12, 15, 18, 21, 24].map(x => `<span style="left:${pct(x, 24)}">${x}</span>`).join('')}</div>
+    <p class="sn-say" aria-live="polite"></p></div>`);
+
+  const q = sel => h.querySelector(sel), Q = sel => [...h.querySelectorAll(sel)];
+  const root = q('.sn'), rows = Object.fromEntries(Q('.sn-ci').map(el => [el.dataset.c, el])), cards = Q('.sn-card').sort((a, b) => a.dataset.i - b.dataset.i);
+  const clocks = Q('.sn-clock, .sn-now b'), cnts = Q('.sn-cnt'), fc = q('.sn-fc'), empty = q('.sn-empty');
+  const msgs = q('.sn-msgs'), thT = q('.sn-th b'), thS = q('.sn-th small'), typed = q('.sn-typed'), send = q('.sn-send'), toast = q('.sn-toast'), cur = q('.sn-cur'), say = q('.sn-say'), range = q('input[type=range]'), pb = q('[data-a=play]');
+  const rel = el => { let x = 0, y = 0; for (let e = el; e && e !== root; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; } return [x, y]; };
+  const spot = {
+    rest: () => { const [x, y] = rel(msgs); return [x + msgs.offsetWidth * .62, y + msgs.offsetHeight * .45]; },
+    toast: () => { const [x, y] = rel(toast); return [x + 120, y + 40]; },
+    input: () => { const [x, y] = rel(typed); return [x + Math.min(typed.scrollWidth + 6, typed.offsetWidth - 10), y + 14]; },
+    send: () => { const [x, y] = rel(send); return [x + send.offsetWidth / 2, y + send.offsetHeight / 2]; }
+  };
+  const spotOf = k => k[0] === 'c' ? (el => { const [x, y] = rel(el); return [x + 150, y + 26]; })(cards[+k.slice(1)]) : spot[k]();
+  const bubble = x => x.day ? `<span class="sn-dv">${esc(x.day)}</span>` : `<div class="sn-m${x.me ? ' me' : ''}"><span class="sn-mh">${esc(x.who || '')} ${esc(x.t || '')}</span><div class="sn-bb">${esc(x.text)}</div></div>`;
+  const kick = (el, c) => { if (!el) return; el.classList.remove(c); void el.offsetWidth; el.classList.add(c); };
+  const st = {m: 1440, playing: false, raf: 0, last: 0}, sig = {list: '', type: ''};
+  let prev = null;
+  const draw = (S, m) => {
+    clocks.forEach(el => { el.textContent = hm(m); });
+    let c = 0; H.forEach((v, i) => { const a = i * 60; if (m >= a + 60) c += v; else if (m > a) c += v * (m - a) / 60; });
+    cnts.forEach(el => { el.textContent = Math.round(c).toLocaleString('zh-CN'); });
+    range.value = m;
+    const oc = S.open && byId[S.open];
+    if (sig.list !== S.n + '|' + S.open) {
+      sig.list = S.n + '|' + S.open;
+      C.slice().sort((a, b) => S.last[b.id].m - S.last[a.id].m || a.i - b.i).forEach((c, j) => {
+        const el = rows[c.id], L = S.last[c.id], u = S.unread[c.id], b = el.querySelector('.sn-u');
+        el.style.order = j; el.hidden = !L.text; el.classList.toggle('on', S.open === c.id);
+        el.querySelector('time').textContent = L.time; el.querySelector('p').textContent = el.querySelector('p').title = L.text;
+        b.textContent = u > 99 ? '99+' : u || ''; b.hidden = !u;
+      });
+      thT.textContent = oc ? oc.name : ''; thS.textContent = oc ? (oc.members || '') : '';
+      typed.dataset.ph = oc ? `发送给 ${oc.name}` : '';
+      const live = oc ? S.live[oc.id] : [];
+      msgs.innerHTML = oc ? [...(oc.history || []), ...(live.length && s.today ? [{day: s.today}] : []), ...live].map(bubble).join('') : `<p class="sn-none">${esc(s.idle || '还没打开会话')}</p>`;
+      // 像聊天窗口滚到最底：放不下的旧消息整条去掉，不留半截
+      while (msgs.scrollHeight > msgs.clientHeight + 1 && msgs.children.length > 1) msgs.firstElementChild.remove();
+      let pushed = 0;
+      cards.forEach((el, i) => {
+        const k = S.card[i]; if (k) pushed++;
+        el.classList.toggle('in', !!k); el.classList.toggle('new', k === 'new'); el.classList.toggle('hum', k === 'open' || k === 'done');
+        el.querySelector('.sn-st').textContent = k === 'new' ? '刚推送' : k === 'open' ? `${M[i].open ? '已点开' : '已看过'} ${S.cardT[i]}` : k === 'done' ? `已回复 ${S.cardT[i]}` : '';
+      });
+      fc.textContent = pushed; empty.hidden = pushed > 0;
+      if (S.toast >= 0) { const mo = M[S.toast]; toast.querySelector('time').textContent = mo.t; toast.querySelector('b').textContent = mo.title; toast.querySelector('span').textContent = mo.sub || ''; }
+      toast.classList.toggle('on', S.toast >= 0);
+      say.textContent = S.say;
+    }
+    if (sig.type !== S.typing + '|' + S.cur + '|' + sig.list) {
+      sig.type = S.typing + '|' + S.cur + '|' + sig.list;
+      typed.textContent = S.typing; root.classList.toggle('typing', !!S.typing);
+      const [x, y] = spotOf(S.cur); cur.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+    }
+  };
+  // 只在播放时加的过渡：新消息的会话闪一下、卡片滑进来、通知弹出、点击处一圈涟漪
+  const fx = S => {
+    if (!prev || reduce || !st.playing) return;
+    C.forEach(c => { if (S.last[c.id].m !== prev.last[c.id].m && S.open !== c.id && S.unread[c.id]) kick(rows[c.id], 'bump'); });
+    M.forEach((mo, i) => { if (S.card[i] === 'new' && prev.card[i] !== 'new') kick(cards[i], 'pop'); });
+    if (S.toast >= 0 && S.toast !== prev.toast) kick(toast, 'pop');
+    if (S.cur !== prev.cur && S.cur !== 'input') kick(cur, 'clk');
+    if (S.open && prev.open === S.open && S.live[S.open].length > prev.live[S.open].length) kick(msgs.lastElementChild, 'pop');
+  };
+  const update = m => { m = Math.max(0, Math.min(1440, m)); st.m = m; const S = at(m); draw(S, m); fx(S); prev = S; };
+  // 平时 seconds 秒走完 24 小时；每个推送时刻前后放慢 slow 倍，让“推送 → 点开 → 打字 → 发送”看得清
+  const v0 = 1440 / ((s.seconds || 12) * 1000), slow = s.slow || 40, Z = M.map(mo => [mo.tm - .5, (mo.rm ?? mo.am) + 1.5]);
+  const setBtn = on => { pb.querySelector('svg').innerHTML = ICON[on ? 'pause' : 'play']; pb.querySelector('span').textContent = on ? '暂停' : '播放这一天'; };
+  const stop = () => { st.playing = false; cancelAnimationFrame(st.raf); clearTimeout(st.raf); setBtn(false); };
+  const frame = t => {
+    if (!st.playing) return;
+    const dt = Math.min(64, t - st.last); st.last = t;
+    const p = st.m; let n = p + dt * (Z.some(([a, b]) => p >= a && p < b) ? v0 / slow : v0);
+    const z = Z.find(([a]) => a > p && a <= n); if (z) n = z[0];
+    update(n);
+    if (n >= 1440) { stop(); return; }
+    st.raf = requestAnimationFrame(frame);
+  };
+  // 减少动态效果：不连续走，逐个跳到四个时刻处理完的样子，每处停一下
+  const stepPlay = () => { const seq = [...M.map(mo => mo.rm ?? mo.am), 1440]; let k = seq.findIndex(x => x > st.m); if (k < 0) k = 0; const go = () => { if (!st.playing) return; update(seq[k++]); if (k >= seq.length) { stop(); return; } st.raf = setTimeout(go, s.hold ?? 1600); }; go(); };
+  const play = () => { if (st.m >= 1440) update(0); st.playing = true; setBtn(true); if (reduce) { stepPlay(); return; } st.last = performance.now(); st.raf = requestAnimationFrame(frame); };
+  pb.addEventListener('click', () => st.playing ? stop() : play());
+  q('[data-a=replay]').addEventListener('click', () => { stop(); update(0); play(); });
+  Q('[data-j]').forEach(b => b.addEventListener('click', () => { stop(); const mo = M[+b.dataset.j]; update(mo.rm ?? mo.am); }));
+  range.addEventListener('input', () => { stop(); update(+range.value); });
+  update(1440);
+  if (document.fonts) document.fonts.ready.then(() => { sig.type = ''; update(st.m); });
+  onceVisible(h, () => { update(0); play(); }, .45);
+};
+
 /* ---------- 背景：一团缓慢漂移的青色光 + 极淡的横线；减少动态效果时只画一帧 ---------- */
 const background = () => {
   if (document.body.dataset.bg === 'off') return;
@@ -397,7 +608,7 @@ const navigation = () => {
 
 const mount = fig => {
   const type = fig.dataset.viz, host = document.createElement('div');
-  host.className = 'viz' + (type.startsWith('mock-') || fig.dataset.frame === 'none' ? '' : ' frame');
+  host.className = 'viz' + (/^(mock|scene)-/.test(type) || fig.dataset.frame === 'none' ? '' : ' frame');
   fig.insertBefore(host, fig.querySelector('figcaption'));
   try {
     const js = fig.querySelector('script[type="application/json"]');
