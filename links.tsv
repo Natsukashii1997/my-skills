@@ -48,3 +48,5 @@ maintain-verification-skill	~/.claude/skills
 maintain-verification-skill	~/.agents/skills
 correct	~/.claude/skills
 correct	~/.agents/skills
+report-page	~/.claude/skills
+report-page	~/.agents/skills
