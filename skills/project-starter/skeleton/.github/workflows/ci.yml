@@ -1,0 +1,32 @@
+# 合并执行器只合 GitHub 检查非空、没有失败或还在跑的版本（agent-kit《工程流程》第 5 节；跳过的检查目前也算过，见 digital-twin#492），
+# 所以 check 不加 paths 过滤、不加跳过条件。
+# main 的分支保护要求的检查名是下面的 job 名 `check`，改名要同步改分支保护。
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read                     # 只读：PR 里的代码在这里跑，不给写权限
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # 规则检查的实现在 agent-kit（各仓库共用一份），本仓库的差异写在 scripts/hooks.json。
+      # 钉在完整提交号上（标签和分支会动）：那边改了规则，这里改这个提交号才会生效。
+      - uses: actions/checkout@v4
+        with:
+          repository: Natsukashii1997/agent-kit
+          ref: 32fadc19a5ba8ee18991f9349fa6a52e236594bc
+          path: .agent-kit
+          persist-credentials: false
+      - run: echo .agent-kit/ >> .git/info/exclude && node .agent-kit/git-hooks/check-rules.mjs . && rm -rf .agent-kit
+      - run: node --test tests/*.test.mjs

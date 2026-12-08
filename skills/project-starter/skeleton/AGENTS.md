@@ -38,6 +38,9 @@ node scripts/ui-baseline.mjs compare   # 网页项目：和基线逐页对比，
 AGENTS.md            入口（本文件）
 CURRENT.md           当前状态与唯一下一步；每轮交接写在顶部
 {{需求文件}}          需求
+.github/
+  pull_request_template.md  PR 正文模板（交接写在 PR 里）
+  workflows/ci.yml   CI：job 名 `check`，合并执行器只合检查全过的版本，main 的分支保护也要求它
 docs/
   agents/            Matt Pocock 技能读的约定：issue 看板、分流标签、领域文档
   DECIDED.md         已定内容登记表（用户选定、验收过的界面、交互、文案、数据格式）
