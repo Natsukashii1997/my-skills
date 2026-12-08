@@ -23,12 +23,12 @@
 /* 标题里的关键词：荧光笔下划线 */
 --hl:rgba(121,227,189,.44)}
 
-/* 语气：每个组件用 t-* 选一种语义色 */
-.t-acc{--t:var(--acc);--ts:var(--acc-soft);--tl:var(--acc-line);--to:var(--on-acc)}
-.t-acc2{--t:var(--acc2);--ts:var(--acc2-soft);--tl:var(--acc2-line);--to:var(--on-acc2)}
-.t-risk{--t:var(--risk);--ts:var(--risk-soft);--tl:var(--risk);--to:var(--on-risk)}
-.t-cat{--t:var(--cat);--ts:var(--cat-soft);--tl:var(--cat);--to:#0A1226}
-.t-mute{--t:var(--line3);--ts:var(--ghost);--tl:var(--line2);--to:var(--ink)}
+/* 语气：每个组件用 t-* 选一种语义色。--t 填色和线，--tt 写字（中性色写字用 --sub，半透明线色当字对比度不够） */
+.t-acc{--t:var(--acc);--tt:var(--acc);--ts:var(--acc-soft);--tl:var(--acc-line);--to:var(--on-acc)}
+.t-acc2{--t:var(--acc2);--tt:var(--acc2);--ts:var(--acc2-soft);--tl:var(--acc2-line);--to:var(--on-acc2)}
+.t-risk{--t:var(--risk);--tt:var(--risk);--ts:var(--risk-soft);--tl:var(--risk);--to:var(--on-risk)}
+.t-cat{--t:var(--cat);--tt:var(--cat);--ts:var(--cat-soft);--tl:var(--cat);--to:#0A1226}
+.t-mute{--t:var(--line3);--tt:var(--sub);--ts:var(--ghost);--tl:var(--line2);--to:var(--ink)}
 
 /* ---------- 底子 ---------- */
 *{box-sizing:border-box;min-width:0}
@@ -116,7 +116,7 @@ button{font:inherit;color:inherit}
 .note b{display:block;color:var(--acc2);font-weight:600;font-size:12px;margin-bottom:2px}
 
 /* 状态签（文字 + 形状，不只靠颜色）与优先级 */
-.bdg{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;white-space:nowrap;padding:1px 9px;border-radius:999px;border:1px solid var(--tl);color:var(--t)}
+.bdg{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;white-space:nowrap;padding:1px 9px;border-radius:999px;border:1px solid var(--tl);color:var(--tt,var(--t))}
 .bdg::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--t)}
 .bdg.t-risk::before{border-radius:1px}
 .bdg.t-mute{color:var(--ink2)}
@@ -201,7 +201,7 @@ button{font:inherit;color:inherit}
 .u-grid i.t-mute{background:var(--bar)}
 .u-legend{display:flex;flex-wrap:wrap;gap:12px 40px}
 .u-part{display:grid;grid-template-columns:auto 1fr;gap:0 10px;align-items:baseline}
-.u-part b{grid-row:span 2;font:600 34px/1 var(--fm);color:var(--t)}
+.u-part b{grid-row:span 2;font:600 34px/1 var(--fm);color:var(--tt,var(--t))}
 .u-part span{font-size:14px;color:var(--ink2)}
 .u-part small{font-size:12px;color:var(--sub)}
 
@@ -287,7 +287,7 @@ button{font:inherit;color:inherit}
 .cp-bar.l{justify-content:flex-start}.cp-bar.r{justify-content:flex-end}
 .cp-in{font:600 13px/20px var(--fm);color:var(--to);padding:0 8px;white-space:nowrap}
 .cp-bar.l{right:50%}.cp-bar.r{left:50%}
-.cp-lab{position:absolute;top:5px;font:600 13px/20px var(--fm);color:var(--t);white-space:nowrap}
+.cp-lab{position:absolute;top:5px;font:600 13px/20px var(--fm);color:var(--tt,var(--t));white-space:nowrap}
 .cp-even{position:absolute;left:50%;top:5px;transform:translateX(-50%);font-size:12px;line-height:20px;color:var(--ink2);background:var(--panel);padding:0 8px;border:1px solid var(--line2);border-radius:999px;white-space:nowrap}
 .cp-vals{font:13px/1.5 var(--fm);color:var(--sub)}
 .cp-vals b{font-weight:600;color:var(--acc)}
@@ -361,7 +361,7 @@ button{font:inherit;color:inherit}
 .lc-col{fill:color-mix(in srgb,var(--t) 70%,transparent)}
 .lc-mk{position:absolute;width:0;height:0}
 .lc-mk::before{content:"";position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:var(--t);box-shadow:0 0 0 3px var(--panel)}
-.lc-mk b{position:absolute;bottom:10px;left:0;transform:translateX(-50%);font:600 12px/1.3 var(--fm);color:var(--t);white-space:nowrap;padding:1px 5px;border-radius:4px;background:rgba(17,19,24,.85)}
+.lc-mk b{position:absolute;bottom:10px;left:0;transform:translateX(-50%);font:600 12px/1.3 var(--fm);color:var(--tt,var(--t));white-space:nowrap;padding:1px 5px;border-radius:4px;background:rgba(17,19,24,.85)}
 .lc-mk.l b{transform:translateX(calc(-100% + 8px))}
 .lc-mk.r b{transform:translateX(-8px)}
 .lc-x{position:absolute;top:0;bottom:0;width:0;border-left:1px solid var(--line3);pointer-events:none}
@@ -406,7 +406,7 @@ button{font:inherit;color:inherit}
 .hm th:first-child{text-align:left}
 .hm tbody th{text-align:left;color:var(--ink);padding-right:12px;vertical-align:middle;white-space:nowrap}
 .hm-c{background:color-mix(in srgb,var(--t) var(--a),transparent);text-align:center;font:600 14px/1 var(--fm);color:var(--ink);padding:11px 6px;border-radius:4px}
-.hm-d{text-align:right;font:600 13px var(--fm);color:var(--t);padding:0 4px 0 12px;white-space:nowrap}
+.hm-d{text-align:right;font:600 13px var(--fm);color:var(--tt,var(--t));padding:0 4px 0 12px;white-space:nowrap}
 .hm th.hm-dh{text-align:right;white-space:normal}
 .hm th:first-child,.hm-d,.hm th.hm-dh{width:1%}
 .hm-dh small{white-space:nowrap}
@@ -435,7 +435,7 @@ button{font:inherit;color:inherit}
 .rd-t{width:100%;border-collapse:collapse;font-size:14px}
 .rd-t th,.rd-t td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 .rd-t thead th{font-size:12.5px;font-weight:600;color:var(--sub);border-bottom-color:var(--line2);vertical-align:bottom}
-.rd-t thead th[data-k]{color:var(--t);cursor:default}
+.rd-t thead th[data-k]{color:var(--tt,var(--t));cursor:default}
 .rd-t tbody th{text-align:left;font-weight:600;color:var(--ink);white-space:normal}
 .rd-t tbody th small{display:block;font-size:12px;font-weight:400;color:var(--sub)}
 .rd-t th:first-child{padding-left:0}
