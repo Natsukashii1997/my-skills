@@ -8,7 +8,7 @@
 //            data-viz 的数据不是合法 JSON、组件名不认识、缺必填字段；画板（data-board）和场景图（data-kind="scene"）没写「示意」；
 //            场景图没写画的是哪块真实界面或场合（data-surface，画板算写了）；时间轴演示（seconds）超过 20 秒；
 //            雷达图图注没写怎么归一；首屏没有证据图或数字列、没有口径行；标题上方挂小标签（kicker / eyebrow）；远程图片；
-//            --final 时：还有「【待填」、没有「可视化方案」、没内联组件库
+//            --final 时：还有「【待填」、没有「可视化方案」或「规则对照」、没内联组件库
 // ⚠️ 提示：h2 太短像标签；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板；一节放了两张以上场景图、正文（折叠区外）超过 5 张数据图；留着参考页的「示例数据」
 // 退出码：0 通过（可以有提示）；1 有不通过；2 用法错误。
 import { readFileSync } from 'node:fs';
@@ -131,6 +131,7 @@ const built = /<style>[\s\S]*报告长页组件库/.test(raw) && !/href="[^"]*ki
 const todo = (raw.match(/【待填/g) || []).length;
 if (todo) (final ? fails : warns).push(`还有 ${todo} 处「【待填」没填`);
 if (!/<!--\s*可视化方案/.test(raw)) (final ? fails : warns).push('没有可视化方案：源文件开头的注释里写每节回答什么问题、用哪类图、为什么（空骨架里有格式）');
+if (!/<!--\s*规则对照/.test(raw)) (final ? fails : warns).push('没有规则对照：源文件末尾的注释里逐条写每条规则做到了没有、证据在哪，没做到的写原因（空骨架里有格式）');
 if (/示例数据/.test(text(html))) warns.push('页面里有“示例数据”：参考页的数字不能搬进报告');
 if (!built) (final ? fails : warns).push('还是源文件：交付前跑 build.mjs 把组件库内联进来');
 
