@@ -271,3 +271,27 @@ test('真浏览器：整段演示按 seconds 走完，不因关键时刻的处�
     assert.equal((await sceneState(page)).now, '24:00');
   } finally { await browser.close(); }
 });
+
+test('真浏览器：中性色（mute）的文字对比度不低于 3:1（大字）', skip, async () => {
+  // 复现：t-mute 的 --t 是半透明灰线色，份额格图例的大字、徽标等用 color: var(--t) 时对比度只有 2.8
+  const dir = tmp(); const src = path.join(dir, 'mute.src.html');
+  fs.writeFileSync(src, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"></head><body data-bg="off">
+<figure class="fig" data-viz="units"><script type="application/json">{"total":100,"cells":10,"cols":10,"parts":[{"label":"兑现","share":0.36,"tone":"acc","big":"35.6%"},{"label":"未兑现","share":0.64,"tone":"mute","big":"64.4%"}]}</script><figcaption class="cap"><b>图 1</b>示意</figcaption></figure>
+<span class="bdg t-mute">只看方向</span><script src="kit.js"></script></body></html>`);
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    const res = await page.evaluate(() => {
+      const rgb = (s) => s.match(/[\d.]+/g).map(Number);
+      const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const bg = [17, 19, 24]; // --panel 一带的底色
+      return ['.u-part.t-mute b', '.bdg.t-mute'].map((sel) => {
+        const [r, g, b, a = 1] = rgb(getComputedStyle(document.querySelector(sel)).color);
+        const c = [r, g, b].map((v, i) => v * a + bg[i] * (1 - a));
+        const L1 = lum(c), L2 = lum(bg);
+        return [sel, +((Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05)).toFixed(2)];
+      });
+    });
+    for (const [sel, ratio] of res) assert.ok(ratio >= 3, `${sel} 对比度 ${ratio}`);
+  } finally { await browser.close(); }
+});
