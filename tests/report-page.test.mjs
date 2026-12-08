@@ -184,3 +184,24 @@ test('真浏览器：开着动效时 autoplay 进入视口自动从头播', skip
     assert.notEqual(s.now, '24:00'); assert.equal(await page.textContent('#sc [data-a=play] span'), '暂停');
   } finally { await browser.close(); }
 });
+
+test('真浏览器：整段演示按 seconds 走完，不因关键时刻的处理窗口长就拖慢', skip, async () => {
+  // 复现 0.5.0 的问题：关键时刻 t 到 until 的整个窗口都放慢 40 倍，窗口长时（这里 6.5 小时）演示要拖几十秒
+  const dir = tmp(); const src = path.join(dir, 'scene.src.html');
+  fs.writeFileSync(src, sceneSrc.replace("hold: 150, density: [1, 2, 3, 4],", "hold: 150, seconds: 3,").replace("{ t: 510, until: 516, label: '晨会' }", "{ t: 510, until: 900, label: '晨会' }"));
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir), 'no-preference');
+    await page.click('#sc [data-a=play]');
+    const t0 = Date.now(); let mid = '';
+    while (Date.now() - t0 < 8000) {
+      if (!mid && Date.now() - t0 > 1200) mid = (await sceneState(page)).now;
+      if ((await page.textContent('#sc [data-a=play] span')) !== '暂停') break;
+      await page.waitForTimeout(50);
+    }
+    const took = Date.now() - t0;
+    assert.notEqual(mid, '24:00', '1.2 秒时还不该播完');
+    assert.ok(took > 2400 && took < 4500, `seconds: 3 应该 3 秒左右播完，实际 ${took} 毫秒`);
+    assert.equal((await sceneState(page)).now, '24:00');
+  } finally { await browser.close(); }
+});
