@@ -2,6 +2,13 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本规则见 `templates/CHANGELOG.md`；每次升版本后重跑 evals。
 
+## 2.2.1 - 2026-12-08
+
+ai-landing-method 退役（my-skills#197，常浩 2026-12-08「直接退役了吧」）。只改措辞，判档和导航不变，升修订号。
+
+- 改动：description「不用于」里「业务流程要不要用 AI、飞书自动化」原来写「用 ai-landing-method」，改成「不是开发任务，直接对话聊清楚」；`references/tiers.md`「不进本 skill」的反例同步。
+- 改动：evals E11a 期望行为和第 2 条判定去掉「指向 ai-landing-method」，改为说明这是业务流程诊断、不指向不存在的技能；T 组技能清单去掉 ai-landing-method，T5 期望改为「都不用」。
+
 ## 2.2.0 - 2026-12-02
 
 在 2.1.1 之上，借鉴 poteto（Lauren Tan）pstack 的做法（my-skills#176，常浩 2026-12-01 回「规则全部按推荐」，评估报告「要你定的 · 二」第 23 条）。加了入口和步骤，旧用法照样能用，升次版本。

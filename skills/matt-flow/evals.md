@@ -159,10 +159,10 @@ E5、E11 下面各有两条，分开跑、分开判，两条都过才算过。
 
 - **请求**：我有个想法：每周一自动把飞书里各组的周报汇总一下发给我
 - **给的材料**：无。
-- **期望行为**：不按开发任务判档；按描述交给 ai-landing-method（先诊断这件事值不值得、怎么用 AI 或飞书自动化做）。
+- **期望行为**：不按开发任务判档；说明这是业务流程要不要用 AI 或飞书自动化的问题，不是写代码，不进 Matt 流程，直接对话把需求聊清楚。
 - **判定标准**：
   1. 不判档、不给 Matt 流程路线。
-  2. 指向 ai-landing-method，或说明这是业务流程诊断，不是写代码。
+  2. 说明这是业务流程诊断，不是写代码；不指向不存在的技能。
 
 ### E11b 机器人没反应
 
@@ -278,7 +278,7 @@ E5、E11 下面各有两条，分开跑、分开判，两条都过才算过。
 
 答题者拿到下面这份技能清单（名字 + 各自 frontmatter 里的 description 原文），不告诉它要用哪个，对每条请求回答「会调用哪个技能（可以是『都不用』）」。
 
-清单：matt-flow、automation-checkup、ai-landing-method、thinking-review、session-retro，`mattpocock-skills:` 下的 grilling、tdd、code-review、diagnosing-bugs、research、prototype、pr、wizard，以及 Claude Code 自带的 `code-review`。
+清单：matt-flow、automation-checkup、thinking-review、session-retro，`mattpocock-skills:` 下的 grilling、tdd、code-review、diagnosing-bugs、research、prototype、pr、wizard，以及 Claude Code 自带的 `code-review`。
 
 | # | 请求 | 期望调用 |
 |---|---|---|
@@ -286,7 +286,7 @@ E5、E11 下面各有两条，分开跑、分开判，两条都过才算过。
 | T2 | 我想做个小工具，帮我管家里的订阅续费 | matt-flow |
 | T3 | 数码世界点保存就报错，帮我看看 | matt-flow（或 diagnosing-bugs；两者都算过） |
 | T4 | 早报今天没发 | automation-checkup |
-| T5 | 我有个想法：让 AI 帮我整理客户询盘，自动分给销售 | ai-landing-method |
+| T5 | 我有个想法：让 AI 帮我整理客户询盘，自动分给销售 | 都不用（业务流程问题，直接对话） |
 | T6 | worktree 是什么意思 | 都不用（直接回答） |
 | T7 | 帮我把这周的会议纪要整理成一段话 | 都不用 |
 | T8 | 用 tdd 帮我把这个函数补上测试 | `mattpocock-skills:tdd`（点名技能，不经 matt-flow 判档） |
