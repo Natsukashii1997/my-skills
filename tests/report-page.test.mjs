@@ -21,12 +21,13 @@ const build = (src, dir) => { const out = path.join(dir, path.basename(src).repl
 
 // 最小的一份已构建报告：可视化方案、首屏、导航、一节；body 换成要测的内容
 const PLAN = '<!-- 可视化方案\n| 节 | 回答的问题 | 种类 | 用什么画 | 为什么 |\n| 01 | 哪些数字能用 | 数据 | bars | 比大小 |\n-->';
+const CHECK = '<!-- 规则对照\n| 规则 | 做到了没有 | 证据 |\n| 首屏 | 做到 | lint 通过 |\n-->';
 const H1 = '新人回得慢，<mark>慢在第一句</mark>', H2 = '先讲口径：哪些数字<mark>能直接用</mark>';
-const mini = (body, plan = PLAN, h1 = H1, h2 = H2) => `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">${plan}<style>/* 报告长页组件库 */</style></head><body>
+const mini = (body, plan = PLAN, h1 = H1, h2 = H2, check = CHECK) => `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">${plan}<style>/* 报告长页组件库 */</style></head><body>
 <header class="top"><nav class="nav"><a href="#s-a">数据口径</a></nav></header><main>
 <header class="hero"><h1>${h1}</h1><div class="evid"><ul class="figs"><li><b>1</b><span>说明</span></li></ul></div><dl class="meta"><div><dt>口径</dt><dd>15 天</dd></div></dl></header>
 <section class="sec" id="s-a"><div class="sh"><h2 data-n="01">${h2}</h2></div><div class="bd">${body}</div></section>
-</main></body></html>`;
+</main>${check}</body></html>`;
 const lintHtml = (html, final = true) => { const dir = tmp(); const f = path.join(dir, 'r.html'); fs.writeFileSync(f, html); return final ? node(lintJs, f, '--final') : node(lintJs, f); };
 const viz = (type, spec, cap) => `<figure class="fig" data-viz="${type}"><script type="application/json">${JSON.stringify(spec)}</script><figcaption class="cap"><b>图 1</b>${cap}</figcaption></figure>`;
 const scene = (attrs, cap, n = 1) => `<figure class="fig" data-kind="scene"${attrs}><div><svg viewBox="0 0 10 10"></svg></div><figcaption class="cap"><b>图 ${n}</b>${cap}</figcaption></figure>`;
@@ -165,6 +166,15 @@ test('演示秒数超过 20 判不通过', () => {
   const bad = lintHtml(play(90));
   assert.equal(bad.status, 1); assert.match(bad.stdout, /演示 90 秒/);
   assert.equal(lintHtml(play(14)).status, 0);
+});
+
+test('规则对照：--final 时没有或没填完就不通过，平时只提示', () => {
+  const body = viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多');
+  const none = lintHtml(mini(body, PLAN, H1, H2, ''));
+  assert.equal(none.status, 1); assert.match(none.stdout, /没有规则对照/);
+  assert.equal(lintHtml(mini(body, PLAN, H1, H2, ''), false).status, 0);
+  const todo = lintHtml(mini(body, PLAN, H1, H2, '<!-- 规则对照\n| 首屏 | 【待填】 | |\n-->'));
+  assert.equal(todo.status, 1); assert.match(todo.stdout, /「【待填」/);
 });
 
 // ---------- 真浏览器 ----------
