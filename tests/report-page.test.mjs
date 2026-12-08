@@ -21,10 +21,11 @@ const build = (src, dir) => { const out = path.join(dir, path.basename(src).repl
 
 // 最小的一份已构建报告：可视化方案、首屏、导航、一节；body 换成要测的内容
 const PLAN = '<!-- 可视化方案\n| 节 | 回答的问题 | 种类 | 用什么画 | 为什么 |\n| 01 | 哪些数字能用 | 数据 | bars | 比大小 |\n-->';
-const mini = (body, plan = PLAN) => `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">${plan}<style>/* 报告长页组件库 */</style></head><body>
+const H1 = '新人回得慢，<mark>慢在第一句</mark>', H2 = '先讲口径：哪些数字<mark>能直接用</mark>';
+const mini = (body, plan = PLAN, h1 = H1, h2 = H2) => `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">${plan}<style>/* 报告长页组件库 */</style></head><body>
 <header class="top"><nav class="nav"><a href="#s-a">数据口径</a></nav></header><main>
-<header class="hero"><h1>论点</h1><div class="evid"><ul class="figs"><li><b>1</b><span>说明</span></li></ul></div><dl class="meta"><div><dt>口径</dt><dd>15 天</dd></div></dl></header>
-<section class="sec" id="s-a"><div class="sh"><h2 data-n="01">先讲口径：哪些数字能直接用</h2></div><div class="bd">${body}</div></section>
+<header class="hero"><h1>${h1}</h1><div class="evid"><ul class="figs"><li><b>1</b><span>说明</span></li></ul></div><dl class="meta"><div><dt>口径</dt><dd>15 天</dd></div></dl></header>
+<section class="sec" id="s-a"><div class="sh"><h2 data-n="01">${h2}</h2></div><div class="bd">${body}</div></section>
 </main></body></html>`;
 const lintHtml = (html, final = true) => { const dir = tmp(); const f = path.join(dir, 'r.html'); fs.writeFileSync(f, html); return final ? node(lintJs, f, '--final') : node(lintJs, f); };
 const viz = (type, spec, cap) => `<figure class="fig" data-viz="${type}"><script type="application/json">${JSON.stringify(spec)}</script><figcaption class="cap"><b>图 1</b>${cap}</figcaption></figure>`;
@@ -108,6 +109,58 @@ test('字号层级：主标题、小标题 / 图前观点、副标题、正文�
     const [pn, pp] = lv[i === 3 ? 2 : i - 1];
     assert.ok(pp / px >= 1.2, `${pn} ${pp}px 和 ${name} ${px}px 只差 ${(pp / px).toFixed(2)} 倍`);
   }
+});
+
+test('标题：h2 超过 20 字、带分号、没高亮或高亮两处都判不通过', () => {
+  const body = viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多');
+  const cases = [
+    ['聊天记录里近一半时间花在<mark>固定事务</mark>上，用户最常找排课和老师', /超过 20 字/],
+    ['这些职能都要留；<mark>谁来做</mark>已有方向', /分号/],
+    ['事务执行占了一半聊天时间', /没有高亮/],
+    ['<mark>事务执行</mark>占了<mark>一半</mark>聊天时间', /高亮了 2 处/],
+  ];
+  for (const [h2, re] of cases) { const r = lintHtml(mini(body, PLAN, H1, h2)); assert.equal(r.status, 1, h2); assert.match(r.stdout, re, h2); }
+  assert.equal(lintHtml(mini(body, PLAN, H1, '事务执行占了<mark>一半</mark>聊天时间')).status, 0);
+});
+
+test('首屏论点：h1 超过 24 字或没高亮判不通过', () => {
+  const body = viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多');
+  const long = lintHtml(mini(body, PLAN, '班主任工作以事务执行为主，岗位价值集中在<mark>协调、判断与责任承接</mark>'));
+  assert.equal(long.status, 1); assert.match(long.stdout, /首屏论点.*超过 24 字/);
+  const plain = lintHtml(mini(body, PLAN, '班主任的时间多花在事务执行上'));
+  assert.equal(plain.status, 1); assert.match(plain.stdout, /首屏论点.*没有高亮/);
+});
+
+test('图前观点：一节两张以上数据图，每张图前都要有一句观点；只有一张时标题就是观点', () => {
+  const fig = (n) => `<figure class="fig" data-viz="bars"><script type="application/json">{"items":[{"label":"甲","value":${n}}]}</script><figcaption class="cap"><b>图 ${n}</b>按条数算</figcaption></figure>`;
+  const pt = (t) => `<h3 class="pt">${t}</h3>`;
+  const miss = lintHtml(mini(pt('排课是<mark>第一大需求</mark>') + fig(1) + fig(2)));
+  assert.equal(miss.status, 1); assert.match(miss.stdout, /图 2 前面没有图前观点/);
+  const ok = lintHtml(mini(pt('排课是<mark>第一大需求</mark>') + fig(1) + pt('找老师的事<mark>最难一次办完</mark>') + fig(2)));
+  assert.equal(ok.status, 0, ok.stdout);
+  assert.equal(lintHtml(mini(fig(1))).status, 0);
+  const long = lintHtml(mini(pt('学生和家长主动找班主任最常为了排课，其次是找老师和换老师') + fig(1) + pt('办成率低') + fig(2)));
+  assert.equal(long.status, 1); assert.match(long.stdout, /图前观点.*超过 24 字/);
+});
+
+test('一节超过 5 张数据图给提示：核心论证之外的挪进附录', () => {
+  const figs = [1, 2, 3, 4, 5, 6].map((n) => `<h3 class="pt">第 ${n} 个观点</h3><figure class="fig" data-viz="bars"><script type="application/json">{"items":[{"label":"甲","value":1}]}</script><figcaption class="cap"><b>图 ${n}</b>按条数算</figcaption></figure>`).join('');
+  const r = lintHtml(mini(figs));
+  assert.equal(r.status, 0, r.stdout); assert.match(r.stdout, /放了 6 张数据图/);
+});
+
+test('场景图要写画的是哪块真实界面或场合（data-surface）；画板算写了', () => {
+  const bad = lintHtml(mini(scene('', '示意：学生来问、导师没回')));
+  assert.equal(bad.status, 1); assert.match(bad.stdout, /场景图没写画的是哪块真实界面/);
+  assert.equal(lintHtml(mini(scene(' data-surface="班主任的企微电脑端会话窗口"', '示意：学生来问'))).status, 0);
+  assert.equal(lintHtml(mini(scene(' data-board="1440 宽 · 示意" data-title="企微电脑端"', '学生来问'))).status, 0);
+});
+
+test('演示秒数超过 20 判不通过', () => {
+  const play = (sec) => mini(scene(' data-surface="企微会话窗口"', '示意')) .replace('</body>', `<script>RK.ready(() => RK.timeline(document.querySelector('figure'), {render: () => '', seconds: ${sec}}));</script></body>`);
+  const bad = lintHtml(play(90));
+  assert.equal(bad.status, 1); assert.match(bad.stdout, /演示 90 秒/);
+  assert.equal(lintHtml(play(14)).status, 0);
 });
 
 // ---------- 真浏览器 ----------
