@@ -169,7 +169,7 @@ RK.compare = (h, s) => {
     }
     return `<div class="cp-row"><div class="nm">${esc(m.name)}<small>${esc(m.unit || '')}${m.note ? ` · ${esc(m.note)}` : ''}</small></div><div class="cp-trk">${grid}${bar}</div><div class="cp-vals"><b>${esc(A.name)} ${esc(fa(m.a, m))}</b><br><i>${esc(B.name)} ${esc(m.lo === m.hi ? f(m.lo, m) : `${f(m.lo, m)}–${f(m.hi, m)}`)}</i></div></div>`;
   };
-  const scale = [...ticks.slice().reverse().map(k => [50 - pos(k), `×${k}`]), [50, '一样'], ...ticks.map(k => [50 + pos(k), `×${k}`])].map(([x, t]) => `<span style="left:${x}%">${t}</span>`).join('');
+  const scale = [...ticks.slice().reverse().map(k => [50 - pos(k), `×${k}`]), [50, '一样'], ...ticks.map(k => [50 + pos(k), `×${k}`])].map(([x, t]) => `<span style="left:${x}%${x < 3 ? ';transform:none' : x > 97 ? ';transform:translateX(-100%)' : ''}">${t}</span>`).join('');
   h.innerHTML = `<div class="lg" style="margin-bottom:14px"><span class="${tone(A.tone)}"><i></i>${esc(A.name)}（${esc(A.n || '')}）</span><span class="${tone(B.tone)}"><i></i>${esc(B.name)}（${esc(B.n || '')}）</span>${s.legendNote ? `<span>${esc(s.legendNote)}</span>` : ''}</div>
     <div class="cp-head"><span>指标</span><div class="cp-axis"><span>← ${esc(A.name)}更高</span><span>${esc(B.name)}更高 →</span></div><span>两组的值</span></div>${rows.map(row).join('')}
     <div class="cp-scale"><span></span><div>${scale}</div><span></span></div>`;
