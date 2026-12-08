@@ -158,7 +158,7 @@ RK.compare = (h, s) => {
   const grid = ticks.flatMap(k => [50 - pos(k), 50 + pos(k)]).map(x => `<i style="position:absolute;top:0;bottom:0;left:${x}%;border-left:1px dashed var(--line)"></i>`).join('');
   const row = m => {
     let bar;
-    if (m.even) bar = `<span class="cp-even">${esc(m.evenText || `在${B.name}区间内`)}</span>`;
+    if (m.even) bar = `<span class="cp-even${anyF && m.focus ? ' on' : ''}">${esc(m.evenText || `在${B.name}区间内`)}</span>`;
     else {
       const w = Math.min(Math.abs(m.lr) / L, 1) * 50, left = m.lr > 0, k = left ? m.r : 1 / m.r;
       const t = anyF && !m.focus ? 'mute' : left ? A.tone : B.tone, who = left ? A.name : B.name;
@@ -380,12 +380,13 @@ RK.timeline = (host, o) => {
   for (const w of win) { if (w.a > x) segs.push({a: x, b: w.a}); segs.push(w); x = w.b; }
   if (x < B) segs.push({a: x, b: B});
   const gap = segs.filter(g => g.ms == null), gapLen = gap.reduce((n, g) => n + g.b - g.a, 0), rest = Math.max(T * .3, T - win.reduce((n, w) => n + w.ms, 0));
-  gap.forEach(g => { g.ms = rest * (g.b - g.a) / gapLen; });
+  if (gap.length) gap.forEach(g => { g.ms = rest * (g.b - g.a) / gapLen; });
+  else { const tot = win.reduce((n, w) => n + w.ms, 0); win.forEach(w => { w.ms = w.ms * T / tot; }); } // 窗口盖满全程：整段时间按比例分给窗口，总长仍是 T
   const setBtn = on => { pb.querySelector('svg').innerHTML = ICON[on ? 'pause' : 'play']; pb.querySelector('span').textContent = on ? '暂停' : (o.playLabel || '播放'); };
   const stop = () => { st.playing = false; cancelAnimationFrame(st.raf); clearTimeout(st.raf); setBtn(false); };
   const frame = ts => {
     if (!st.playing) return;
-    let dt = Math.min(64, ts - st.last), n = st.t; st.last = ts;
+    let dt = Math.max(0, ts - st.last), n = st.t; st.last = ts;
     while (dt > 0 && n < B) {
       const g = segs.find(s => n >= s.a && n < s.b) || segs.at(-1), rate = (g.b - g.a) / Math.max(1, g.ms), need = (g.b - n) / rate;
       if (dt < need) { n += dt * rate; dt = 0; } else { n = g.b; dt -= need; }
@@ -396,6 +397,7 @@ RK.timeline = (host, o) => {
   };
   const stepPlay = () => { const seq = [...K.map(k => k.done), B]; let k = seq.findIndex(x => x > st.t); if (k < 0) k = 0; const go = () => { if (!st.playing) return; draw(seq[k++]); if (k >= seq.length) { stop(); return; } st.raf = setTimeout(go, o.hold ?? 1600); }; go(); };
   const play = () => { if (st.t >= B) draw(A); st.playing = true; setBtn(true); if (reduce) { stepPlay(); return; } st.last = performance.now(); st.raf = requestAnimationFrame(frame); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) st.last = performance.now(); });
   pb.addEventListener('click', () => st.playing ? stop() : play());
   q('[data-a=replay]').addEventListener('click', () => { stop(); draw(A); play(); });
   wrap.querySelectorAll('[data-j]').forEach(b => b.addEventListener('click', () => { stop(); draw(K[+b.dataset.j].done); }));

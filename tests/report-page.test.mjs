@@ -112,13 +112,12 @@ test('字号层级：主标题、小标题 / 图前观点、副标题、正文�
   }
 });
 
-test('标题：h2 明显过长、带分号、没高亮或高亮两处都判不通过；略超建议长度只提示', () => {
+test('标题：h2 明显过长、没高亮或高亮两处都判不通过；略超建议长度只提示（分号只提示，见审查 P2-01 那条）', () => {
   const body = viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多');
   const soft = lintHtml(mini(body, PLAN, H1, '聊天记录里近一半时间花在<mark>固定事务</mark>上，用户最常找排课和老师'));
   assert.equal(soft.status, 0, soft.stdout); assert.match(soft.stdout, /比建议的 20 字长/);
   const cases = [
     ['聊天记录里近一半时间花在<mark>固定事务</mark>上，用户最常找的是排课和老师，找老师最难一次办完', /太长了（建议 20 字以内）/],
-    ['这些职能都要留；<mark>谁来做</mark>已有方向', /分号/],
     ['事务执行占了一半聊天时间', /没有高亮/],
     ['<mark>事务执行</mark>占了<mark>一半</mark>聊天时间', /高亮了 2 处/],
   ];

@@ -289,6 +289,7 @@ button{font:inherit;color:inherit}
 .cp-bar.l{right:50%}.cp-bar.r{left:50%}
 .cp-lab{position:absolute;top:5px;font:600 13px/20px var(--fm);color:var(--tt,var(--t));white-space:nowrap}
 .cp-even{position:absolute;left:50%;top:5px;transform:translateX(-50%);font-size:12px;line-height:20px;color:var(--ink2);background:var(--panel);padding:0 8px;border:1px solid var(--line2);border-radius:999px;white-space:nowrap}
+.cp-even.on{border-color:var(--acc);color:var(--ink)}
 .cp-vals{font:13px/1.5 var(--fm);color:var(--sub)}
 .cp-vals b{font-weight:600;color:var(--acc)}
 .cp-vals i{font-style:normal;font-weight:600;color:var(--acc2)}
