@@ -147,7 +147,7 @@ RK.flow = (h, s) => {
 /* ---------- 两组差多少倍：中轴两侧，条越长差得越多；落在对方区间内的标“差不多” ---------- */
 RK.compare = (h, s) => {
   need(s, ['a', 'b', 'metrics']);
-  const MAX = s.max || 8, L = Math.log2(MAX), A = s.a, B = s.b;
+  const MAX = s.max || 8, L = Math.log2(MAX), A = s.a, B = s.b, anyF = s.metrics.some(m => m.focus); // 有行标了 focus，其余行压成中性色
   const pos = k => (Math.log2(k) / L * 50);
   const rows = s.metrics.map(m => {
     const [lo, hi] = Array.isArray(m.b) ? m.b : [m.b, m.b], mid = (lo + hi) / 2, r = m.a / mid;
@@ -158,10 +158,10 @@ RK.compare = (h, s) => {
   const grid = ticks.flatMap(k => [50 - pos(k), 50 + pos(k)]).map(x => `<i style="position:absolute;top:0;bottom:0;left:${x}%;border-left:1px dashed var(--line)"></i>`).join('');
   const row = m => {
     let bar;
-    if (m.even) bar = `<span class="cp-even">${esc(m.evenText || `在${B.name}区间内`)}</span>`;
+    if (m.even) bar = `<span class="cp-even${anyF && m.focus ? ' on' : ''}">${esc(m.evenText || `在${B.name}区间内`)}</span>`;
     else {
       const w = Math.min(Math.abs(m.lr) / L, 1) * 50, left = m.lr > 0, k = left ? m.r : 1 / m.r;
-      const t = left ? A.tone : B.tone, who = left ? A.name : B.name;
+      const t = anyF && !m.focus ? 'mute' : left ? A.tone : B.tone, who = left ? A.name : B.name;
       const lab = `${esc(who)} ×${k.toFixed(1)}`;
       // 条够长就把字放进条里（字的底色就是条本身），不够长放在条外
       bar = w > 30 ? `<span class="cp-bar ${left ? 'l' : 'r'} ${tone(t)}" style="width:${w}%"><span class="cp-in">${lab}</span></span>`
@@ -169,7 +169,7 @@ RK.compare = (h, s) => {
     }
     return `<div class="cp-row"><div class="nm">${esc(m.name)}<small>${esc(m.unit || '')}${m.note ? ` · ${esc(m.note)}` : ''}</small></div><div class="cp-trk">${grid}${bar}</div><div class="cp-vals"><b>${esc(A.name)} ${esc(fa(m.a, m))}</b><br><i>${esc(B.name)} ${esc(m.lo === m.hi ? f(m.lo, m) : `${f(m.lo, m)}–${f(m.hi, m)}`)}</i></div></div>`;
   };
-  const scale = [...ticks.slice().reverse().map(k => [50 - pos(k), `×${k}`]), [50, '一样'], ...ticks.map(k => [50 + pos(k), `×${k}`])].map(([x, t]) => `<span style="left:${x}%">${t}</span>`).join('');
+  const scale = [...ticks.slice().reverse().map(k => [50 - pos(k), `×${k}`]), [50, '一样'], ...ticks.map(k => [50 + pos(k), `×${k}`])].map(([x, t]) => `<span style="left:${x}%${x < 3 ? ';transform:none' : x > 97 ? ';transform:translateX(-100%)' : ''}">${t}</span>`).join('');
   h.innerHTML = `<div class="lg" style="margin-bottom:14px"><span class="${tone(A.tone)}"><i></i>${esc(A.name)}（${esc(A.n || '')}）</span><span class="${tone(B.tone)}"><i></i>${esc(B.name)}（${esc(B.n || '')}）</span>${s.legendNote ? `<span>${esc(s.legendNote)}</span>` : ''}</div>
     <div class="cp-head"><span>指标</span><div class="cp-axis"><span>← ${esc(A.name)}更高</span><span>${esc(B.name)}更高 →</span></div><span>两组的值</span></div>${rows.map(row).join('')}
     <div class="cp-scale"><span></span><div>${scale}</div><span></span></div>`;
@@ -218,7 +218,7 @@ RK.bars = (h, s) => {
   need(s, ['items']);
   const mx = s.max || Math.max(...s.items.map(i => i.value));
   h.innerHTML = (s.title ? `<div class="fh"><b>${esc(s.title)}</b>${s.unitNote ? `<span>${esc(s.unitNote)}</span>` : ''}</div>` : '') +
-    s.items.map(i => `<div class="br-row ${tone(i.tone)}"><div class="lb">${esc(i.label)}${i.sub ? `<small>${esc(i.sub)}</small>` : ''}</div><div class="br-trk"><i style="width:${pct(i.value, mx)}"></i></div><div class="v">${esc(i.value)}${esc(s.unit || '')}</div><div class="tag">${i.tag ? '→ ' + esc(i.tag) : ''}</div></div>`).join('');
+    s.items.map(i => `<div class="br-row ${tone(i.tone)}"><div class="lb">${esc(i.label)}${i.sub ? `<small>${esc(i.sub)}</small>` : ''}</div><div class="br-trk"><i style="width:${pct(i.value, mx)}"></i></div><div class="v">${esc(fmtN(i.value, s.dp))}${esc(s.unit || '')}</div><div class="tag">${i.tag ? '→ ' + esc(i.tag) : ''}</div></div>`).join('');
 };
 
 /* ---------- 数据图共用：刻度取整、数字格式、图头（标题 + 图例） ---------- */
@@ -348,9 +348,11 @@ const boardify = fig => {
 };
 
 /* ---------- 通用底座二：时间轴播放器。给现画的交互场景用：场景自己画（SVG / HTML），播放器只管时间。
-   RK.timeline(容器, {render(t, {playing}), start, end, marks:[{t, until, label}], density, format, ticks, seconds, slow, hold, autoplay})
-   render 按 t 画出这一刻的画面，返回这一刻的旁白（可不返回）。默认停在终点（完整终态）；播放到每个关键时刻前后放慢；
-   能暂停、重播、拖动、跳到关键时刻；开了「减少动态效果」不连续走，只逐个跳到每个关键时刻处理完（until）的样子 ---------- */
+   RK.timeline(容器, {render(t, {playing}), start, end, marks:[{t, until, label}], density, format, ticks, seconds, hold, autoplay})
+   render 按 t 画出这一刻的画面，返回这一刻的旁白（可不返回）。默认停在终点（完整终态）。
+   演示是压缩的：整段固定 seconds 秒（默认 12，上限 20），和场景里真实过了多久无关；每个关键时刻（t 到 until）各占约 1 秒，
+   其余时间按长短分给关键时刻之间的空档。能暂停、重播、拖动、跳到关键时刻；
+   开了「减少动态效果」不连续走，只逐个跳到每个关键时刻处理完（until）的样子 ---------- */
 RK.timeline = (host, o) => {
   if (!host || typeof o?.render !== 'function') throw new Error('RK.timeline(容器, {render}) 要给容器和 render(t)');
   const A = o.start ?? 0, B = o.end ?? 1440, span = B - A;
@@ -363,26 +365,39 @@ RK.timeline = (host, o) => {
   wrap.innerHTML = `<div class="tlc-top"><button class="btn pri" type="button" data-a="play">${icon('play')}<span>${esc(o.playLabel || '播放')}</span></button><button class="btn" type="button" data-a="replay">${icon('redo')}重播</button><b class="tlc-now"></b>
       ${K.length ? `<span class="tlc-jump" role="group" aria-label="跳到关键时刻">${K.map(k => `<button class="btn" type="button" data-j="${k.i}"><time>${esc(fmt(k.t))}</time> ${esc(k.label || '')}</button>`).join('')}</span>` : ''}</div>
     <div class="tlc-trk"><div class="tlc-rail" aria-hidden="true">${D ? `<div class="tlc-dens" style="grid-template-columns:repeat(${D.length},minmax(0,1fr))">${D.map(v => `<i style="height:${Math.max(4, v / dmx * 100).toFixed(1)}%"></i>`).join('')}</div>` : ''}${K.map(k => `<span class="tlc-mk" style="left:${at(k.t)}">${k.i + 1}</span>`).join('')}</div><input type="range" min="${A}" max="${B}" step="${o.step || 1}" value="${B}" aria-label="拖动时间"></div>
-    <div class="tlc-ax" aria-hidden="true">${ticks.map(x => `<span style="left:${at(x.t)}">${esc(x.label)}</span>`).join('')}</div>
+    <div class="tlc-ax" aria-hidden="true">${ticks.map(x => { const k = (x.t - A) / span; return `<span style="left:${at(x.t)}${k < .03 ? ';transform:none' : k > .97 ? ';transform:translateX(-100%)' : ''}">${esc(x.label)}</span>`; }).join('')}</div>
     <p class="tlc-say" aria-live="polite"></p>`;
   const cap = host.querySelector(':scope > figcaption'); cap ? host.insertBefore(wrap, cap) : host.appendChild(wrap);
   const q = s => wrap.querySelector(s), now = q('.tlc-now'), say = q('.tlc-say'), range = q('input'), pb = q('[data-a=play]');
   const st = {t: B, playing: false, raf: 0, last: 0};
   const draw = t => { t = Math.max(A, Math.min(B, t)); st.t = t; const s = o.render(t, {playing: st.playing && !reduce}); now.textContent = fmt(t); range.value = t; if (s != null) say.textContent = s; };
-  const v0 = span / ((o.seconds || 12) * 1000), slow = o.slow || 40, pad = [span / 2880, span / 960], Z = K.map(k => [k.t - pad[0], k.done + pad[1]]);
+  // 压缩演示：先排一张“场景时间 → 演示毫秒”的分段表，关键时刻的窗口各占 W 毫秒，空档按长短分剩下的时间
+  if (o.seconds > 20) console.warn('RK.timeline：seconds 上限 20 秒，演示是压缩的，不按真实时长走；已按 20 秒播');
+  const T = Math.max(1, Math.min(20, o.seconds || 12)) * 1000, pad = span / 400, W = Math.min(1200, T * .5 / Math.max(1, K.length));
+  const win = [];
+  for (const k of K) { const a = Math.max(A, k.t - pad), b = Math.min(B, k.done + pad), l = win.at(-1); if (l && a <= l.b) { l.b = Math.max(l.b, b); l.ms += W; } else win.push({a, b, ms: W}); }
+  const segs = []; let x = A;
+  for (const w of win) { if (w.a > x) segs.push({a: x, b: w.a}); segs.push(w); x = w.b; }
+  if (x < B) segs.push({a: x, b: B});
+  const gap = segs.filter(g => g.ms == null), gapLen = gap.reduce((n, g) => n + g.b - g.a, 0), rest = Math.max(T * .3, T - win.reduce((n, w) => n + w.ms, 0));
+  if (gap.length) gap.forEach(g => { g.ms = rest * (g.b - g.a) / gapLen; });
+  else { const tot = win.reduce((n, w) => n + w.ms, 0); win.forEach(w => { w.ms = w.ms * T / tot; }); } // 窗口盖满全程：整段时间按比例分给窗口，总长仍是 T
   const setBtn = on => { pb.querySelector('svg').innerHTML = ICON[on ? 'pause' : 'play']; pb.querySelector('span').textContent = on ? '暂停' : (o.playLabel || '播放'); };
   const stop = () => { st.playing = false; cancelAnimationFrame(st.raf); clearTimeout(st.raf); setBtn(false); };
   const frame = ts => {
     if (!st.playing) return;
-    const dt = Math.min(64, ts - st.last); st.last = ts;
-    const p = st.t; let n = p + dt * (Z.some(([a, b]) => p >= a && p < b) ? v0 / slow : v0);
-    const z = Z.find(([a]) => a > p && a <= n); if (z) n = z[0];
+    let dt = Math.max(0, ts - st.last), n = st.t; st.last = ts;
+    while (dt > 0 && n < B) {
+      const g = segs.find(s => n >= s.a && n < s.b) || segs.at(-1), rate = (g.b - g.a) / Math.max(1, g.ms), need = (g.b - n) / rate;
+      if (dt < need) { n += dt * rate; dt = 0; } else { n = g.b; dt -= need; }
+    }
     draw(n);
     if (n >= B) { stop(); return; }
     st.raf = requestAnimationFrame(frame);
   };
   const stepPlay = () => { const seq = [...K.map(k => k.done), B]; let k = seq.findIndex(x => x > st.t); if (k < 0) k = 0; const go = () => { if (!st.playing) return; draw(seq[k++]); if (k >= seq.length) { stop(); return; } st.raf = setTimeout(go, o.hold ?? 1600); }; go(); };
   const play = () => { if (st.t >= B) draw(A); st.playing = true; setBtn(true); if (reduce) { stepPlay(); return; } st.last = performance.now(); st.raf = requestAnimationFrame(frame); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) st.last = performance.now(); });
   pb.addEventListener('click', () => st.playing ? stop() : play());
   q('[data-a=replay]').addEventListener('click', () => { stop(); draw(A); play(); });
   wrap.querySelectorAll('[data-j]').forEach(b => b.addEventListener('click', () => { stop(); draw(K[+b.dataset.j].done); }));

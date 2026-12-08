@@ -7,9 +7,11 @@
 | 组件 | 写法 | 注意 |
 |---|---|---|
 | 顶栏导航 | `header.top > .in > .brand + nav.nav > a[href=#id]` | 标签 4 个字；点击平滑滚动，当前节自动高亮 |
-| 首屏 | `header.hero > .wrap > h1(em) + p.lede + .evid(figure[data-viz] + ul.figs) + dl.meta` | `.figs` 每行 `<li><b>数字</b><span>说明</span></li>`；`.meta` 里必须有“口径” |
-| 章节 | `section.sec[#id]`（隔一节加 `.alt`）`> .wrap > .sh > h2[data-n]` + `.bd` | 不加 kicker、eyebrow |
-| 读法 | `p.lead`，原话用 `<q>「…」</q>`，重点用 `<b>` | 先证据后判断 |
+| 首屏 | `header.hero > .wrap > h1(mark) + p.lede + .evid(figure[data-viz] + ul.figs) + dl.meta` | h1 建议 24 字内、`<mark>` 高亮一处；`.figs` 每行 `<li><b>数字</b><span>说明</span></li>`；`.meta` 里必须有“口径” |
+| 章节 | `section.sec[#id]`（隔一节加 `.alt`）`> .wrap > .sh > h2[data-n](mark)` + `.bd` | h2 一个观点、建议 20 字内、`<mark>` 高亮一处；不加 kicker、eyebrow |
+| 高亮 | 标题里 `<mark>关键词</mark>`；`<mark class="c">` 只变色 | 默认荧光笔下划线；每个 h1 / h2 恰好一处，同一页用同一种 |
+| 读法 | `p.lead`，原话用 `<q>「…」</q>`，重点用 `<b>` | 先证据后判断，一两句，不重复标题 |
+| 图前观点 | `h3.pt`，紧挨在它说的那张图前面 | 这张图证明了什么，一句话、建议 24 字内；一节两张以上数据图时每张都要有 |
 | 结论清单 | `ol.concl > li > span.tg + p.cl + p.ev` | 一页结论专用 |
 | 数据事实 | `.facts > div > .v + b + p` | 一组带大数字的发现，最多 3 个 |
 | 材料台账 | `.ledger > div > b + p + span.bdg.t-acc / t-acc2 / t-mute / t-risk` | 可直接用 / 要拍板 / 只看方向 / 待补 |
@@ -47,7 +49,7 @@
 `intro`、`loop`（回写说明）、`interval`（毫秒）、`colWidths`；`★columns[]`：`title` + `nodes[]`（`id`、`label`、`sub`、`code: true` 用等宽显示事件名）或 `card`（`id`、`pp`、`head`、`who`、`quote`、`notes[]`）；`★steps[]`：`title`、`text`、`on[]`（这一步点亮的节点 id，可含 `loop`）、`actor: "human"`（人做的步骤用琥珀）。手动播放，默认终态。
 
 ### compare 两组倍数对比
-`★a`、`★b`：`name`、`n`（样本说明）、`tone`；`max`（最大倍数，默认 8）、`legendNote`；`★metrics[]`：`name`、`unit`、`note`（如“越低越快”）、`a`（单值）、`b`（单值或 `[低, 高]` 区间）、`suffix`（如“%”）、`dp`（区间的小数位）、`evenText`（落在区间内时的说法）。按倍数排序，条长按对数画，落在对方区间内的标“差不多”。
+`★a`、`★b`：`name`、`n`（样本说明）、`tone`；`max`（最大倍数，默认 8）、`legendNote`；`★metrics[]`：`name`、`unit`、`note`（如“越低越快”）、`a`（单值）、`b`（单值或 `[低, 高]` 区间）、`suffix`（如“%”）、`dp`（区间的小数位）、`evenText`（落在区间内时的说法）、`focus: true`（图前观点只说这一行时标上，其余行压成中性色）。按倍数排序，条长按对数画，落在对方区间内的标“差不多”。
 
 ### roadmap 分期泳道
 `unit`、`phaseLabel`、`gateLabel`、`legend`；`★phases[]`：`id`、`name`、`span`（“两周半”）、`weeks`（决定列宽）、`open`（没有终点）、`gate`（验收线）；`★lanes[]`（工作类别名）；`★items[]`：`phase`、`lane`、`label`、`pre`（开工前要先补的，虚线框）。
@@ -56,7 +58,7 @@
 `cols`（改列名）；`★rows[]`：`name`、`objects`、`phase`、`cost`（1–3）、`costNote`、`verify`（`yes` / `part` / `no`）、`verifyNote`、`risk`。自动出按期筛选按钮。
 
 ### bars 横条
-`title`、`unitNote`、`unit`、`max`；`★items[]`：`label`、`sub`、`value`、`tag`（对应到哪里，前面自动加箭头）、`tone`。
+`title`、`unitNote`、`unit`、`dp`（小数位，写了就按它显示，如 41 显示成 41.0）、`max`；`★items[]`：`label`、`sub`、`value`、`tag`（对应到哪里，前面自动加箭头）、`tone`。
 
 ### line 折线 / 面积 / 柱
 `★x` 横轴的格（如 0–23 时）；`★series[]`：`name`、`values`（和 x 一样长）、`tone`、`type`（`line` 默认 / `area` 面积 / `col` 柱）、`dash`（虚线，同一种颜色要分两组时用）；`unit`、`dp`（小数位）、`max`、`step`（纵轴刻度，不写自动取整）、`xUnit`（悬停读数里接在 x 后面，如“ 时”）、`xEvery`（每几格标一个横轴字）、`title`、`unitNote`、`aria`、`hint`；`marks[]`：`s`（第几组）、`i`（第几格）、`text`、`side`（`l` / `r` 标签往左 / 右偏，挨着边或彼此挤时用）；`bands[]`：`from`、`to`（格的序号，左闭右开）、`label`，画成浅色底的时段。悬停或聚焦后按左右方向键，图下读出这一格每组的值。
@@ -72,11 +74,11 @@
 
 ## 通用底座（给现画的场景图用）
 
-场景图没有组件：画什么、长什么样，每份报告按任务自己画（默认内嵌 SVG，必须看先后才懂的才做交互）。组件库只给两样不管画什么都用得上的底座，用不用由报告自己定。
+场景图没有组件：画什么、长什么样，每份报告按任务自己画这个人眼前真实的界面或场合（默认内嵌 SVG，必须看先后才懂的才做压缩演示）。组件库只给两样不管画什么都用得上的底座，用不用由报告自己定。
 
 ### 场景图的标注
 
-场景图的 figure 加 `data-kind="scene"`，图注或画板说明里写明哪些是“示意”（真实截图写“截图”），检查脚本会查；一节放两张以上场景图会提示。颜色只用令牌（SVG 里写 `fill="var(--acc)"`、`stroke="var(--line3)"`），图标用 `RK.icon(名字)`（`chat`、`user`、`cal`、`grid`、`search`、`bell`、`edit`、`tag`、`next`、`play`、`pause`、`redo`、`diamond`、`arr`）。
+场景图的 figure 加 `data-kind="scene"` 和 `data-surface="画的是哪块真实界面或场合"`（如“班主任的企微电脑端会话窗口”；装进画板的算写了），图注或画板说明里写明哪些是“示意”（真实截图写“截图”），这两样检查脚本都会查；一节放两张以上场景图会提示。泳道、时间轴不是场景图。颜色只用令牌（SVG 里写 `fill="var(--acc)"`、`stroke="var(--line3)"`），图标用 `RK.icon(名字)`（`chat`、`user`、`cal`、`grid`、`search`、`bell`、`edit`、`tag`、`next`、`play`、`pause`、`redo`、`diamond`、`arr`）。
 
 ### 画板 `figure[data-board]`
 
@@ -107,9 +109,9 @@ RK.ready(() => {
 
 - `★render(t, {playing})`：画出 t 时刻的画面，返回这一刻的旁白（可不返回）。同一个 t 必须画出同一个画面，拖动、跳转、播放才对得上。
 - `start`、`end`（默认 0–1440，单位自定）、`format(t)`（时间怎么显示，默认 HH:MM）、`ticks[]`（`t`、`label`，横轴刻度）、`step`。
-- `marks[]`：`t`（关键时刻）、`until`（这件事做完的时刻，播放到这里前后放慢，跳转和减少动态效果停在这里）、`label`（跳转按钮上的字，并排的几个字数一样）。
+- `marks[]`：`t`（关键时刻）、`until`（这件事做完的时刻；播放时从 t 到 until 固定占约 1 秒，跳转和减少动态效果停在这里）、`label`（跳转按钮上的字，并排的几个字数一样）。
 - `density[]`：可选，时间轴底纹（每段的量）。
-- `seconds`（平时走完全程的秒数，默认 12）、`slow`（关键时刻前后放慢几倍，默认 40）、`hold`（减少动态效果时每处停多少毫秒，默认 1600）、`playLabel`。
+- `seconds`（整段演示的秒数，默认 12，上限 20）：演示是压缩的，和场景里真实过了多久无关；关键时刻各占约 1 秒，其余时间按长短分给空档。`hold`（减少动态效果时每处停多少毫秒，默认 1600）、`playLabel`。
 - `autoplay`：进入视口自动播一次。一页最多一个。
 - 默认停在终点（完整终态）。脚本没跑时也要能看懂：把终态直接画在 HTML 里，`render` 只是改它。
 - 返回 `{seek(t), play(), stop()}`。
