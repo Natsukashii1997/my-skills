@@ -147,6 +147,10 @@ test('一节超过 5 张数据图给提示：核心论证之外的挪进附录',
   const figs = [1, 2, 3, 4, 5, 6].map((n) => `<h3 class="pt">第 ${n} 个观点</h3><figure class="fig" data-viz="bars"><script type="application/json">{"items":[{"label":"甲","value":1}]}</script><figcaption class="cap"><b>图 ${n}</b>按条数算</figcaption></figure>`).join('');
   const r = lintHtml(mini(figs));
   assert.equal(r.status, 0, r.stdout); assert.match(r.stdout, /放了 6 张数据图/);
+  // 补充验证放进折叠区（<details>）的不算：规则就是让它们挪进折叠区
+  const folded = figs.split('<h3 class="pt">第 5').join('<details><summary>补充验证</summary><h3 class="pt">第 5') + '</details>';
+  const f = lintHtml(mini(folded));
+  assert.equal(f.status, 0, f.stdout); assert.doesNotMatch(f.stdout, /张数据图/);
 });
 
 test('场景图要写画的是哪块真实界面或场合（data-surface）；画板算写了', () => {
