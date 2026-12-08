@@ -17,8 +17,11 @@
 --fm:"JetBrains Mono","SF Mono",Menlo,monospace;
 --maxw:1160px;--gut:clamp(16px,4vw,40px);--navh:56px;
 --ease:cubic-bezier(.16,1,.3,1);
-/* 字号四级：主标题＝核心观点，副标题＝解释说明，正文＝展开，小字＝补充（图注、旁注、口径）。相邻两级差 1.2 倍以上 */
---fs-1:clamp(28px,3.4vw,40px);--fs-2:19px;--fs-3:15px;--fs-4:12.5px}
+/* 字号四级：主标题＝核心观点，副标题＝解释说明，正文＝展开，小字＝补充（图注、旁注、口径）。
+   节里的小标题和图前观点（--fs-h3）是主标题下面的一级观点。相邻两级差 1.2 倍以上（tests 会查） */
+--fs-1:clamp(28px,3.4vw,40px);--fs-h3:22px;--fs-2:18px;--fs-3:15px;--fs-4:12.5px;
+/* 标题里的关键词：荧光笔下划线 */
+--hl:rgba(121,227,189,.34)}
 
 /* 语气：每个组件用 t-* 选一种语义色 */
 .t-acc{--t:var(--acc);--ts:var(--acc-soft);--tl:var(--acc-line);--to:var(--on-acc)}
@@ -38,6 +41,10 @@ h1,h2,h3,.concl .cl{word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance
 a{color:var(--acc);text-underline-offset:3px}
 code{font-family:var(--fm);font-size:.86em}
 q{quotes:none}
+/* 标题里只高亮一处关键词：默认荧光笔下划线，加 .c 改成只变色 */
+mark{background:none;color:inherit}
+h1 mark,h2 mark,h3 mark,.pt mark{color:var(--ink);background:linear-gradient(transparent 58%,var(--hl) 58%,var(--hl) 94%,transparent 94%);padding:0 .06em;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+h1 mark.c,h2 mark.c,h3 mark.c,.pt mark.c{background:none;padding:0;color:var(--acc)}
 button{font:inherit;color:inherit}
 .wrap{max-width:var(--maxw);margin:0 auto;padding:0 var(--gut)}
 .ic{width:16px;height:16px;flex:none}
@@ -85,7 +92,11 @@ button{font:inherit;color:inherit}
 .lead{font-size:var(--fs-2);line-height:1.65;font-weight:400;color:#D2D3D0;max-width:40em}
 .lead q{color:var(--acc);font-weight:600}
 .lead b{color:var(--ink);font-weight:600}
-.h3{font-size:20px;line-height:1.4;font-weight:600;margin-bottom:16px}
+.h3{font-size:var(--fs-h3);line-height:1.4;font-weight:600;margin-bottom:16px}
+/* 图前观点：每张数据图前一句，说这张图证明了什么；和它的图挨得近，和上一张图拉开 */
+.pt{font-size:var(--fs-h3);line-height:1.45;font-weight:600;color:var(--ink);max-width:40em}
+.bd>.pt:not(:first-child){margin-top:16px}
+.pt+.fig{margin-top:-14px}
 
 /* 图：一图一结论，图注带编号 */
 .fig{margin:0}
