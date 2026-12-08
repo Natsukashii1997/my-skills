@@ -58,7 +58,7 @@
 `cols`（改列名）；`★rows[]`：`name`、`objects`、`phase`、`cost`（1–3）、`costNote`、`verify`（`yes` / `part` / `no`）、`verifyNote`、`risk`。自动出按期筛选按钮。
 
 ### bars 横条
-`title`、`unitNote`、`unit`、`max`；`★items[]`：`label`、`sub`、`value`、`tag`（对应到哪里，前面自动加箭头）、`tone`。
+`title`、`unitNote`、`unit`、`dp`（小数位，写了就按它显示，如 41 显示成 41.0）、`max`；`★items[]`：`label`、`sub`、`value`、`tag`（对应到哪里，前面自动加箭头）、`tone`。
 
 ### line 折线 / 面积 / 柱
 `★x` 横轴的格（如 0–23 时）；`★series[]`：`name`、`values`（和 x 一样长）、`tone`、`type`（`line` 默认 / `area` 面积 / `col` 柱）、`dash`（虚线，同一种颜色要分两组时用）；`unit`、`dp`（小数位）、`max`、`step`（纵轴刻度，不写自动取整）、`xUnit`（悬停读数里接在 x 后面，如“ 时”）、`xEvery`（每几格标一个横轴字）、`title`、`unitNote`、`aria`、`hint`；`marks[]`：`s`（第几组）、`i`（第几格）、`text`、`side`（`l` / `r` 标签往左 / 右偏，挨着边或彼此挤时用）；`bands[]`：`from`、`to`（格的序号，左闭右开）、`label`，画成浅色底的时段。悬停或聚焦后按左右方向键，图下读出这一格每组的值。

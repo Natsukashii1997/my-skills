@@ -218,7 +218,7 @@ RK.bars = (h, s) => {
   need(s, ['items']);
   const mx = s.max || Math.max(...s.items.map(i => i.value));
   h.innerHTML = (s.title ? `<div class="fh"><b>${esc(s.title)}</b>${s.unitNote ? `<span>${esc(s.unitNote)}</span>` : ''}</div>` : '') +
-    s.items.map(i => `<div class="br-row ${tone(i.tone)}"><div class="lb">${esc(i.label)}${i.sub ? `<small>${esc(i.sub)}</small>` : ''}</div><div class="br-trk"><i style="width:${pct(i.value, mx)}"></i></div><div class="v">${esc(i.value)}${esc(s.unit || '')}</div><div class="tag">${i.tag ? '→ ' + esc(i.tag) : ''}</div></div>`).join('');
+    s.items.map(i => `<div class="br-row ${tone(i.tone)}"><div class="lb">${esc(i.label)}${i.sub ? `<small>${esc(i.sub)}</small>` : ''}</div><div class="br-trk"><i style="width:${pct(i.value, mx)}"></i></div><div class="v">${esc(fmtN(i.value, s.dp))}${esc(s.unit || '')}</div><div class="tag">${i.tag ? '→ ' + esc(i.tag) : ''}</div></div>`).join('');
 };
 
 /* ---------- 数据图共用：刻度取整、数字格式、图头（标题 + 图例） ---------- */
@@ -365,7 +365,7 @@ RK.timeline = (host, o) => {
   wrap.innerHTML = `<div class="tlc-top"><button class="btn pri" type="button" data-a="play">${icon('play')}<span>${esc(o.playLabel || '播放')}</span></button><button class="btn" type="button" data-a="replay">${icon('redo')}重播</button><b class="tlc-now"></b>
       ${K.length ? `<span class="tlc-jump" role="group" aria-label="跳到关键时刻">${K.map(k => `<button class="btn" type="button" data-j="${k.i}"><time>${esc(fmt(k.t))}</time> ${esc(k.label || '')}</button>`).join('')}</span>` : ''}</div>
     <div class="tlc-trk"><div class="tlc-rail" aria-hidden="true">${D ? `<div class="tlc-dens" style="grid-template-columns:repeat(${D.length},minmax(0,1fr))">${D.map(v => `<i style="height:${Math.max(4, v / dmx * 100).toFixed(1)}%"></i>`).join('')}</div>` : ''}${K.map(k => `<span class="tlc-mk" style="left:${at(k.t)}">${k.i + 1}</span>`).join('')}</div><input type="range" min="${A}" max="${B}" step="${o.step || 1}" value="${B}" aria-label="拖动时间"></div>
-    <div class="tlc-ax" aria-hidden="true">${ticks.map(x => `<span style="left:${at(x.t)}">${esc(x.label)}</span>`).join('')}</div>
+    <div class="tlc-ax" aria-hidden="true">${ticks.map(x => { const k = (x.t - A) / span; return `<span style="left:${at(x.t)}${k < .03 ? ';transform:none' : k > .97 ? ';transform:translateX(-100%)' : ''}">${esc(x.label)}</span>`; }).join('')}</div>
     <p class="tlc-say" aria-live="polite"></p>`;
   const cap = host.querySelector(':scope > figcaption'); cap ? host.insertBefore(wrap, cap) : host.appendChild(wrap);
   const q = s => wrap.querySelector(s), now = q('.tlc-now'), say = q('.tlc-say'), range = q('input'), pb = q('[data-a=play]');
