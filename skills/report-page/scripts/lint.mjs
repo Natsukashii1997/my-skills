@@ -1,88 +1,90 @@
 #!/usr/bin/env node
-// 报告长页结构检查：按 SKILL.md 的骨架查一份报告页 HTML，只读不改。
-// 用法：node lint.mjs <报告页.html> [--final]
-//   --final  交付前用：模板里的三版预览外壳（.pv）还在就算不通过
-// 查什么（❌ 不通过 / ⚠️ 提示）：
-//   ❌ 顶栏导航的每个锚点都对得上一节，每一节都在导航里，顺序一致
-//   ❌ 每一节有章节头（.no 编号 + h2 结论句），且有一个视觉锚点（figure、结论清单、待确认清单之一）
-//   ❌ 每个 figure 有图注，图注以「图 N」或「表 N」开头；图和表共用一套编号，从 1 连续、不重复
-//   ❌ 每块产品画板（.board）写了 data-h，画板栏里写了「示意」
-//   ❌ 首屏有关键数字（.kpis）和口径行（.meta 里有“口径”）
-//   ❌ 没有远程图片（Artifact 里加载不出来）
-//   ⚠️ h2 太短（≤ 6 个字），像标签不像结论
-//   ⚠️ 有 <img>：确认它不是数据图或界面截图（这两类要用 HTML / SVG 画）
-//   ⚠️ 没有「数据口径」类的一节（标题或导航里含“口径”）
-//   ⚠️ 讲到界面却没有画板：正文出现“视图 / 边栏 / 工作台 / 页面”但没有 .board
-// 退出码：0 全部通过（可以有提示）；1 有不通过；2 用法错误。
+// 报告长页结构检查：按 SKILL.md 的规则查一份报告（源文件或 build.mjs 生成的单文件都行），只读不改。
+// 用法：node lint.mjs <报告.html> [--final]
+//   --final  交付前用：还没内联组件库（没跑 build.mjs）就算不通过
+// ❌ 不通过：导航和章节对不上；某节没有 h2 或没有视觉锚点；图注没以「图 N / 表 N」开头或编号不连续；
+//            data-viz 的数据不是合法 JSON、组件名不认识、缺必填字段；产品画板的 note 没写「示意」；
+//            首屏没有证据图或数字列、没有口径行；标题上方挂小标签（kicker / eyebrow）；远程图片
+// ⚠️ 提示：h2 太短像标签；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板
+// 退出码：0 通过（可以有提示）；1 有不通过；2 用法错误。
 import { readFileSync } from 'node:fs';
 
-const args = process.argv.slice(2);
-const final = args.includes('--final');
-const file = args.find((a) => !a.startsWith('--'));
-if (!file) { console.error('用法：node lint.mjs <报告页.html> [--final]'); process.exit(2); }
-const html = readFileSync(file, 'utf8');
-const text = (s) => s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+const args = process.argv.slice(2), final = args.includes('--final'), file = args.find(a => !a.startsWith('--'));
+if (!file) { console.error('用法：node lint.mjs <报告.html> [--final]'); process.exit(2); }
+const raw = readFileSync(file, 'utf8');
+// 内联进来的组件库（无属性的 <script> / <style>）不算报告内容，先去掉；数据块 <script type="application/json"> 保留
+const html = raw.replace(/<script>[\s\S]*?<\/script>/g, '').replace(/<style>[\s\S]*?<\/style>/g, '');
+const text = s => s.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 const fails = [], warns = [];
+
+// 组件和必填字段（和 kit.js 的渲染器一一对应；加组件时两边一起加）
+const NEED = {
+  units: ['total', 'parts'], dayline: ['hours', 'moments'], graph: ['nodes', 'edges'], states: ['main'],
+  flow: ['columns', 'steps'], compare: ['a', 'b', 'metrics'], roadmap: ['phases', 'lanes', 'items'],
+  scorecard: ['rows'], bars: ['items'],
+  'mock-workbench': ['board', 'app', 'list', 'detail', 'side'], 'mock-calendar': ['board', 'app', 'year', 'month', 'events', 'legend'],
+  'mock-chat': ['board', 'chats', 'thread', 'side']
+};
 
 // 导航 ↔ 章节
 const navBlock = (html.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/) || [])[1] || '';
-const navIds = [...navBlock.matchAll(/href="#([\w-]+)"/g)].map((m) => m[1]);
-const secs = [...html.matchAll(/<section\b[^>]*class="[^"]*\bsec\b[^"]*"[^>]*id="([\w-]+)"[^>]*>([\s\S]*?)(?=<section\b[^>]*class="[^"]*\bsec\b|<\/main>|<footer\b)/g)]
-  .map((m) => ({ id: m[1], body: m[2] }));
+const navIds = [...navBlock.matchAll(/href="#([\w-]+)"/g)].map(m => m[1]);
+const secs = [...html.matchAll(/<section\b[^>]*class="[^"]*\bsec\b[^"]*"[^>]*id="([\w-]+)"[^>]*>([\s\S]*?)(?=<section\b[^>]*class="[^"]*\bsec\b|<\/main>|<footer\b)/g)].map(m => ({ id: m[1], body: m[2] }));
 if (!navIds.length) fails.push('顶栏没有章节导航（<nav> 里的 #锚点）');
 if (!secs.length) fails.push('没有找到章节（<section class="sec" id="…">）');
-for (const id of navIds) if (!secs.some((s) => s.id === id)) fails.push(`导航指向 #${id}，但没有这一节`);
+for (const id of navIds) if (!secs.some(s => s.id === id)) fails.push(`导航指向 #${id}，但没有这一节`);
 for (const s of secs) if (!navIds.includes(s.id)) fails.push(`#${s.id} 这一节不在导航里`);
-const order = secs.map((s) => s.id).filter((id) => navIds.includes(id));
-if (order.join() !== navIds.filter((id) => order.includes(id)).join()) fails.push('导航顺序和章节顺序不一致');
+if (secs.map(s => s.id).filter(id => navIds.includes(id)).join() !== navIds.filter(id => secs.some(s => s.id === id)).join()) fails.push('导航顺序和章节顺序不一致');
 
-// 每节：章节头 + 视觉锚点
 for (const s of secs) {
-  const no = s.body.match(/class="no"[^>]*>([\s\S]*?)<\//);
   const h2 = s.body.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/);
-  if (!no || !h2) { fails.push(`#${s.id} 缺章节头（.no 编号和 h2 结论句）`); continue; }
+  if (!h2) { fails.push(`#${s.id} 没有 h2 结论句`); continue; }
   const t = text(h2[1]);
   if ([...t].length <= 6) warns.push(`#${s.id} 的标题「${t}」太短，像标签不像结论`);
   if (!/<figure\b|class="concl"|class="chk"/.test(s.body)) fails.push(`#${s.id}「${t}」没有视觉锚点（figure / 结论清单 / 待确认清单）`);
 }
 
-// 图注编号
-const figs = [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/g)].map((m) => m[0]);
+// 标题上方的小标签（impeccable 禁用，规则第 1 条）
+if (/class="[^"]*\b(kicker|eyebrow|no)\b/.test(html)) fails.push('标题上方挂了小标签（kicker / eyebrow / .no）：删掉，让标题自己说话；节号写在 h2 的 data-n 上');
+
+// 图注编号（图和表共用一套编号）
 let seq = 0;
-for (const f of figs) {
-  const cap = f.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/);
-  if (!cap) { fails.push(`有一张图没有图注：${text(f).slice(0, 30)}…`); continue; }
+for (const f of html.matchAll(/<figure\b[\s\S]*?<\/figure>/g)) {
+  const cap = f[0].match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/);
+  if (!cap) { fails.push(`有一张图没有图注：${text(f[0]).slice(0, 30)}…`); continue; }
   const m = text(cap[1]).match(/^(图|表)\s*(\d+)/);
-  if (!m) { fails.push(`图注没有以「图 N / 表 N」开头：${text(cap[1]).slice(0, 30)}…`); continue; }
-  seq += 1;
-  if (+m[2] !== seq) fails.push(`图表编号不连续：第 ${seq} 张写成了 ${m[1]} ${m[2]}`);
+  if (!m) { fails.push(`图注没以「图 N / 表 N」开头：${text(cap[1]).slice(0, 30)}…`); continue; }
+  if (+m[2] !== ++seq) fails.push(`图表编号不连续：第 ${seq} 张写成了 ${m[1]} ${m[2]}`);
 }
 
-// 产品画板
-for (const b of html.matchAll(/<div class="board"([^>]*)>([\s\S]*?<div class="wbar">[\s\S]*?<\/div>)/g)) {
-  if (!/data-h="\d+"/.test(b[1])) fails.push('有一块画板没写 data-h（画板的实际高度）');
-  if (!/示意/.test(b[2])) fails.push(`画板「${text(b[2]).slice(0, 20)}」的栏里没写“示意”`);
+// 数据驱动的组件
+for (const m of html.matchAll(/data-viz="([\w-]+)"[^>]*>\s*<script type="application\/json">([\s\S]*?)<\/script>/g)) {
+  const [, type, raw] = m;
+  let spec; try { spec = JSON.parse(raw); } catch (e) { fails.push(`组件 ${type} 的数据不是合法 JSON：${e.message}`); continue; }
+  if (!NEED[type]) { fails.push(`不认识的组件：${type}（要先在 kit.js 加渲染器、在这里登记必填字段）`); continue; }
+  for (const k of NEED[type]) if (spec[k] == null) fails.push(`组件 ${type} 缺必填字段 ${k}`);
+  if (type.startsWith('mock-') && !/示意/.test(spec.board?.note || '')) fails.push(`画板 ${spec.board?.title || type} 的 note 没写“示意”`);
+  if (type === 'dayline' && spec.hours && spec.hours.length !== 24) fails.push('dayline 的 hours 要正好 24 个数');
 }
+const vizCount = (html.match(/data-viz="/g) || []).length, specCount = (html.match(/data-viz="[\w-]+"[^>]*>\s*<script type="application\/json">/g) || []).length;
+if (vizCount !== specCount) fails.push(`有 ${vizCount - specCount} 个 data-viz 后面没紧跟数据（<script type="application/json">）`);
 
 // 首屏
 const hero = (html.match(/<header class="hero">([\s\S]*?)<\/header>/) || [])[1] || '';
-if (!/class="kpis"/.test(hero)) fails.push('首屏没有关键数字（.kpis）');
-if (!/class="meta"[\s\S]*口径/.test(hero)) fails.push('首屏没有口径行（.meta 里写数据窗口、样本、口径）');
+if (!/data-viz=|class="figs"/.test(hero)) fails.push('首屏没有证据图或数字列（.evid 里放一张 data-viz 图或 .figs）');
+if (!/class="meta"[\s\S]*口径/.test(hero)) fails.push('首屏没有口径行（.meta 里写数据、访谈、口径、稿件）');
 
 // 图片
 if (/<img\b[^>]*src="https?:/i.test(html)) fails.push('有远程图片：Artifact 里加载不出来，压成 JPEG 用 data URI 内嵌');
 const imgs = (html.match(/<img\b/gi) || []).length;
-if (imgs) warns.push(`有 ${imgs} 张 <img>：确认不是数据图或界面截图（这两类要用 HTML / SVG 画，生图会编数字和品牌）`);
+if (imgs) warns.push(`有 ${imgs} 张 <img>：确认不是数据图或界面截图（这两类用组件画，生图会编数字和品牌）`);
 
-// 口径节、界面画板
-if (!secs.some((s) => /口径/.test(s.body.slice(0, 400))) && !/口径/.test(navBlock)) warns.push('没有讲数字边界的一节（标题或导航里含“口径”）');
-const bodyText = text(secs.map((s) => s.body).join(' '));
-if (/视图|边栏|侧边栏|工作台|页面|界面/.test(bodyText) && !/class="board"/.test(html)) warns.push('正文讲到了界面，但没有一块模拟视图画板（.board）');
-
-// 预览外壳
-if (/class="[^"]*\bpv\b/.test(html)) (final ? fails : warns).push('三版预览外壳（.pv-bar / .pv-tr）还在：交付的报告要删掉');
+if (!secs.some(s => /口径/.test(text(s.body).slice(0, 300))) && !/口径/.test(navBlock)) warns.push('没有讲数字边界的一节（标题或导航里含“口径”）');
+if (/视图|边栏|侧边栏|工作台|界面/.test(text(secs.map(s => s.body).join(' '))) && !/data-viz="mock-/.test(html)) warns.push('正文讲到了界面，但没有一块模拟视图（mock-*）');
+const built = /<style>[\s\S]*报告长页组件库/.test(raw) && !/href="[^"]*kit\.css"/.test(raw);
+if (!built) (final ? fails : warns).push('还是源文件：交付前跑 build.mjs 把组件库内联进来');
 
 for (const f of fails) console.log('❌ ' + f);
 for (const w of warns) console.log('⚠️ ' + w);
-console.log(`${fails.length ? '❌ 不通过' : '✅ 通过'}：${secs.length} 节，${figs.length} 张图表，${fails.length} 处不通过，${warns.length} 条提示`);
+console.log(`${fails.length ? '❌ 不通过' : '✅ 通过'}：${secs.length} 节，${seq} 张图表，${specCount} 个数据组件，${fails.length} 处不通过，${warns.length} 条提示`);
 process.exit(fails.length ? 1 : 0);

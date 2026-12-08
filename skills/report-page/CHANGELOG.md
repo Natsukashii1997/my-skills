@@ -2,6 +2,15 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条一致。升版本规则见仓库 `templates/CHANGELOG.md`。
 
+## 0.2.0 - 2026-12-08
+
+常浩选定暗场青光，并要求深度优化（背景动起来、加交互、组件不写死、三张难懂的图换掉、加辅助色、按专业 UI 规范打磨）。
+
+- 改动：模板拆成组件库 `assets/kit.css` + `assets/kit.js`（12 个数据驱动的组件，含三种模拟视图）、样例源文件 `assets/example.src.html`、构建脚本 `scripts/build.mjs`；删掉写死内容的 `assets/template.html` 和 A / B / C 三版切换。
+- 新增：背景缓慢漂移的青色光；可播放的销售一天（`dayline`）；可点的对象关系图（自动排位走线）；倍数对比（`compare`）、分期泳道（`roadmap`）、能力评分表（`scorecard`）替换原来的点线对比、甘特条和评级矩阵；辅助色琥珀，四种颜色各有固定意思。
+- 改动：按 impeccable 底线去掉标题上方的小标签、首屏六格数字墙和圆角框侧边色条；主题化选中色、焦点环、滚动条。
+- 改动：SKILL.md 重写成七条规则；`lint.mjs` 改查数据组件（JSON、必填字段、画板示意）和小标签。
+
 ## 0.1.0 - 2026-12-08
 
 候选版，没有过闸，没有链接（issue #196）。
