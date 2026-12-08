@@ -341,3 +341,86 @@ test('真浏览器：倍数对比能只亮观点说的那一行（focus），其
     assert.deepEqual(rows.map(([n, c]) => [n, /t-mute/.test(c)]), [['学习跟进', false], ['关系维护', true]]);
   } finally { await browser.close(); }
 });
+
+// ---------- ChatGPT 第 1 轮审查（PR #206）提出的问题，先复现 ----------
+const playTook = async (page, extra = async () => {}) => {
+  await page.click('#sc [data-a=play]');
+  const t0 = Date.now();
+  await extra();
+  while (Date.now() - t0 < 9000) { if ((await page.textContent('#sc [data-a=play] span')) !== '暂停') break; await page.waitForTimeout(40); }
+  return Date.now() - t0;
+};
+test('真浏览器：关键时刻窗口盖满全程（单个、重叠、贴边）时整段仍按 seconds 播完（审查 P1-01）', skip, async () => {
+  const cases = {
+    单个盖满: "marks: [{ t: 0, until: 1440, label: '全天' }],",
+    重叠盖满: "marks: [{ t: 0, until: 800, label: '上午' }, { t: 700, until: 1440, label: '下午' }],",
+    首尾贴边: "marks: [{ t: 0, until: 720, label: '前半' }, { t: 720, until: 1440, label: '后半' }],",
+  };
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    for (const [name, marks] of Object.entries(cases)) {
+      const dir = tmp(); const src = path.join(dir, 'scene.src.html');
+      fs.writeFileSync(src, sceneSrc.replace("hold: 150, density: [1, 2, 3, 4],", 'hold: 150, seconds: 3,').replace(/marks: \[[^\]]*\],/, marks));
+      const { page } = await open(browser, build(src, dir), 'no-preference');
+      const took = await playTook(page);
+      assert.ok(took > 2500 && took < 4000, `${name}：seconds: 3 应该 3 秒左右播完，实际 ${took} 毫秒`);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+test('真浏览器：主线程卡顿时不丢播放时间，整段仍接近 seconds（审查 P2-05）', skip, async () => {
+  const dir = tmp(); const src = path.join(dir, 'scene.src.html');
+  fs.writeFileSync(src, sceneSrc.replace("hold: 150, density: [1, 2, 3, 4],", 'hold: 150, seconds: 3,'));
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir), 'no-preference');
+    const took = await playTook(page, async () => { for (let i = 0; i < 8; i++) { await page.evaluate(() => { const e = performance.now() + 200; while (performance.now() < e); }); await page.waitForTimeout(60); } });
+    assert.ok(took < 3600, `卡顿 8 次各 200 毫秒，整段应仍在 3 秒左右，实际 ${took} 毫秒`);
+  } finally { await browser.close(); }
+});
+test('真浏览器：倍数对比的 focus 对落在区间内的行也生效（审查 P2-06）', skip, async () => {
+  const dir = tmp(); const src = path.join(dir, 'cp.src.html');
+  fs.writeFileSync(src, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"></head><body data-bg="off">
+<figure class="fig" data-viz="compare"><script type="application/json">{"a":{"name":"甲","tone":"acc"},"b":{"name":"乙","tone":"acc2"},"metrics":[{"name":"回复率","a":5,"b":[4,6],"focus":true},{"name":"客户数","a":8,"b":2}]}</script><figcaption class="cap"><b>图 1</b>示意</figcaption></figure>
+<script src="kit.js"></script></body></html>`);
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    assert.equal(await page.$eval('.cp-even', (e) => e.classList.contains('on')), true);
+    assert.match(await page.$eval('.cp-row:nth-of-type(2) .cp-bar, .cp-bar', (e) => e.className), /t-mute/);
+  } finally { await browser.close(); }
+});
+test('标题里的分号只提示，不拦（审查 P2-01）', () => {
+  const body = viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多');
+  const r = lintHtml(mini(body, PLAN, H1, '「先排课；再说别的」是<mark>常态</mark>'));
+  assert.equal(r.status, 0, r.stdout); assert.match(r.stdout, /分号/);
+});
+test('演示秒数只查 RK.timeline 的调用，带属性的脚本也查（审查 P2-02）', () => {
+  const base = mini(scene(' data-surface="企微会话窗口"', '示意'));
+  const other = lintHtml(base.replace('</body>', '<script>const cfg = {seconds: 60};</script></body>'));
+  assert.equal(other.status, 0, other.stdout);
+  const mod = lintHtml(base.replace('</body>', "<script type=\"module\">RK.timeline(document.querySelector('figure'), {render: () => '', seconds: 45});</script></body>"));
+  assert.equal(mod.status, 1); assert.match(mod.stdout, /演示 45 秒/);
+});
+test('首屏没有 h1 判不通过；hero 多带一个类名也认（审查 P2-03）', () => {
+  const body = viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多');
+  const noH1 = lintHtml(mini(body).replace(/<h1>[\s\S]*?<\/h1>/, ''));
+  assert.equal(noH1.status, 1); assert.match(noH1.stdout, /首屏没有论点/);
+  const cls = lintHtml(mini(body, PLAN, '班主任工作以事务执行为主').replace('<header class="hero">', '<header class="hero dark">'));
+  assert.equal(cls.status, 1); assert.match(cls.stdout, /首屏论点.*没有高亮/);
+});
+test('--final 时规则对照、可视化方案只有标记没有内容判不通过（审查 P2-04）', () => {
+  const body = viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多');
+  const emptyCheck = lintHtml(mini(body, PLAN, H1, H2, '<!-- 规则对照 -->'));
+  assert.equal(emptyCheck.status, 1); assert.match(emptyCheck.stdout, /规则对照.*没有逐条/);
+  const blankCell = lintHtml(mini(body, PLAN, H1, H2, '<!-- 规则对照\n| 规则 | 做到了没有 | 证据 |\n| 首屏 |  | |\n-->'));
+  assert.equal(blankCell.status, 1); assert.match(blankCell.stdout, /规则对照.*没写做到了没有/);
+  const emptyPlan = lintHtml(mini(body, '<!-- 可视化方案 -->'));
+  assert.equal(emptyPlan.status, 1); assert.match(emptyPlan.stdout, /可视化方案.*没有逐节/);
+});
+test('嵌套折叠区里的图不算进正文张数（审查 P3-01）', () => {
+  const fig = (n) => `<h3 class="pt">第 ${n} 个观点</h3><figure class="fig" data-viz="bars"><script type="application/json">{"items":[{"label":"甲","value":1}]}</script><figcaption class="cap"><b>图 ${n}</b>按条数算</figcaption></figure>`;
+  const html = [1, 2, 3].map(fig).join('') + '<details><summary>补充</summary><details><summary>更多</summary>' + fig(4) + '</details>' + fig(5) + fig(6) + fig(7) + '</details>';
+  const r = lintHtml(mini(html));
+  assert.equal(r.status, 0, r.stdout); assert.doesNotMatch(r.stdout, /张数据图/);
+});
