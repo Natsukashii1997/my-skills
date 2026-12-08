@@ -309,3 +309,17 @@ test('真浏览器：中性色（mute）的文字对比度不低于 3:1（大字
     for (const [sel, ratio] of res) assert.ok(ratio >= 3, `${sel} 对比度 ${ratio}`);
   } finally { await browser.close(); }
 });
+
+test('真浏览器：横条按 dp 显示小数；时间轴两端的刻度字不出界', skip, async () => {
+  // 复现（第二轮盲测 E4）：横条把 41.0 显示成 41；时间轴最左的刻度字居中对在 0% 上，被切掉半截
+  const dir = tmp(); const src = path.join(dir, 'fmt.src.html');
+  fs.writeFileSync(src, sceneSrc.replace('<div style="height:1400px"></div>', '<figure class="fig" data-viz="bars"><script type="application/json">{"unit":"%","dp":1,"items":[{"label":"班主任","value":41},{"label":"系统","value":22.1}]}</script><figcaption class="cap"><b>图 0</b>示意</figcaption></figure>'));
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    assert.deepEqual(await page.$$eval('.br-row .v', (els) => els.map((e) => e.textContent.trim())), ['41.0%', '22.1%']);
+    const r = await page.evaluate(() => { const ax = document.querySelector('.tlc-ax').getBoundingClientRect(), sp = [...document.querySelectorAll('.tlc-ax span')].map((s) => s.getBoundingClientRect()); return { axL: ax.left, axR: ax.right, first: sp[0].left, last: sp.at(-1).right }; });
+    assert.ok(r.first >= r.axL - 0.5, `最左刻度出界：${r.first} < ${r.axL}`);
+    assert.ok(r.last <= r.axR + 0.5, `最右刻度出界：${r.last} > ${r.axR}`);
+  } finally { await browser.close(); }
+});
