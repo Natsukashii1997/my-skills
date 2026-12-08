@@ -327,3 +327,17 @@ test('真浏览器：横条按 dp 显示小数；时间轴两端的刻度字不�
     assert.ok(r.last <= r.axR + 0.5, `最右刻度出界：${r.last} > ${r.axR}`);
   } finally { await browser.close(); }
 });
+
+test('真浏览器：倍数对比能只亮观点说的那一行（focus），其余压成中性色', skip, async () => {
+  // 复现（第二轮盲测 E4 图 16）：compare 的颜色只能按两组设，图前观点只说一行时没法只亮那一行
+  const dir = tmp(); const src = path.join(dir, 'cp.src.html');
+  fs.writeFileSync(src, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"></head><body data-bg="off">
+<figure class="fig" data-viz="compare"><script type="application/json">{"a":{"name":"跟进","tone":"acc"},"b":{"name":"没跟进","tone":"acc2"},"metrics":[{"name":"学习跟进","a":12,"b":3,"focus":true},{"name":"关系维护","a":6,"b":3}]}</script><figcaption class="cap"><b>图 1</b>示意</figcaption></figure>
+<script src="kit.js"></script></body></html>`);
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    const rows = await page.$$eval('.cp-row', (els) => els.map((r) => [r.querySelector('.nm').firstChild.textContent, r.querySelector('.cp-bar').className]));
+    assert.deepEqual(rows.map(([n, c]) => [n, /t-mute/.test(c)]), [['学习跟进', false], ['关系维护', true]]);
+  } finally { await browser.close(); }
+});
