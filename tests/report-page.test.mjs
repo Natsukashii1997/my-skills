@@ -112,10 +112,12 @@ test('字号层级：主标题、小标题 / 图前观点、副标题、正文�
   }
 });
 
-test('标题：h2 超过 20 字、带分号、没高亮或高亮两处都判不通过', () => {
+test('标题：h2 明显过长、带分号、没高亮或高亮两处都判不通过；略超建议长度只提示', () => {
   const body = viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多');
+  const soft = lintHtml(mini(body, PLAN, H1, '聊天记录里近一半时间花在<mark>固定事务</mark>上，用户最常找排课和老师'));
+  assert.equal(soft.status, 0, soft.stdout); assert.match(soft.stdout, /比建议的 20 字长/);
   const cases = [
-    ['聊天记录里近一半时间花在<mark>固定事务</mark>上，用户最常找排课和老师', /超过 20 字/],
+    ['聊天记录里近一半时间花在<mark>固定事务</mark>上，用户最常找的是排课和老师，找老师最难一次办完', /太长了（建议 20 字以内）/],
     ['这些职能都要留；<mark>谁来做</mark>已有方向', /分号/],
     ['事务执行占了一半聊天时间', /没有高亮/],
     ['<mark>事务执行</mark>占了<mark>一半</mark>聊天时间', /高亮了 2 处/],
@@ -124,10 +126,12 @@ test('标题：h2 超过 20 字、带分号、没高亮或高亮两处都判不�
   assert.equal(lintHtml(mini(body, PLAN, H1, '事务执行占了<mark>一半</mark>聊天时间')).status, 0);
 });
 
-test('首屏论点：h1 超过 24 字或没高亮判不通过', () => {
+test('首屏论点：h1 明显过长或没高亮判不通过；略超建议长度只提示', () => {
   const body = viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多');
-  const long = lintHtml(mini(body, PLAN, '班主任工作以事务执行为主，岗位价值集中在<mark>协调、判断与责任承接</mark>'));
-  assert.equal(long.status, 1); assert.match(long.stdout, /首屏论点.*超过 24 字/);
+  const soft = lintHtml(mini(body, PLAN, '班主任工作以事务执行为主，岗位价值集中在<mark>协调、判断与责任承接</mark>'));
+  assert.equal(soft.status, 0, soft.stdout); assert.match(soft.stdout, /首屏论点.*比建议的 24 字长/);
+  const long = lintHtml(mini(body, PLAN, '固定事务占了班主任近一半的聊天时间，而离不开人的部分只有一成多，<mark>其余都可以交给 AI</mark>'));
+  assert.equal(long.status, 1); assert.match(long.stdout, /首屏论点.*太长了（建议 24 字以内）/);
   const plain = lintHtml(mini(body, PLAN, '班主任的时间多花在事务执行上'));
   assert.equal(plain.status, 1); assert.match(plain.stdout, /首屏论点.*没有高亮/);
 });
@@ -140,8 +144,8 @@ test('图前观点：一节两张以上数据图，每张图前都要有一句�
   const ok = lintHtml(mini(pt('排课是<mark>第一大需求</mark>') + fig(1) + pt('找老师的事<mark>最难一次办完</mark>') + fig(2)));
   assert.equal(ok.status, 0, ok.stdout);
   assert.equal(lintHtml(mini(fig(1))).status, 0);
-  const long = lintHtml(mini(pt('学生和家长主动找班主任最常为了排课，其次是找老师和换老师') + fig(1) + pt('办成率低') + fig(2)));
-  assert.equal(long.status, 1); assert.match(long.stdout, /图前观点.*超过 24 字/);
+  const long = lintHtml(mini(pt('学生和家长主动找班主任最常为了排课，其次是找老师和换老师，再其次是问学情和续费购买') + fig(1) + pt('办成率低') + fig(2)));
+  assert.equal(long.status, 1); assert.match(long.stdout, /图前观点.*太长了（建议 24 字以内）/);
 });
 
 test('一节超过 5 张数据图给提示：核心论证之外的挪进附录', () => {

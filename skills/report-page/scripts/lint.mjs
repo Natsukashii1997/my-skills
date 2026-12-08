@@ -3,13 +3,13 @@
 // 用法：node lint.mjs <报告.html> [--final]
 //   --final  交付前用：还没内联组件库（没跑 build.mjs）就算不通过
 // ❌ 不通过：导航和章节对不上；某节没有 h2 或没有视觉锚点；图注没以「图 N / 表 N」开头或编号不连续；
-//            标题：h1 超过 24 字、h2 超过 20 字、图前观点（h3.pt）超过 24 字、用分号塞几个观点；h1 / h2 没高亮关键词（<mark>）或高亮不止一处；
+//            标题：比建议长度（h1 24 字、h2 20 字、图前观点 24 字）多 10 字以上、用分号塞几个观点；h1 / h2 没高亮关键词（<mark>）或高亮不止一处；
 //            一节两张以上数据图时，某张图前面没有图前观点；
 //            data-viz 的数据不是合法 JSON、组件名不认识、缺必填字段；画板（data-board）和场景图（data-kind="scene"）没写「示意」；
 //            场景图没写画的是哪块真实界面或场合（data-surface，画板算写了）；时间轴演示（seconds）超过 20 秒；
 //            雷达图图注没写怎么归一；首屏没有证据图或数字列、没有口径行；标题上方挂小标签（kicker / eyebrow）；远程图片；
 //            --final 时：还有「【待填」、没有「可视化方案」或「规则对照」、没内联组件库
-// ⚠️ 提示：h2 太短像标签；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板；一节放了两张以上场景图、正文（折叠区外）超过 5 张数据图；留着参考页的「示例数据」
+// ⚠️ 提示：h2 太短像标签；标题超过建议长度；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板；一节放了两张以上场景图、正文（折叠区外）超过 5 张数据图；留着参考页的「示例数据」
 // 退出码：0 通过（可以有提示）；1 有不通过；2 用法错误。
 import { readFileSync } from 'node:fs';
 
@@ -43,10 +43,12 @@ if (secs.map(s => s.id).filter(id => navIds.includes(id)).join() !== navIds.filt
 
 // 标题：一个标题只放一个观点，关键词高亮一处（SKILL.md 第四步）。还是占位的不查，交给「【待填」那一条
 const vis = s => [...text(s)].filter(c => /[\p{L}\p{N}]/u.test(c)).length;
+// 字数是建议，不是死线：超过建议长度只提示，明显过长（多 10 字以上）才拦；分号、高亮个数这种确定是错的直接拦
 const head = (where, inner, max, mark) => {
   if (/【待填/.test(inner)) return;
   const t = text(inner), n = vis(inner), k = (inner.match(/<mark\b/g) || []).length;
-  if (n > max) fails.push(`${where}「${t}」${n} 字，超过 ${max} 字：只留一个判断，解释挪进副标题`);
+  if (n > max + 10) fails.push(`${where}「${t}」${n} 字，太长了（建议 ${max} 字以内）：只留一个判断，解释挪进副标题`);
+  else if (n > max) warns.push(`${where}「${t}」${n} 字，比建议的 ${max} 字长：看看是不是塞了两个观点`);
   if (/[；;]/.test(t)) fails.push(`${where}「${t}」用分号塞了几个观点：只留一个，其余挪进副标题或正文`);
   if (mark && !k) fails.push(`${where}「${t}」没有高亮：把最关键的那个词放进 <mark>`);
   if (mark && k > 1) fails.push(`${where}「${t}」高亮了 ${k} 处：只留最关键的一处`);
