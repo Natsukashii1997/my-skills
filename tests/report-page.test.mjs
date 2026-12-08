@@ -1,0 +1,186 @@
+// report-page：检查脚本（纯 Node，任何环境都跑）和组件库（真浏览器）。
+// 真浏览器那组要 Playwright：本机用 UI_PREFLIGHT_PLAYWRIGHT=<装了 @playwright/test 的项目目录> 指过去，
+// 或在 ~/Documents/ChatGPT/个人/work/*/ 找到一份；没有就跳过（CI 上没装）。
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { findPlaywright, loadChromium } from '../skills/three-versions/scripts/style-diff.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const skill = path.join(here, '..', 'skills', 'report-page');
+const lintJs = path.join(skill, 'scripts', 'lint.mjs');
+const buildJs = path.join(skill, 'scripts', 'build.mjs');
+const base = /^\/(private\/)?tmp(\/|$)/.test(os.tmpdir()) ? path.join(os.homedir(), '.cache') : os.tmpdir();
+const tmp = () => { fs.mkdirSync(base, { recursive: true }); return fs.mkdtempSync(path.join(base, 'report-page-test-')); };
+const node = (...args) => spawnSync(process.execPath, args, { encoding: 'utf8' });
+const build = (src, dir) => { const out = path.join(dir, path.basename(src).replace('.src', '')); const r = node(buildJs, src, out); assert.equal(r.status, 0, r.stderr); return out; };
+
+// 最小的一份已构建报告：可视化方案、首屏、导航、一节；body 换成要测的内容
+const PLAN = '<!-- 可视化方案\n| 节 | 回答的问题 | 种类 | 用什么画 | 为什么 |\n| 01 | 哪些数字能用 | 数据 | bars | 比大小 |\n-->';
+const mini = (body, plan = PLAN) => `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">${plan}<style>/* 报告长页组件库 */</style></head><body>
+<header class="top"><nav class="nav"><a href="#s-a">数据口径</a></nav></header><main>
+<header class="hero"><h1>论点</h1><div class="evid"><ul class="figs"><li><b>1</b><span>说明</span></li></ul></div><dl class="meta"><div><dt>口径</dt><dd>15 天</dd></div></dl></header>
+<section class="sec" id="s-a"><div class="sh"><h2 data-n="01">先讲口径：哪些数字能直接用</h2></div><div class="bd">${body}</div></section>
+</main></body></html>`;
+const lintHtml = (html, final = true) => { const dir = tmp(); const f = path.join(dir, 'r.html'); fs.writeFileSync(f, html); return final ? node(lintJs, f, '--final') : node(lintJs, f); };
+const viz = (type, spec, cap) => `<figure class="fig" data-viz="${type}"><script type="application/json">${JSON.stringify(spec)}</script><figcaption class="cap"><b>图 1</b>${cap}</figcaption></figure>`;
+const scene = (attrs, cap, n = 1) => `<figure class="fig" data-kind="scene"${attrs}><div><svg viewBox="0 0 10 10"></svg></div><figcaption class="cap"><b>图 ${n}</b>${cap}</figcaption></figure>`;
+const radar = { series: [{ name: '新人' }, { name: '老手' }], axes: [{ label: '甲', values: [1, 2] }, { label: '乙', values: [3, 1] }, { label: '丙', values: [2, 2] }] };
+
+test('填好的最小报告 lint --final 通过', () => {
+  const r = lintHtml(mini(viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多')));
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /✅ 通过/);
+});
+
+test('空骨架：--final 拦下「【待填」，平时只提示', () => {
+  const out = build(path.join(skill, 'assets', 'starter.src.html'), tmp());
+  const fin = node(lintJs, out, '--final');
+  assert.equal(fin.status, 1);
+  assert.match(fin.stdout, /处「【待填」没填/);
+  const draft = node(lintJs, out);
+  assert.equal(draft.status, 0, draft.stdout);
+});
+
+test('没有可视化方案：--final 不通过', () => {
+  const r = lintHtml(mini(viz('bars', { items: [{ label: '甲', value: 1 }] }, '甲最多'), ''));
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /没有可视化方案/);
+});
+
+test('图注编号：「<b>图 1</b>5 / 8…」不能读成「图 15」', () => {
+  const r = lintHtml(mini('<figure class="fig"><div>图</div><figcaption class="cap"><b>图 1</b>5 / 8 的人这样做</figcaption></figure>'));
+  assert.equal(r.status, 0, r.stdout);
+  assert.doesNotMatch(r.stdout, /编号不连续/);
+});
+
+test('雷达图：图注没写怎么归一判不通过，写了就通过', () => {
+  const bad = lintHtml(mini(viz('radar', radar, '两个人的画像')));
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /雷达图的图注没写怎么归一/);
+  const ok = lintHtml(mini(viz('radar', radar, '两个人的画像，各轴除以两人里的最大值归一')));
+  assert.equal(ok.status, 0, ok.stdout);
+});
+
+test('已删除的场景组件都报“不认识的组件”', () => {
+  for (const t of ['dayline', 'scene-day', 'mock-chat', 'mock-workbench', 'mock-calendar']) {
+    const r = lintHtml(mini(viz(t, { board: { title: 'x', note: '示意' } }, '一天')));
+    assert.equal(r.status, 1, t);
+    assert.match(r.stdout, new RegExp(`不认识的组件：${t}`));
+  }
+});
+
+test('画板和场景图：没写“示意”判不通过，写了就通过', () => {
+  const noBoard = lintHtml(mini(scene(' data-board="1440 宽" data-title="今日视图"', '销售在看今日视图')));
+  assert.equal(noBoard.status, 1);
+  assert.match(noBoard.stdout, /画板「今日视图」的 data-board 没写“示意”/);
+  const noCap = lintHtml(mini(scene('', '班主任在教室门口回家长消息')));
+  assert.equal(noCap.status, 1);
+  assert.match(noCap.stdout, /场景图没写“示意”/);
+  const ok = lintHtml(mini(scene(' data-board="1440 宽 · 数据为示意" data-title="今日视图"', '销售在看今日视图')));
+  assert.equal(ok.status, 0, ok.stdout);
+});
+
+test('一节放两张场景图给提示，不拦', () => {
+  const r = lintHtml(mini(scene('', '示意：上午', 1) + scene('', '示意：下午', 2)));
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /放了 2 张场景图/);
+});
+
+test('新组件缺必填字段判不通过', () => {
+  const r = lintHtml(mini(viz('heatmap', { rows: ['a'], cols: ['b'] }, '缺 values')));
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /组件 heatmap 缺必填字段 values/);
+});
+
+// ---------- 真浏览器 ----------
+const hasPlaywright = () => { try { return Boolean(findPlaywright()); } catch { return false; } };
+const skip = { skip: !hasPlaywright() && '本机没有 Playwright' };
+const open = async (browser, file, reducedMotion = 'reduce') => {
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, reducedMotion });
+  const errs = []; page.on('pageerror', (e) => errs.push(e.message));
+  await page.route(/^https?:/, (r) => r.abort()); // 不连外网：字体加载不了也要能画
+  await page.goto(pathToFileURL(file).href);
+  return { page, errs };
+};
+
+test('真浏览器：参考页里每个组件都画出来，没有红框、没有脚本报错', skip, async () => {
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page, errs } = await open(browser, build(path.join(skill, 'assets', 'gallery.src.html'), tmp()));
+    const res = await page.evaluate(() => [...document.querySelectorAll('figure[data-viz]')].map((f) => ({ type: f.dataset.viz, err: f.querySelector('.rk-err')?.textContent || '', kids: f.querySelector('.viz')?.childElementCount || 0 })));
+    assert.deepEqual(errs, []);
+    assert.deepEqual(res.filter((r) => r.err || !r.kids), []);
+    assert.deepEqual([...new Set(res.map((r) => r.type))].sort(), ['bars', 'compare', 'donut', 'flow', 'graph', 'heatmap', 'line', 'radar', 'roadmap', 'scorecard', 'states', 'units']);
+    await page.focus('[data-viz="line"] .lc-plot');
+    for (let k = 0; k < 12; k++) await page.keyboard.press('ArrowRight');
+    assert.match(await page.textContent('[data-viz="line"] .lc-read'), /^11 时.*老手 A 29\.8%/);
+  } finally { await browser.close(); }
+});
+
+// 一张现画的小场景：一个 SVG 文本随时间变；两个关键时刻；画板包着它
+const sceneSrc = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"></head><body data-bg="off">
+<div style="height:1400px"></div>
+<figure class="fig" id="sc" data-kind="scene" data-board="1440 宽 · 示意" data-title="测试画面"><div style="height:300px"><svg viewBox="0 0 1440 300" width="1440" height="300"><text id="lbl" x="20" y="40" fill="var(--ink)">24:00</text></svg></div><figcaption class="cap"><b>图 1</b>示意</figcaption></figure>
+<script src="kit.js"></script>
+<script>
+RK.ready(() => {
+  window.calls = [];
+  window.tl = RK.timeline(document.getElementById('sc'), {
+    hold: 150, density: [1, 2, 3, 4],
+    marks: [{ t: 510, until: 516, label: '晨会' }, { t: 1320, label: '收口' }],
+    render: (t) => { window.calls.push(t); const s = String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(Math.floor(t % 60)).padStart(2, '0'); document.getElementById('lbl').textContent = t >= 1440 ? '24:00' : s; return t >= 516 ? '晨会处理完' : '还没到晨会'; }
+  });
+});
+</script></body></html>`;
+const sceneState = (page) => page.evaluate(() => ({ lbl: document.getElementById('lbl').textContent, now: document.querySelector('.tlc-now').textContent, say: document.querySelector('.tlc-say').textContent, range: document.querySelector('.tlc input').value }));
+
+test('真浏览器：画板包住现画的界面并按宽度缩放；播放器默认终态，拖动和跳转都由 render 画出', skip, async () => {
+  const dir = tmp(); const src = path.join(dir, 'scene.src.html'); fs.writeFileSync(src, sceneSrc);
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page, errs } = await open(browser, build(src, dir));
+    const b = await page.evaluate(() => { const fig = document.getElementById('sc'), art = fig.querySelector('.board .art'); return { inArt: Boolean(art && art.querySelector('#lbl')), vp: fig.querySelector('.vp').getBoundingClientRect().height, scale: art.style.transform, cap: fig.lastElementChild.tagName, ctlBeforeCap: fig.querySelector('.tlc').nextElementSibling?.tagName }; });
+    assert.equal(b.inArt, true); assert.ok(b.vp > 0 && b.vp < 300, String(b.vp)); assert.match(b.scale, /scale\(0\.\d+\)/);
+    assert.deepEqual([b.cap, b.ctlBeforeCap], ['FIGCAPTION', 'FIGCAPTION']);
+    let s = await sceneState(page);
+    assert.deepEqual([s.lbl, s.now, s.say], ['24:00', '24:00', '晨会处理完']);
+    await page.evaluate(() => { const r = document.querySelector('.tlc input'); r.value = 600; r.dispatchEvent(new Event('input')); });
+    s = await sceneState(page); assert.deepEqual([s.lbl, s.now], ['10:00', '10:00']);
+    await page.evaluate(() => { const r = document.querySelector('.tlc input'); r.value = 300; r.dispatchEvent(new Event('input')); });
+    assert.equal((await sceneState(page)).say, '还没到晨会');
+    await page.click('[data-j="0"]'); assert.equal((await sceneState(page)).now, '08:36');
+    await page.click('.board .zoom'); assert.equal(await page.evaluate(() => document.querySelector('.board').classList.contains('full')), true);
+    assert.deepEqual(errs, []);
+  } finally { await browser.close(); }
+});
+
+test('真浏览器：减少动态效果时不自动播放，点播放只停在各个关键时刻和终点', skip, async () => {
+  const dir = tmp(); const src = path.join(dir, 'scene.src.html'); fs.writeFileSync(src, sceneSrc.replace("hold: 150,", "hold: 150, autoplay: true,"));
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    await page.locator('#sc').scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
+    assert.equal((await sceneState(page)).now, '24:00');
+    await page.click('#sc [data-a=play]');
+    const seen = []; const t0 = Date.now();
+    while (Date.now() - t0 < 1200) { const c = (await sceneState(page)).now; if (seen.at(-1) !== c) seen.push(c); await page.waitForTimeout(25); }
+    assert.deepEqual(seen, ['08:36', '22:00', '24:00']);
+  } finally { await browser.close(); }
+});
+
+test('真浏览器：开着动效时 autoplay 进入视口自动从头播', skip, async () => {
+  const dir = tmp(); const src = path.join(dir, 'scene.src.html'); fs.writeFileSync(src, sceneSrc.replace("hold: 150,", "hold: 150, autoplay: true,"));
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir), 'no-preference');
+    assert.equal((await sceneState(page)).now, '24:00');
+    await page.locator('#sc').scrollIntoViewIfNeeded(); await page.waitForTimeout(700);
+    const s = await sceneState(page);
+    assert.notEqual(s.now, '24:00'); assert.equal(await page.textContent('#sc [data-a=play] span'), '暂停');
+  } finally { await browser.close(); }
+});

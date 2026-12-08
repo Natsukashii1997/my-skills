@@ -37,6 +37,7 @@
 | [create-verification-skill](skills/create-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「造验收工具」：给项目生成专属验收技能 verify-<应用名> 和功能清单，像真实用户一样启动、操作、留证据，生成后自己真跑一遍；只手动调用。改编自 poteto pstack（MIT） |
 | [maintain-verification-skill](skills/maintain-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「验收工具体检」：项目改过后核对验收技能和功能清单：按功能读源码、每个功能真跑，结论只有干净 / 有修正 / 卡住，最多一个修正合并请求，不改产品代码；只手动调用。改编自 poteto pstack（MIT） |
 | [correct](skills/correct/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「根除重犯」：找出 agent 在一个仓库里反复犯的错，按架构 → 类型和检查 → 测试 → 文档从高到低选能根除的一层，新检查在真实旧错误上跑红一次，维护「规则 → 由谁强制」对照表；改规则文件先问；只手动调用。改编自 poteto pstack（MIT） |
+| [report-page](skills/report-page/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「报告长页」：把调研分析、方案设计、经营复盘、业务诊断这类工作报告做成往下滚的单页 HTML（暗场青光）；章节、图表、交互按本次任务定，统一的是质量规则（首屏论点配证据、每节结论标题、先讲数字边界、末尾待确认和下一步）；写页面前先交可视化方案，场景图每次按任务现画（默认 SVG，需要才做交互），数据图和结构图用 12 个数据驱动的组件或按数据直接画；带空骨架、组件参考页、构建脚本和结构检查 |
 
 链接关系以 [links.tsv](links.tsv) 为准。
 
