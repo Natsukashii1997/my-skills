@@ -147,7 +147,7 @@ RK.flow = (h, s) => {
 /* ---------- 两组差多少倍：中轴两侧，条越长差得越多；落在对方区间内的标“差不多” ---------- */
 RK.compare = (h, s) => {
   need(s, ['a', 'b', 'metrics']);
-  const MAX = s.max || 8, L = Math.log2(MAX), A = s.a, B = s.b;
+  const MAX = s.max || 8, L = Math.log2(MAX), A = s.a, B = s.b, anyF = s.metrics.some(m => m.focus); // 有行标了 focus，其余行压成中性色
   const pos = k => (Math.log2(k) / L * 50);
   const rows = s.metrics.map(m => {
     const [lo, hi] = Array.isArray(m.b) ? m.b : [m.b, m.b], mid = (lo + hi) / 2, r = m.a / mid;
@@ -161,7 +161,7 @@ RK.compare = (h, s) => {
     if (m.even) bar = `<span class="cp-even">${esc(m.evenText || `在${B.name}区间内`)}</span>`;
     else {
       const w = Math.min(Math.abs(m.lr) / L, 1) * 50, left = m.lr > 0, k = left ? m.r : 1 / m.r;
-      const t = left ? A.tone : B.tone, who = left ? A.name : B.name;
+      const t = anyF && !m.focus ? 'mute' : left ? A.tone : B.tone, who = left ? A.name : B.name;
       const lab = `${esc(who)} ×${k.toFixed(1)}`;
       // 条够长就把字放进条里（字的底色就是条本身），不够长放在条外
       bar = w > 30 ? `<span class="cp-bar ${left ? 'l' : 'r'} ${tone(t)}" style="width:${w}%"><span class="cp-in">${lab}</span></span>`
