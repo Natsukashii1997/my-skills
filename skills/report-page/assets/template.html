@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-v="a">
+<html lang="zh-CN" data-v="c">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>报告长页样例</title>
-<meta name="claude:search" content="一份往下滚动的分析报告样例页：顶部章节导航，每节一个结论标题配一张主图，含时段柱图、对象关系图、待办生成链路的逐步演示、三栏工作台、月历和会话侧边栏的界面设计稿、新老对比条和分期路线。顶部可在三种视觉方向之间切换：暗场作战室、白纸研究简报、蓝图结构板。">
+<meta name="claude:search" content="一份往下滚动的分析报告样例页：顶部章节导航，每节一个结论标题配一张主图，含时段柱图、对象关系图、待办生成链路的逐步演示、三栏工作台、月历和会话侧边栏的界面设计稿、新老对比条和分期路线。顶部可在三种视觉方向之间切换：暗场作战室、白纸研究简报、暗场青光。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@600;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;600;700;900&family=Noto+Serif+SC:wght@600;900&display=swap" rel="stylesheet">
 <style>
 /* VOICE   工作报告：给团队和领导看，结论先行，每节一张主图，数字带口径
    IDEA    同一份报告的三种实物：A 作战室大屏 / B 印出来的研究简报 / C 系统设计图纸
@@ -19,7 +19,7 @@
 /* ---------- 三套令牌：组件只引用这些角色 ---------- */
 html[data-v=a]{color-scheme:dark;--bg:#0E1114;--bg2:#12161A;--panel:#161B20;--panel2:#1D232A;--line:#262D35;--line2:#3A444F;--ink:#ECEAE4;--ink2:#BAC0C8;--sub:#8C939D;--acc:#D9B45A;--acc-ink:#E2C072;--acc-soft:rgba(217,180,90,.12);--data:#4FB3AC;--data-soft:rgba(79,179,172,.14);--risk:#E2735E;--on-risk:#1C0D08;--ok:#6CBF8A;--info:#8DA2EE;--s1:#4FB3AC;--s2:#D9B45A;--bar:#3D8A85;--bar-hi:#D9B45A;--navbg:rgba(14,17,20,.88);--end-bg:#1D232A;--end-ink:#ECEAE4;--night:rgba(255,255,255,.035);--k1:#8DA2EE;--k2:#4FB3AC;--k3:#D9B45A;--k4:#E2735E;--risk-soft:rgba(226,115,94,.12);--r:10px;--r2:6px;--fd:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;--fn:"JetBrains Mono","SF Mono",Menlo,monospace;--h1w:900;--h2w:800;--shadow:0 30px 70px -36px rgba(0,0,0,.9);--grid:transparent}
 html[data-v=b]{color-scheme:light;--bg:#FFFFFF;--bg2:#F5F6F7;--panel:#FFFFFF;--panel2:#F2F3F5;--line:#E3E5E8;--line2:#C2C7CE;--ink:#121418;--ink2:#3E434B;--sub:#5F6570;--acc:#0B5D63;--acc-ink:#0B5D63;--acc-soft:#E3EFEF;--data:#0B5D63;--data-soft:#E3EFEF;--risk:#B3341F;--on-risk:#FFFFFF;--ok:#2E7D4F;--info:#3A5BA0;--s1:#121418;--s2:#0B5D63;--bar:#BCC2CA;--bar-hi:#0B5D63;--navbg:rgba(255,255,255,.93);--end-bg:#0B2F33;--end-ink:#FFFFFF;--night:rgba(18,20,24,.045);--k1:#3A5BA0;--k2:#0B5D63;--k3:#A86A12;--k4:#B3341F;--risk-soft:#F8E7E3;--r:4px;--r2:3px;--fd:"Noto Serif SC","Songti SC",serif;--fn:"Noto Serif SC","Songti SC",serif;--h1w:900;--h2w:600;--shadow:0 1px 2px rgba(18,20,24,.05),0 14px 36px -14px rgba(18,20,24,.18);--grid:transparent}
-html[data-v=c]{color-scheme:light;--bg:#E8E6E1;--bg2:#E0DDD7;--panel:#FFFFFF;--panel2:#F3F1ED;--line:#CBC6BD;--line2:#141414;--ink:#141414;--ink2:#383633;--sub:#5C5953;--acc:#C8371E;--acc-ink:#A42C17;--acc-soft:#F5E2DD;--data:#1F4E79;--data-soft:#E1E8EF;--risk:#141414;--on-risk:#FFFFFF;--ok:#2E6B3F;--info:#1F4E79;--s1:#1F4E79;--s2:#C8371E;--bar:#A39D92;--bar-hi:#C8371E;--navbg:rgba(232,230,225,.95);--end-bg:#141414;--end-ink:#E8E6E1;--night:rgba(31,78,121,.07);--k1:#1F4E79;--k2:#2E6B3F;--k3:#A86A12;--k4:#C8371E;--risk-soft:#EFE9E1;--r:0px;--r2:0px;--fd:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;--fn:"JetBrains Mono","SF Mono",Menlo,monospace;--h1w:900;--h2w:800;--shadow:none;--grid:rgba(31,78,121,.07)}
+html[data-v=c]{color-scheme:dark;--bg:#0A0B0E;--bg2:#101217;--panel:#111318;--panel2:#181B21;--line:rgba(236,235,230,.10);--line2:rgba(236,235,230,.22);--ink:#ECEBE6;--ink2:#A7AAB2;--sub:#8A8E97;--acc:#79E3BD;--acc-ink:#79E3BD;--acc-soft:rgba(121,227,189,.12);--data:#79E3BD;--data-soft:rgba(121,227,189,.12);--risk:#FF5D62;--on-risk:#1A0506;--ok:#8FD47E;--info:#8FB4FF;--s1:#ECEBE6;--s2:#79E3BD;--bar:#343841;--bar-hi:#79E3BD;--navbg:rgba(10,11,14,.8);--end-bg:#101217;--end-ink:#ECEBE6;--night:rgba(236,235,230,.03);--k1:#8FB4FF;--k2:#79E3BD;--k3:#F2B45A;--k4:#FF5D62;--risk-soft:rgba(255,93,98,.10);--r:14px;--r2:8px;--fd:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;--fn:"JetBrains Mono","SF Mono",Menlo,monospace;--h1w:600;--h2w:600;--shadow:0 30px 80px -40px rgba(0,0,0,.95);--grid:transparent}
 :root{--pvh:52px;--maxw:1160px;--gut:clamp(16px,4vw,40px);--fb:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;--fm:"JetBrains Mono","SF Mono",Menlo,monospace}
 
 *{box-sizing:border-box;min-width:0}
@@ -261,7 +261,9 @@ h1,h2,h3,.concl .cl,.facts b{word-break:keep-all;overflow-wrap:anywhere}
 /* 产品画板：按电脑版 1440 宽画，整体等比缩放 */
 .board{border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--panel);box-shadow:var(--shadow)}
 .wbar{display:flex;align-items:center;gap:12px;min-height:42px;padding:4px 6px 4px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--sub)}
-.wbar b{color:var(--ink);font-weight:600}
+.wbar b{color:var(--ink);font-weight:600;white-space:nowrap}
+.wbar .zoom{white-space:nowrap}
+@media(max-width:560px){.wbar span{display:none}}
 .wbar .zoom{margin-left:auto;min-height:30px;padding:4px 12px;font-size:12px}
 .vp{position:relative;overflow:hidden}
 .art{position:absolute;top:0;left:0;width:1440px;transform-origin:0 0}
@@ -304,6 +306,7 @@ h1,h2,h3,.concl .cl,.facts b{word-break:keep-all;overflow-wrap:anywhere}
 .row+.row{box-shadow:0 -1px 0 var(--line)}
 .row.on{background:var(--acc-soft);box-shadow:inset 0 0 0 1px var(--acc)}
 .row b{font-size:14px}
+.row.on .idt{color:var(--ink2)}
 .idt{font-size:11px;font-weight:400;color:var(--sub);border:1px solid var(--line2);border-radius:4px;padding:0 5px;margin-left:6px;white-space:nowrap}
 .row p{color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row time{font:600 12px var(--fm);color:var(--sub);padding:2px 8px;border-radius:6px;background:var(--panel2);white-space:nowrap}
@@ -314,8 +317,8 @@ h1,h2,h3,.concl .cl,.facts b{word-break:keep-all;overflow-wrap:anywhere}
 .cd-h div b{font-size:20px}
 .cd-h p{grid-column:1;font-size:13px;color:var(--sub)}
 .cd-h .bt{grid-row:1/3;grid-column:2;align-self:center}
-.tg{font-size:12px;font-weight:600;padding:1px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);white-space:nowrap}
-.tg.hi{border-color:var(--acc);color:var(--acc-ink);background:var(--acc-soft)}
+.ctag{font-size:12px;font-weight:600;padding:1px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);white-space:nowrap}
+.ctag.hi{border-color:var(--acc);color:var(--acc-ink);background:var(--acc-soft)}
 .cd-k{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .cd-k div{background:var(--panel2);border-radius:8px;padding:10px 14px}
 .cd-k small,.cd-k span{display:block;font-size:12px;color:var(--sub)}
@@ -324,11 +327,12 @@ h1,h2,h3,.concl .cl,.facts b{word-break:keep-all;overflow-wrap:anywhere}
 .cd-t{display:flex;justify-content:space-between;font-size:14px}
 .cd-t span{font-size:12px;font-weight:600;color:var(--acc-ink)}
 .cv{display:grid;gap:8px}
-.cm{background:var(--panel2);border-radius:8px;padding:7px 12px;font-size:14px;max-width:84%;justify-self:start}
-.cm .who{display:block;font-size:12px;color:var(--sub)}
-.cm.me{justify-self:end;background:var(--data-soft)}
-.cm.prom{box-shadow:inset 0 0 0 1.5px var(--acc)}
-.cm em{display:block;font-style:normal;font-size:12px;font-weight:700;color:var(--risk)}
+.msg2{background:var(--panel2);border-radius:8px;padding:7px 12px;font-size:14px;max-width:84%;justify-self:start}
+.msg2 .who{display:block;font-size:12px;color:var(--sub)}
+.msg2.me{justify-self:end;background:var(--data-soft)}
+.msg2.prom{box-shadow:inset 0 0 0 1.5px var(--acc)}
+.msg2 em{display:inline-block;margin-top:4px;padding:0 6px;border-radius:4px;background:var(--panel);font-style:normal;font-size:12px;font-weight:700;color:var(--risk)}
+.msg2.me .who,.qa.on span{color:var(--ink2)}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chips span{font-size:13px;padding:3px 12px;border-radius:6px;background:var(--panel2);border:1px solid var(--line)}
 .rk2{list-style:none;margin:0;padding:8px 14px;border-radius:8px;background:var(--risk-soft)}
@@ -375,8 +379,8 @@ h1,h2,h3,.concl .cl,.facts b{word-break:keep-all;overflow-wrap:anywhere}
 .dc.out .d{color:var(--sub)}
 .dc.td .d{display:inline-block;width:26px;height:26px;border-radius:50%;background:var(--ink);color:var(--bg);text-align:center;line-height:26px}
 .dc .pc{font-size:12px;color:var(--sub)}
-.ev{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.5;padding:1px 7px;border-radius:4px;background:color-mix(in srgb,var(--k) 15%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ev::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--k)}
+.cev{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.5;padding:1px 7px;border-radius:4px;background:color-mix(in srgb,var(--k) 15%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cev::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--k)}
 .cal-s{display:flex;flex-direction:column;gap:12px}
 .cal-s h6{font-size:15px}
 .kn{list-style:none;margin:0;padding:0}
@@ -423,7 +427,7 @@ h1,h2,h3,.concl .cl,.facts b{word-break:keep-all;overflow-wrap:anywhere}
 .msg .tag{font-size:12px;font-weight:700;color:var(--risk)}
 .hlg{display:flex;flex-direction:column;gap:16px;border:2px solid var(--acc);border-radius:12px;padding:16px 18px;position:relative}
 .hlg .why{position:absolute;right:16px;top:-13px;background:var(--acc);color:var(--on-acc,#1A1406);font-size:12px;font-weight:700;padding:3px 10px;border-radius:6px}
-html[data-v=b] .hlg .why,html[data-v=c] .hlg .why{color:#FFFFFF}
+html[data-v=b] .hlg .why{color:#FFFFFF}
 .wc-in{height:120px;flex:none;border-top:1px solid var(--line);background:var(--panel);padding:14px 24px;color:var(--sub);font-size:14px}
 .wc-side{background:var(--panel);border-left:1px solid var(--line);padding:18px 20px;display:flex;flex-direction:column;gap:14px}
 .sd-h b{font-size:18px;margin-right:8px}
@@ -510,7 +514,7 @@ html[data-v=a] .rt i span{color:#1A1406}
 .nextbar{background:var(--end-bg);color:var(--end-ink);padding:48px 0;border-top:1px solid var(--line)}
 .nextbar .wrap{display:grid;grid-template-columns:8em minmax(0,1fr);gap:8px 32px;align-items:baseline}
 .nextbar .lb{font-size:13px;font-weight:700;color:var(--acc-ink)}
-html[data-v=b] .nextbar .lb,html[data-v=c] .nextbar .lb{color:inherit;opacity:.8}
+html[data-v=b] .nextbar .lb{color:inherit;opacity:.8}
 .nextbar p{font-size:20px;font-weight:700;line-height:1.6}
 .nextbar small{grid-column:2;font-size:13px;opacity:.75}
 @media(max-width:700px){.nextbar .wrap{grid-template-columns:minmax(0,1fr)}.nextbar small{grid-column:1}}
@@ -548,34 +552,20 @@ html[data-v=b] .ledger{border-radius:0;border-width:1px 0;border-color:var(--ink
 html[data-v=a] .hero h1 em{color:var(--acc)}
 .concl code{font-size:13px;color:var(--ink2)}
 
-/* ---------- C 蓝图结构板：图在前、标题栏、坐标纸 ---------- */
-html[data-v=c] .nav a b{display:inline;color:var(--acc-ink)}
-html[data-v=c] .brand{display:none}
-html[data-v=c] .nav{margin-left:0}
-html[data-v=c] .nav a{border-left:1px solid var(--line);font-size:13px;padding:0 7px}
-html[data-v=c] .hero h1 em{background:linear-gradient(transparent 80%,var(--acc) 80%,var(--acc) 90%,transparent 90%)}
-html[data-v=c] .kpis,html[data-v=c] .ledger{border-color:var(--line2)}
-html[data-v=c] .kpi{border-color:var(--line2)!important}
-html[data-v=c] .ledger div{border-color:var(--line2)!important}
-html[data-v=c] .meta div{border-top-color:var(--line2)}
-html[data-v=c] .sh{display:grid;grid-template-columns:auto minmax(0,1fr);border:1px solid var(--line2);background:var(--panel);max-width:none}
-html[data-v=c] .sh .no{padding:18px 20px;border-right:1px solid var(--line2);color:var(--acc-ink)}
-html[data-v=c] .sh h2{margin:0;padding:14px 22px}
-html[data-v=c] .lead-fig{order:-1}
-html[data-v=c] .frame{border-color:var(--line2);background-color:var(--panel);background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:16px 16px}
-html[data-v=c] .cap{margin-top:0;border:1px solid var(--line2);border-top:0;background:var(--panel);padding:10px 16px;max-width:none;color:var(--ink2)}
-html[data-v=c] .cap b{font:600 12px var(--fm);color:var(--acc-ink)}
-html[data-v=c] .board{border-color:var(--line2)}
-html[data-v=c] .board+.cap{border-top:0}
-html[data-v=c] .note{border:1px dashed var(--line2);padding:8px 12px;background:var(--panel)}
-html[data-v=c] .note::before{content:"注";font:700 12px var(--fm);color:var(--acc-ink);margin-right:8px}
-html[data-v=c] .mo{background:var(--panel);border:1px solid var(--line2)}
-html[data-v=c] .call{background:var(--panel);border:1px solid var(--line2)}
-html[data-v=c] .concl{border:1px solid var(--line2);background:var(--panel)}
-html[data-v=c] .concl li{padding:16px 20px}
-html[data-v=c] .concl .tg{font-family:var(--fm);font-size:12px}
-html[data-v=c] .tbl th{border-bottom-color:var(--line2)}
-@media(max-width:700px){html[data-v=c] .sh{grid-template-columns:minmax(0,1fr)}html[data-v=c] .sh .no{border-right:0;border-bottom:1px solid var(--line2);padding:10px 16px}}
+/* ---------- C 暗场青光：取自公司 Beam 上《员工 AI 应用能力考核制度》的配色。近黑底，背后一团静止的青色光和极淡的横线，薄线卡片，薄荷青只点结论 ---------- */
+html[data-v=c] body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(55% 60% at 72% 50%,rgba(121,227,189,.22),transparent 70%),radial-gradient(32% 36% at 92% 85%,rgba(121,227,189,.14),transparent 70%),radial-gradient(38% 34% at 50% 80%,rgba(70,180,150,.10),transparent 72%),repeating-linear-gradient(180deg,transparent 0 71px,rgba(236,235,230,.03) 71px 72px)}
+html[data-v=c] .sec.alt{background:rgba(236,235,230,.015)}
+html[data-v=c] .hero{padding:clamp(64px,10vw,128px) 0 clamp(56px,7vw,88px)}
+html[data-v=c] .hero h1{font-size:clamp(36px,6vw,76px);line-height:1.1}
+html[data-v=c] .hero h1 em{color:var(--acc)}
+html[data-v=c] .lede::before{content:"";display:block;width:84px;height:1px;background:var(--line2);margin-bottom:24px}
+html[data-v=c] .kicker,html[data-v=c] .sh .no{display:inline-flex;align-items:center;gap:14px;font-family:var(--fm);font-weight:400}
+html[data-v=c] .kicker::before,html[data-v=c] .sh .no::before{content:"";width:34px;height:1px;background:var(--acc)}
+html[data-v=c] .kpis{background:rgba(17,19,24,.6)}
+html[data-v=c] .frame{background:rgba(17,19,24,.86)}
+html[data-v=c] .btn.pri{background:var(--acc);color:#06140F;border-color:var(--acc)}
+html[data-v=c] .rt i span{color:#06140F}
+html[data-v=c] .nextbar{background:rgba(16,18,23,.92)}
 
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 </style>
@@ -602,8 +592,8 @@ html[data-v=c] .tbl th{border-bottom-color:var(--line2)}
   <span class="t">报告长页 · 三版视觉方向</span>
   <div class="sw" id="vsw">
    <button type="button" data-v="a" aria-pressed="true">A 暗场作战室</button>
-   <button type="button" data-v="b" aria-pressed="false">B 白纸研究简报 · 推荐</button>
-   <button type="button" data-v="c" aria-pressed="false">C 蓝图结构板</button>
+   <button type="button" data-v="b" aria-pressed="false">B 白纸研究简报</button>
+   <button type="button" data-v="c" aria-pressed="false">C 暗场青光 · 推荐</button>
   </div>
   <span class="k">按 1 / 2 / 3 切换 · 页底有三版取舍</span>
  </div>
@@ -902,7 +892,7 @@ html[data-v=c] .tbl th{border-bottom-color:var(--line2)}
     <div class="board" data-h="900">
      <div class="wbar"><b>今日视图 · 设计稿</b><span>1440 宽 · 数据为示意</span><button class="btn zoom" type="button">按 100% 看</button></div>
      <div class="vp"><div class="art">
-      <div class="app wb2"><div class="wb-h"><span class="logo">路觅工作台</span><span class="tabs"><span class="on">今日</span><span>本周</span><span>月历</span></span><span class="dt">2026 年 10 月 28 日 周三</span><span class="sr"><svg class="ic"><use href="#i-search"/></svg>搜索客户、课号、消息</span><svg class="bell"><use href="#i-bell"/></svg><span class="me">销售 A</span></div><div class="wb2-b"><section class="pnl tl2"><header class="ph"><h6>今日待办</h6><small>按时限和流程状态排，不按意向</small><span class="cnt">31</span></header><div class="tier t0"><p class="tt2"><b>必须做</b><span>5</span><small>今天不处理就会掉单或失信</small></p><div class="row on"><span><b>王女士</b><span class="idt">家长</span></span><p>承诺没兑现，客户已追问</p><time>19:02</time></div><div class="row"><span><b>章同学</b><span class="idt">学生</span></span><p>“明天帮你问教务”已过 2 天</p><time>今天</time></div><div class="row"><span><b>刘同学</b><span class="idt">学生</span></span><p>试听下课 55 分钟，没发反馈</p><time>20:30</time></div><div class="row"><span><b>张女士</b><span class="idt">新客户</span></span><p>首条消息 2 小时没人回</p><time>11:30</time></div><div class="row"><span><b>李同学</b><span class="idt">家长</span></span><p>已报价 3 天，还没付款</p><time>17:00</time></div></div><div class="tier t1"><p class="tt2"><b>要注意</b><span>3</span><small>预警，不是任务</small></p><div class="row"><span><b>赵同学</b><span class="idt">家长</span></span><p>试听后 7 天没动静</p><time>7 天</time></div><div class="row"><span><b>孙女士</b><span class="idt">家长</span></span><p>提到“太贵”，价格敏感</p><time>今天</time></div><div class="row"><span><b>周同学</b><span class="idt">学生</span></span><p>明天进入期中周</p><time>明天</time></div></div><div class="tier t2"><p class="tt2"><b>别忘了</b><span>3</span><small>整批处理，不单条提醒</small></p><div class="row"><span><b>吴同学</b><span class="idt">家长</span></span><p>30 天没联系，下月有 SAT</p><time>30 天</time></div><div class="row"><span><b>陈同学</b><span class="idt">学生</span></span><p>课时只剩 2 节</p><time>2 节</time></div><div class="row"><span><b>郑女士</b><span class="idt">家长</span></span><p>说过“过两周再看”</p><time>11-03</time></div></div><p class="more2">还有 20 件 · 按客户看是 24 位<span>展开全部</span></p></section><section class="pnl cd"><header class="cd-h"><div><b>王女士</b><span class="idt">家长</span><span class="tg hi">试听后待转化</span><span class="tg">美东 UTC-5</span></div><p>孩子王同学 · 10 年级 · SAT 数学 · 群「SAT 数学」</p><span class="bt">打开会话</span></header><div class="cd-k"><div><small>首次接触</small><b>10-12</b><span>16 天前，来自转介绍</span></div><div><small>最近沟通</small><b>10-28 19:02</b><span>客户追问上课时间</span></div><div class="warn"><small>未兑现承诺</small><b>1 条</b><span>已过 46 小时</span></div></div><h6 class="cd-t">最近对话<span>看全部</span></h6><div class="cv"><div class="cm"><span class="who">王女士（家长）· 10-20 21:05</span>试听孩子挺喜欢的，老师讲得很清楚</div><div class="cm me"><span class="who">销售 A · 10-20 21:12</span>太好了，那我们按每周四晚上排正式课？</div><div class="cm"><span class="who">王女士（家长）· 10-26 20:14</span>下周四能换到晚上 8 点吗？周六孩子要打比赛</div><div class="cm me prom"><span class="who">销售 A · 10-26 20:16</span>我马上去看下老师档期，稍后回您<em>承诺 · 未兑现</em></div><div class="cm"><span class="who">王女士（家长）· 10-28 19:02</span>老师您好，我们哪天上课呀？</div></div><h6 class="cd-t">课程需求</h6><div class="chips"><span>SAT 数学冲刺</span><span>周四晚 8 点</span><span>周六不排课</span><span>12 月考试</span></div><h6 class="cd-t">风险提示</h6><ul class="rk2"><li>承诺 46 小时没兑现，客户已经追问<span class="lv hi">高</span></li><li>周六比赛和原定上课时段冲突<span class="lv">中</span></li></ul></section><section class="pnl ac2"><h6>当前阶段</h6><ol class="stp"><li class="dn">初步接触</li><li class="dn">试听安排</li><li class="dn">试听完成</li><li class="cur">待转化</li><li>成交</li></ol><h6>快捷操作<small>每个操作都会写回档案</small></h6><div class="qa on"><svg class="q"><use href="#i-cal"/></svg><b>排课 / 改期</b><span>写入：试听时间 · 下次上课时间</span><svg class="go"><use href="#i-next"/></svg></div><div class="qa"><svg class="q"><use href="#i-chat"/></svg><b>回复并登记承诺</b><span>写入：承诺内容 · 期限</span><svg class="go"><use href="#i-next"/></svg></div><div class="qa"><svg class="q"><use href="#i-edit"/></svg><b>生成跟进话术</b><span>写入：跟进记录 · 下次联系时间</span><svg class="go"><use href="#i-next"/></svg></div><div class="qa"><svg class="q"><use href="#i-tag"/></svg><b>标记卡点</b><span>写入：客户卡点 · 意向标注</span><svg class="go"><use href="#i-next"/></svg></div><div class="qa"><svg class="q"><use href="#i-user"/></svg><b>转交教务</b><span>写入：服务任务 · 指派人</span><svg class="go"><use href="#i-next"/></svg></div><h6>客户备注<span>编辑</span></h6><p class="memo">周六孩子有比赛，排课避开周六；家长在意老师有没有带过冲刺班。</p><p class="memo-s">10-26 · 销售 A</p></section></div></div>
+      <div class="app wb2"><div class="wb-h"><span class="logo">路觅工作台</span><span class="tabs"><span class="on">今日</span><span>本周</span><span>月历</span></span><span class="dt">2026 年 10 月 28 日 周三</span><span class="sr"><svg class="ic"><use href="#i-search"/></svg>搜索客户、课号、消息</span><svg class="bell"><use href="#i-bell"/></svg><span class="me">销售 A</span></div><div class="wb2-b"><section class="pnl tl2"><header class="ph"><h6>今日待办</h6><small>按时限和流程状态排，不按意向</small><span class="cnt">31</span></header><div class="tier t0"><p class="tt2"><b>必须做</b><span>5</span><small>今天不处理就会掉单或失信</small></p><div class="row on"><span><b>王女士</b><span class="idt">家长</span></span><p>承诺没兑现，客户已追问</p><time>19:02</time></div><div class="row"><span><b>章同学</b><span class="idt">学生</span></span><p>“明天帮你问教务”已过 2 天</p><time>今天</time></div><div class="row"><span><b>刘同学</b><span class="idt">学生</span></span><p>试听下课 55 分钟，没发反馈</p><time>20:30</time></div><div class="row"><span><b>张女士</b><span class="idt">新客户</span></span><p>首条消息 2 小时没人回</p><time>11:30</time></div><div class="row"><span><b>李同学</b><span class="idt">家长</span></span><p>已报价 3 天，还没付款</p><time>17:00</time></div></div><div class="tier t1"><p class="tt2"><b>要注意</b><span>3</span><small>预警，不是任务</small></p><div class="row"><span><b>赵同学</b><span class="idt">家长</span></span><p>试听后 7 天没动静</p><time>7 天</time></div><div class="row"><span><b>孙女士</b><span class="idt">家长</span></span><p>提到“太贵”，价格敏感</p><time>今天</time></div><div class="row"><span><b>周同学</b><span class="idt">学生</span></span><p>明天进入期中周</p><time>明天</time></div></div><div class="tier t2"><p class="tt2"><b>别忘了</b><span>3</span><small>整批处理，不单条提醒</small></p><div class="row"><span><b>吴同学</b><span class="idt">家长</span></span><p>30 天没联系，下月有 SAT</p><time>30 天</time></div><div class="row"><span><b>陈同学</b><span class="idt">学生</span></span><p>课时只剩 2 节</p><time>2 节</time></div><div class="row"><span><b>郑女士</b><span class="idt">家长</span></span><p>说过“过两周再看”</p><time>11-03</time></div></div><p class="more2">还有 20 件 · 按客户看是 24 位<span>展开全部</span></p></section><section class="pnl cd"><header class="cd-h"><div><b>王女士</b><span class="idt">家长</span><span class="ctag hi">试听后待转化</span><span class="ctag">美东 UTC-5</span></div><p>孩子王同学 · 10 年级 · SAT 数学 · 群「SAT 数学」</p><span class="bt">打开会话</span></header><div class="cd-k"><div><small>首次接触</small><b>10-12</b><span>16 天前，来自转介绍</span></div><div><small>最近沟通</small><b>10-28 19:02</b><span>客户追问上课时间</span></div><div class="warn"><small>未兑现承诺</small><b>1 条</b><span>已过 46 小时</span></div></div><h6 class="cd-t">最近对话<span>看全部</span></h6><div class="cv"><div class="msg2"><span class="who">王女士（家长）· 10-20 21:05</span>试听孩子挺喜欢的，老师讲得很清楚</div><div class="msg2 me"><span class="who">销售 A · 10-20 21:12</span>太好了，那我们按每周四晚上排正式课？</div><div class="msg2"><span class="who">王女士（家长）· 10-26 20:14</span>下周四能换到晚上 8 点吗？周六孩子要打比赛</div><div class="msg2 me prom"><span class="who">销售 A · 10-26 20:16</span>我马上去看下老师档期，稍后回您<em>承诺 · 未兑现</em></div><div class="msg2"><span class="who">王女士（家长）· 10-28 19:02</span>老师您好，我们哪天上课呀？</div></div><h6 class="cd-t">课程需求</h6><div class="chips"><span>SAT 数学冲刺</span><span>周四晚 8 点</span><span>周六不排课</span><span>12 月考试</span></div><h6 class="cd-t">风险提示</h6><ul class="rk2"><li>承诺 46 小时没兑现，客户已经追问<span class="lv hi">高</span></li><li>周六比赛和原定上课时段冲突<span class="lv">中</span></li></ul></section><section class="pnl ac2"><h6>当前阶段</h6><ol class="stp"><li class="dn">初步接触</li><li class="dn">试听安排</li><li class="dn">试听完成</li><li class="cur">待转化</li><li>成交</li></ol><h6>快捷操作<small>每个操作都会写回档案</small></h6><div class="qa on"><svg class="q"><use href="#i-cal"/></svg><b>排课 / 改期</b><span>写入：试听时间 · 下次上课时间</span><svg class="go"><use href="#i-next"/></svg></div><div class="qa"><svg class="q"><use href="#i-chat"/></svg><b>回复并登记承诺</b><span>写入：承诺内容 · 期限</span><svg class="go"><use href="#i-next"/></svg></div><div class="qa"><svg class="q"><use href="#i-edit"/></svg><b>生成跟进话术</b><span>写入：跟进记录 · 下次联系时间</span><svg class="go"><use href="#i-next"/></svg></div><div class="qa"><svg class="q"><use href="#i-tag"/></svg><b>标记卡点</b><span>写入：客户卡点 · 意向标注</span><svg class="go"><use href="#i-next"/></svg></div><div class="qa"><svg class="q"><use href="#i-user"/></svg><b>转交教务</b><span>写入：服务任务 · 指派人</span><svg class="go"><use href="#i-next"/></svg></div><h6>客户备注<span>编辑</span></h6><p class="memo">周六孩子有比赛，排课避开周六；家长在意老师有没有带过冲刺班。</p><p class="memo-s">10-26 · 销售 A</p></section></div></div>
      </div></div>
     </div>
     <figcaption class="cap"><b>图 5</b>今日视图设计稿。左栏三层待办，选中的是上一节那张 P0 卡；中栏是这位客户的上下文；右栏的操作都是一次字段写入。这一版不做：自动群发、自动报价、AI 判断意向。</figcaption>
@@ -910,12 +900,12 @@ html[data-v=c] .tbl th{border-bottom-color:var(--line2)}
    <div class="pair">
     <div>
      <h3 class="h3">排序公式：只算客观项，每一项都能在卡片上展开</h3>
-<pre class="code"><span class="kw">score</span> = 50 × 到期因子      <span class="cm">// 今天到期 1.0，明天 0.6，3 天内 0.3，本周 0.1</span>
-      + 20 × 阶段因子      <span class="cm">// 试听后待转化 1.0，已报价 0.8，咨询中 0.5，沉默 0.2</span>
-      + 10 × 金额因子      <span class="cm">// 涉及付款或合同 1.0，涉及课时 0.5</span>
-      + 10 × 待回因子      <span class="cm">// 客户最后一条是提问且超时 1.0，否则 0</span>
-      +  5 × 新近因子      <span class="cm">// 新进线 7 天内 1.0，越久越低</span>
-      +  5 × 承诺因子      <span class="cm">// 自己答应过且临期 1.0（只用于 T06）</span></pre>
+<pre class="code"><span class="kw">score</span> = 50 × 到期因子      <span class="msg2">// 今天到期 1.0，明天 0.6，3 天内 0.3，本周 0.1</span>
+      + 20 × 阶段因子      <span class="msg2">// 试听后待转化 1.0，已报价 0.8，咨询中 0.5，沉默 0.2</span>
+      + 10 × 金额因子      <span class="msg2">// 涉及付款或合同 1.0，涉及课时 0.5</span>
+      + 10 × 待回因子      <span class="msg2">// 客户最后一条是提问且超时 1.0，否则 0</span>
+      +  5 × 新近因子      <span class="msg2">// 新进线 7 天内 1.0，越久越低</span>
+      +  5 × 承诺因子      <span class="msg2">// 自己答应过且临期 1.0（只用于 T06）</span></pre>
     </div>
     <aside class="note"><b>不用</b>意向 A / B / C 标签乘权重：各销售自定标准，无人统一（组长访谈原话）。“客户说太贵”只给风险标注和话术提示，不降权。</aside>
    </div>
@@ -933,7 +923,7 @@ html[data-v=c] .tbl th{border-bottom-color:var(--line2)}
     <div class="board" data-h="900">
      <div class="wbar"><b>月历视图 · 设计稿</b><span>1440 宽 · 数字为示意</span><button class="btn zoom" type="button">按 100% 看</button></div>
      <div class="vp"><div class="art">
-      <div class="app cal"><div class="wb-h"><span class="logo">路觅工作台</span><span class="tabs"><span>今日</span><span>本周</span><span class="on">月历</span></span><span class="dt">2026 年 10 月 28 日 周三</span><span class="sr"><svg class="ic"><use href="#i-search"/></svg>搜索客户、课号、消息</span><svg class="bell"><use href="#i-bell"/></svg><span class="me">销售 A</span></div><div class="cal-b"><section class="pnl cal-m"><div class="cal-t"><b>2026 年 11 月 · 销售 A</b><span class="nv"><span class="bt">上月</span><span class="bt">今天</span><span class="bt">下月</span></span><span class="lg2"><span class="k1"><i></i>考试与活动节点</span><span class="k2"><i></i>试听</span><span class="k3"><i></i>承诺到期</span><span class="k4"><i></i>堵点</span></span></div><div class="cal-g"><div class="wd">周一</div><div class="wd">周二</div><div class="wd">周三</div><div class="wd">周四</div><div class="wd">周五</div><div class="wd">周六</div><div class="wd">周日</div><div class="dc out"><span class="d">10/26</span><p class="pc">来信 71 · 试听 4</p></div><div class="dc out"><span class="d">27</span><p class="pc">来信 66 · 试听 2</p></div><div class="dc out td"><span class="d">28</span><span class="ev k3">承诺到期 5</span><span class="ev k2">试听 3</span></div><div class="dc out"><span class="d">29</span><span class="ev k2">试听 4</span></div><div class="dc out"><span class="d">30</span><span class="ev k2">试听 5</span><span class="ev k3">承诺到期 2</span></div><div class="dc out"><span class="d">31</span><span class="ev k2">试听 2</span></div><div class="dc"><span class="d">11/1</span></div><div class="dc"><span class="d">2</span><span class="ev k2">试听 3</span></div><div class="dc"><span class="d">3</span><span class="ev k1">期中周开始</span><span class="ev k2">试听 2</span></div><div class="dc"><span class="d">4</span><span class="ev k2">试听 4</span><span class="ev k3">承诺到期 3</span></div><div class="dc"><span class="d">5</span><span class="ev k2">试听 2</span></div><div class="dc"><span class="d">6</span><span class="ev k2">试听 5</span></div><div class="dc"><span class="d">7</span><span class="ev k1">SAT 报名截止</span></div><div class="dc"><span class="d">8</span><span class="ev k4">待转化 4 位</span></div><div class="dc"><span class="d">9</span><span class="ev k2">试听 4</span></div><div class="dc"><span class="d">10</span><span class="ev k3">承诺到期 2</span></div><div class="dc"><span class="d">11</span><span class="ev k1">双 11 活动截止</span></div><div class="dc"><span class="d">12</span><span class="ev k2">试听 3</span></div><div class="dc"><span class="d">13</span><span class="ev k2">试听 2</span></div><div class="dc"><span class="d">14</span><span class="ev k1">AP 报名截止</span></div><div class="dc"><span class="d">15</span><span class="ev k4">课时不足 6 位</span></div><div class="dc"><span class="d">16</span><span class="ev k1">出分日</span></div><div class="dc"><span class="d">17</span><span class="ev k2">试听 3</span></div><div class="dc"><span class="d">18</span><span class="ev k3">承诺到期 4</span></div><div class="dc"><span class="d">19</span><span class="ev k2">试听 2</span></div><div class="dc"><span class="d">20</span><span class="ev k1">期末前 4 周</span></div><div class="dc"><span class="d">21</span><span class="ev k2">试听 4</span></div><div class="dc"><span class="d">22</span><span class="ev k4">课时到期 6 位</span></div><div class="dc"><span class="d">23</span><span class="ev k2">试听 3</span></div><div class="dc"><span class="d">24</span><span class="ev k4">9 单待付款</span></div><div class="dc"><span class="d">25</span><span class="ev k2">试听 2</span></div><div class="dc"><span class="d">26</span><span class="ev k3">承诺到期 3</span></div><div class="dc"><span class="d">27</span><span class="ev k2">试听 4</span></div><div class="dc"><span class="d">28</span></div><div class="dc"><span class="d">29</span></div><div class="dc"><span class="d">30</span></div><div class="dc out"><span class="d">12/1</span></div><div class="dc out"><span class="d">2</span></div><div class="dc out"><span class="d">3</span></div><div class="dc out"><span class="d">4</span></div><div class="dc out"><span class="d">5</span></div><div class="dc out"><span class="d">6</span></div></div></section><aside class="pnl cal-s"><h6>本月关键节点</h6><ol class="kn"><li class="k1"><time>11/03</time><b>期中周开始</b><span>涉及 23 位客户</span></li><li class="k1"><time>11/07</time><b>SAT 报名截止</b><span>涉及 8 位客户</span></li><li class="k1"><time>11/11</time><b>双 11 活动截止</b><span>全部在跟进客户</span></li><li class="k1"><time>11/14</time><b>AP 报名截止</b><span>涉及 11 位客户</span></li><li class="k1"><time>11/16</time><b>出分日</b><span>涉及 41 位客户</span></li><li class="k4"><time>11/24</time><b>月底冲刺</b><span>已报价未付 9 单</span></li></ol><h6>本月合计</h6><div class="ms"><div><b>6</b><span>考试与活动节点</span></div><div><b>43 节</b><span>试听</span></div><div><b>12 个</b><span>承诺到期</span></div><div><b>4 处</b><span>堵点</span></div></div></aside></div><div class="cal-f"><b>未来 14 天节点预告<small>10/29 – 11/11 · 可按客户筛选</small></b><div class="tl14"><span class="p k1" style="left:38.46%"></span><span class="l up k1" style="left:38.46%"><b>11/03</b>期中周开始 · 23 位</span><span class="p k1" style="left:69.23%"></span><span class="l dn k1" style="left:69.23%"><b>11/07</b>SAT 报名截止 · 8 位</span><span class="p k4" style="left:76.92%"></span><span class="l up k4" style="left:76.92%"><b>11/08</b>待转化 4 位</span><span class="p k1" style="left:100.00%"></span><span class="l dn ae k1" style="left:100.00%"><b>11/11</b>双 11 活动截止</span></div></div></div>
+      <div class="app cal"><div class="wb-h"><span class="logo">路觅工作台</span><span class="tabs"><span>今日</span><span>本周</span><span class="on">月历</span></span><span class="dt">2026 年 10 月 28 日 周三</span><span class="sr"><svg class="ic"><use href="#i-search"/></svg>搜索客户、课号、消息</span><svg class="bell"><use href="#i-bell"/></svg><span class="me">销售 A</span></div><div class="cal-b"><section class="pnl cal-m"><div class="cal-t"><b>2026 年 11 月 · 销售 A</b><span class="nv"><span class="bt">上月</span><span class="bt">今天</span><span class="bt">下月</span></span><span class="lg2"><span class="k1"><i></i>考试与活动节点</span><span class="k2"><i></i>试听</span><span class="k3"><i></i>承诺到期</span><span class="k4"><i></i>堵点</span></span></div><div class="cal-g"><div class="wd">周一</div><div class="wd">周二</div><div class="wd">周三</div><div class="wd">周四</div><div class="wd">周五</div><div class="wd">周六</div><div class="wd">周日</div><div class="dc out"><span class="d">10/26</span><p class="pc">来信 71 · 试听 4</p></div><div class="dc out"><span class="d">27</span><p class="pc">来信 66 · 试听 2</p></div><div class="dc out td"><span class="d">28</span><span class="cev k3">承诺到期 5</span><span class="cev k2">试听 3</span></div><div class="dc out"><span class="d">29</span><span class="cev k2">试听 4</span></div><div class="dc out"><span class="d">30</span><span class="cev k2">试听 5</span><span class="cev k3">承诺到期 2</span></div><div class="dc out"><span class="d">31</span><span class="cev k2">试听 2</span></div><div class="dc"><span class="d">11/1</span></div><div class="dc"><span class="d">2</span><span class="cev k2">试听 3</span></div><div class="dc"><span class="d">3</span><span class="cev k1">期中周开始</span><span class="cev k2">试听 2</span></div><div class="dc"><span class="d">4</span><span class="cev k2">试听 4</span><span class="cev k3">承诺到期 3</span></div><div class="dc"><span class="d">5</span><span class="cev k2">试听 2</span></div><div class="dc"><span class="d">6</span><span class="cev k2">试听 5</span></div><div class="dc"><span class="d">7</span><span class="cev k1">SAT 报名截止</span></div><div class="dc"><span class="d">8</span><span class="cev k4">待转化 4 位</span></div><div class="dc"><span class="d">9</span><span class="cev k2">试听 4</span></div><div class="dc"><span class="d">10</span><span class="cev k3">承诺到期 2</span></div><div class="dc"><span class="d">11</span><span class="cev k1">双 11 活动截止</span></div><div class="dc"><span class="d">12</span><span class="cev k2">试听 3</span></div><div class="dc"><span class="d">13</span><span class="cev k2">试听 2</span></div><div class="dc"><span class="d">14</span><span class="cev k1">AP 报名截止</span></div><div class="dc"><span class="d">15</span><span class="cev k4">课时不足 6 位</span></div><div class="dc"><span class="d">16</span><span class="cev k1">出分日</span></div><div class="dc"><span class="d">17</span><span class="cev k2">试听 3</span></div><div class="dc"><span class="d">18</span><span class="cev k3">承诺到期 4</span></div><div class="dc"><span class="d">19</span><span class="cev k2">试听 2</span></div><div class="dc"><span class="d">20</span><span class="cev k1">期末前 4 周</span></div><div class="dc"><span class="d">21</span><span class="cev k2">试听 4</span></div><div class="dc"><span class="d">22</span><span class="cev k4">课时到期 6 位</span></div><div class="dc"><span class="d">23</span><span class="cev k2">试听 3</span></div><div class="dc"><span class="d">24</span><span class="cev k4">9 单待付款</span></div><div class="dc"><span class="d">25</span><span class="cev k2">试听 2</span></div><div class="dc"><span class="d">26</span><span class="cev k3">承诺到期 3</span></div><div class="dc"><span class="d">27</span><span class="cev k2">试听 4</span></div><div class="dc"><span class="d">28</span></div><div class="dc"><span class="d">29</span></div><div class="dc"><span class="d">30</span></div><div class="dc out"><span class="d">12/1</span></div><div class="dc out"><span class="d">2</span></div><div class="dc out"><span class="d">3</span></div><div class="dc out"><span class="d">4</span></div><div class="dc out"><span class="d">5</span></div><div class="dc out"><span class="d">6</span></div></div></section><aside class="pnl cal-s"><h6>本月关键节点</h6><ol class="kn"><li class="k1"><time>11/03</time><b>期中周开始</b><span>涉及 23 位客户</span></li><li class="k1"><time>11/07</time><b>SAT 报名截止</b><span>涉及 8 位客户</span></li><li class="k1"><time>11/11</time><b>双 11 活动截止</b><span>全部在跟进客户</span></li><li class="k1"><time>11/14</time><b>AP 报名截止</b><span>涉及 11 位客户</span></li><li class="k1"><time>11/16</time><b>出分日</b><span>涉及 41 位客户</span></li><li class="k4"><time>11/24</time><b>月底冲刺</b><span>已报价未付 9 单</span></li></ol><h6>本月合计</h6><div class="ms"><div><b>6</b><span>考试与活动节点</span></div><div><b>43 节</b><span>试听</span></div><div><b>12 个</b><span>承诺到期</span></div><div><b>4 处</b><span>堵点</span></div></div></aside></div><div class="cal-f"><b>未来 14 天节点预告<small>10/29 – 11/11 · 可按客户筛选</small></b><div class="tl14"><span class="p k1" style="left:38.46%"></span><span class="l up k1" style="left:38.46%"><b>11/03</b>期中周开始 · 23 位</span><span class="p k1" style="left:69.23%"></span><span class="l dn k1" style="left:69.23%"><b>11/07</b>SAT 报名截止 · 8 位</span><span class="p k4" style="left:76.92%"></span><span class="l up k4" style="left:76.92%"><b>11/08</b>待转化 4 位</span><span class="p k1" style="left:100.00%"></span><span class="l dn ae k1" style="left:100.00%"><b>11/11</b>双 11 活动截止</span></div></div></div>
      </div></div>
     </div>
     <figcaption class="cap"><b>图 6</b>月历视图设计稿。真实数据只有 10/20–11/03 这 15 天，格子里的数字都是示意；节点来自教务日历和聊天提及，没同步的节点要在格子里标“未同步”。</figcaption>
@@ -1111,8 +1101,8 @@ html[data-v=c] .tbl th{border-bottom-color:var(--line2)}
   <p class="lead">三版用的是同一份内容、同一套组件，差在“这份报告像什么东西”：先让人看到什么、在什么场合读。</p>
   <div class="pv-g">
    <article class="pv-c" data-v="a"><h3>A 暗场作战室</h3><p>把报告当作战室大屏：深色底，界面设计稿像真软件，结论用黄铜色点出来。</p><p><b>得到</b>：设计稿和数据图最有沉浸感，投屏评审最好看，最接近老师原版。</p><p><b>放弃</b>：长时间读累眼，打印和白天投影偏暗；黑底配金是 AI 生成页面最常见的组合，辨识度最低。</p><p><b>适合</b>：给技术和产品团队评审、设计稿分量重的报告。</p><button class="btn" type="button" data-v="a">看 A</button></article>
-   <article class="pv-c" data-v="b"><h3>B 白纸研究简报<small>推荐</small></h3><p>把报告当一份印出来的研究简报：纯白底、衬线标题、一种深青色；宽屏时口径和出处放进右侧旁注栏，紧挨着它说明的那段。</p><p><b>得到</b>：最好读，能打印，手机上最清楚；每个数字旁边就是出处，最显可信。</p><p><b>放弃</b>：设计稿的沉浸感弱一档；页面安静，第一眼的冲击力不如 A。</p><p><b>适合</b>：给领导和业务负责人读、转发到飞书、拿去开会讨论的报告。</p><button class="btn" type="button" data-v="b">看 B</button></article>
-   <article class="pv-c" data-v="c"><h3>C 蓝图结构板</h3><p>把报告当一套系统设计图纸：石灰纸底、黑色细线、砖红只标主线；每节先给图再给字，章节头是图纸标题栏。</p><p><b>得到</b>：对象关系、链路、流程图最突出，你说的“结构图、逻辑图”是主角；辨识度最高，不像模板。</p><p><b>放弃</b>：叙事温度最低，纯业务读者会觉得偏硬；暖灰底打印发灰。</p><p><b>适合</b>：数据本体、系统方案、要研发照着落地的报告。</p><button class="btn" type="button" data-v="c">看 C</button></article>
+   <article class="pv-c" data-v="b"><h3>B 白纸研究简报</h3><p>把报告当一份印出来的研究简报：纯白底、衬线标题、一种深青色；宽屏时口径和出处放进右侧旁注栏，紧挨着它说明的那段。</p><p><b>得到</b>：最好读，能打印，手机上最清楚；每个数字旁边就是出处，最显可信。</p><p><b>放弃</b>：设计稿的沉浸感弱一档；页面安静，第一眼的冲击力不如 A。</p><p><b>适合</b>：给领导和业务负责人读、转发到飞书、拿去开会讨论的报告。</p><button class="btn" type="button" data-v="b">看 B</button></article>
+   <article class="pv-c" data-v="c"><h3>C 暗场青光<small>推荐</small></h3><p>取你给的 Beam 页面那套配色：近黑底，背后一团偏右的青色光和极淡的横线，薄线卡片，薄荷青只点结论和当前项。</p><p><b>得到</b>：和公司 Beam 上已有的文档一个调子，同事一眼认得；比 A 少了黑底配金的模板味，大标题和留白更像正式发布。</p><p><b>放弃</b>：和 A 一样是暗底，打印和白天投影偏暗；背景光是静止的，没照搬原页面的漂移动画（报告页不做背景动画）。</p><p><b>适合</b>：发到 Beam、飞书里给团队看的报告，制度、方案发布。</p><button class="btn" type="button" data-v="c">看 C</button></article>
   </div>
  </div>
 </section>
@@ -1144,8 +1134,8 @@ document.addEventListener('keydown', e => {
 });
 addEventListener('hashchange', () => setV(location.hash.slice(1)));
 let start = location.hash.slice(1);
-if(!VS.includes(start)){ try{ start = localStorage.getItem('rp-v') || 'a'; }catch(e){ start = 'a'; } }
-setV(VS.includes(start) ? start : 'a');
+if(!VS.includes(start)){ try{ start = localStorage.getItem('rp-v') || 'c'; }catch(e){ start = 'c'; } }
+setV(VS.includes(start) ? start : 'c');
 
 /* ---- 章节导航：点击滚动 + 当前节高亮 ---- */
 const nav = document.getElementById('nav');
