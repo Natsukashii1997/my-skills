@@ -251,7 +251,7 @@ RK.roadmap = (h, s) => {
     g += `<div class="rm-lane">${esc(ln)}</div>` + ph.map((p, i) => cell(i, p.open ? 'rm-open' : '', s.items.filter(it => it.phase === p.id && it.lane === ln).map(it => `<span class="rm-it${it.pre ? ' pre' : ''}">${esc(it.label)}</span>`).join(''))).join('');
   });
   g += `<div class="rm-lane">${esc(s.gateLabel || '验收线')}</div>` + ph.map((p, i) => cell(i, 'rm-gate', `<b><svg viewBox="0 0 24 24" aria-hidden="true">${ICON.diamond}</svg>${esc(p.id)} 验收</b><p>${esc(p.gate || '')}</p>`)).join('');
-  h.innerHTML = `<div class="rm"><div class="rm-grid" style="grid-template-columns:${tpl}">${g}</div></div>${s.legend ? `<p class="cap" style="margin-top:10px">${esc(s.legend)}</p>` : ''}`;
+  h.innerHTML = `<div class="rm-wrap"><div class="rm-grid" style="grid-template-columns:${tpl}">${g}</div></div>${s.legend ? `<p class="cap" style="margin-top:10px">${esc(s.legend)}</p>` : ''}`;
   const cells = [...h.querySelectorAll('[data-c]')];
   cells.forEach(c => { c.addEventListener('pointerenter', () => cells.forEach(x => x.classList.toggle('hov', x.dataset.c === c.dataset.c))); });
   h.querySelector('.rm-grid').addEventListener('pointerleave', () => cells.forEach(x => x.classList.remove('hov')));

@@ -329,7 +329,7 @@ button{font:inherit;color:inherit}
 @media(max-width:760px){.cp-head,.cp-scale{display:none}.cp-row{grid-template-columns:minmax(0,1fr);gap:6px}}
 
 /* ---------- 渲染器：分期泳道（roadmap） ---------- */
-.rm{overflow-x:auto}
+.rm-wrap{overflow-x:auto}
 .rm-grid{display:grid;min-width:780px;border-top:1px solid var(--line2)}
 .rm-grid>div{padding:10px 12px;border-bottom:1px solid var(--line);border-left:1px solid var(--line);display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;transition:background-color .2s}
 .rm-grid>.rm-lane{border-left:0;padding-left:0;font-size:13px;font-weight:600;color:var(--ink2);align-items:center}
