@@ -1,7 +1,8 @@
 /* 报告长页组件库 · 脚本（report-page kit）
    用法：<figure class="fig" data-viz="组件名"><script type="application/json">{…数据…}</script><figcaption class="cap">…</figcaption></figure>
    页面加载后按 data-viz 找到渲染器，把数据画成图，插在图注前面。数据写错时在原位显示红框，不会整页空白。
-   组件清单和每种数据的字段见 references/components.md。 */
+   组件清单和每种数据的字段见 references/components.md。场景图不在这里：每份报告按任务现画（SVG / HTML），
+   这里只给通用底座：画板（data-board）和时间轴播放器（RK.timeline）。 */
 (() => {
 'use strict';
 const RK = window.RK = window.RK || {};
@@ -21,6 +22,7 @@ const ICON = {
   arr: P('M2 12h18M16 8l4 4-4 4')
 };
 const icon = (n, cls = 'ic') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
+RK.icon = icon; // 线性图标：现画的场景和界面里用它，不用表情或字符当图标
 const pct = (v, of) => (v / of * 100).toFixed(3) + '%';
 const onceVisible = (el, fn, th = .4) => { if (reduce) return; const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { io.disconnect(); fn(); } }, {threshold: th}); io.observe(el); };
 const need = (s, keys) => keys.forEach(k => { if (s[k] == null) throw new Error(`缺少字段 ${k}`); });
@@ -328,245 +330,70 @@ RK.radar = (h, s) => {
   rd.addEventListener('pointerleave', () => hl(null));
 };
 
-/* ---------- 产品画板：1440 宽的产品界面整体等比缩放，可切到原尺寸 ---------- */
-const board = (h, b, inner) => {
-  need(b || {}, ['title', 'note']);
-  if (!/示意/.test(b.note)) throw new Error('画板的 note 要写明“示意”');
-  h.innerHTML = `<div class="board"><div class="wbar"><b>${esc(b.title)}</b><span>${esc(b.note)}</span><button class="btn zoom" type="button">按 100% 看</button></div><div class="vp"><div class="art">${inner}</div></div></div>`;
-  const bd = h.firstChild, vp = bd.querySelector('.vp'), art = bd.querySelector('.art'), H = b.h || 900, z = bd.querySelector('.zoom');
-  const fit = () => { if (bd.classList.contains('full')) { vp.style.height = ''; return; } const k = vp.clientWidth / 1440; art.style.transform = `scale(${k})`; vp.style.height = Math.round(H * k) + 'px'; };
-  new ResizeObserver(fit).observe(vp);
+/* ---------- 通用底座一：画板。现画的产品界面（HTML / SVG，按电脑版 1440 宽写）装进去，页面上整体等比缩放，可切到原尺寸。
+   写法：<figure class="fig" data-board="1440 宽 · 数据为示意" data-title="今日视图"><div>…界面…</div><figcaption>…</figcaption></figure>
+   画的是什么、长什么样全由这份报告自己决定；画板只管外框和缩放 ---------- */
+const boardify = fig => {
+  const note = fig.dataset.board || '', W = +fig.dataset.w || 1440;
+  const content = [...fig.children].find(c => !/^(FIGCAPTION|SCRIPT)$/.test(c.tagName) && !c.classList.contains('tlc'));
+  if (!content) { fig.insertAdjacentHTML('afterbegin', '<p class="rk-err">画板里没有内容：data-board 的 figure 里放一个装着界面的元素</p>'); return; }
+  if (!/示意|截图/.test(note)) { fig.insertAdjacentHTML('afterbegin', '<p class="rk-err">画板的 data-board 要写明“示意”（或真实“截图”）</p>'); return; }
+  const bd = document.createElement('div'); bd.className = 'board';
+  bd.innerHTML = `<div class="wbar"><b>${esc(fig.dataset.title || '')}</b><span>${esc(note)}</span><button class="btn zoom" type="button">按 100% 看</button></div><div class="vp"><div class="art" style="width:${W}px"></div></div>`;
+  fig.insertBefore(bd, content); bd.querySelector('.art').appendChild(content);
+  const vp = bd.querySelector('.vp'), art = bd.querySelector('.art'), z = bd.querySelector('.zoom');
+  const fit = () => { if (bd.classList.contains('full')) { vp.style.height = ''; return; } const k = Math.min(1, vp.clientWidth / W); art.style.transform = `scale(${k})`; vp.style.height = Math.ceil((+fig.dataset.h || art.offsetHeight) * k) + 'px'; };
+  new ResizeObserver(fit).observe(vp); new ResizeObserver(fit).observe(art);
   z.addEventListener('click', () => { bd.classList.toggle('full'); z.textContent = bd.classList.contains('full') ? '缩放到页面宽' : '按 100% 看'; fit(); });
 };
-const appHead = a => `<div class="ah"><span class="logo">${esc(a.name)}</span><span class="tabs">${(a.tabs || []).map(t => `<span${t === a.active ? ' class="on"' : ''}>${esc(t)}</span>`).join('')}</span><span class="dt">${esc(a.date || '')}</span><span class="sr">${icon('search')}${esc(a.search || '搜索')}</span>${icon('bell', 'bell')}<span class="me">${esc(a.user || '')}</span></div>`;
-const stepper = st => `<ol class="stp" style="--n:${st.steps.length}">${st.steps.map((x, i) => `<li class="${i < st.current ? 'dn' : i === st.current ? 'cur' : ''}">${esc(x)}</li>`).join('')}</ol>`;
 
-RK['mock-workbench'] = (h, s) => {
-  need(s, ['board', 'app', 'list', 'detail', 'side']);
-  const L = s.list, D = s.detail, S = s.side;
-  const tier = t => `<div class="tier"><p class="tt2 ${tone(t.tone)}"><i></i><b>${esc(t.name)}</b><span>${t.rows.length}</span><small>${esc(t.hint || '')}</small></p>${t.rows.map(r => `<div class="row${r.on ? ' on' : ''}"><span><b>${esc(r.name)}</b><span class="idt">${esc(r.tag || '')}</span></span><p>${esc(r.why)}</p><time class="${t.tone === 'risk' ? 't-risk' : ''}">${esc(r.when || '')}</time></div>`).join('')}</div>`;
-  const inner = `<div class="app wb">${appHead(s.app)}<div class="wb-b">
-    <section class="pnl wb-list"><header class="ph"><p class="h6">${esc(L.title)}</p><small>${esc(L.hint || '')}</small><span class="cnt">${esc(L.count ?? '')}</span></header>${L.tiers.map(tier).join('')}${L.more ? `<p class="more2">${esc(L.more)}<span>${esc(L.moreAction || '展开全部')}</span></p>` : ''}</section>
-    <section class="pnl cd"><header class="cd-h"><div><b>${esc(D.name)}</b><span class="idt">${esc(D.tag || '')}</span>${(D.chips || []).map(c => `<span class="ctag${c.hi ? ' hi' : ''}">${esc(c.text)}</span>`).join('')}</div><p>${esc(D.line || '')}</p>${D.action ? `<span class="bt">${esc(D.action)}</span>` : ''}</header>
-      <div class="cd-k">${(D.stats || []).map(x => `<div${x.warn ? ' class="warn"' : ''}><small>${esc(x.k)}</small><b>${esc(x.v)}</b><span>${esc(x.s || '')}</span></div>`).join('')}</div>
-      <p class="h6 cd-t">${esc(D.convoTitle || '最近对话')}<span>看全部</span></p><div class="cv">${(D.messages || []).map(m => `<div class="msg2${m.me ? ' me' : ''}${m.promise ? ' prom' : ''}"><span class="who">${esc(m.who)} · ${esc(m.time)}</span>${esc(m.text)}${m.promise ? `<em>${esc(m.promise)}</em>` : ''}</div>`).join('')}</div>
-      ${D.needs ? `<p class="h6 cd-t">${esc(D.needsTitle || '需求')}</p><div class="chips">${D.needs.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
-      ${D.risks ? `<p class="h6 cd-t">风险提示</p><ul class="rk2">${D.risks.map(r => `<li>${esc(r.text)}<span class="lv${r.hi ? ' hi' : ''}">${esc(r.level)}</span></li>`).join('')}</ul>` : ''}</section>
-    <section class="pnl ac2"><p class="h6">${esc(S.stageTitle || '当前阶段')}</p>${stepper(S.stage)}<p class="h6">${esc(S.actionsTitle || '快捷操作')}<small>${esc(S.actionsHint || '')}</small></p>${S.actions.map(a => `<div class="qa${a.on ? ' on' : ''}"><svg class="q" viewBox="0 0 24 24" aria-hidden="true">${ICON[a.icon] || ICON.edit}</svg><b>${esc(a.label)}</b><span>写入：${esc(a.writes)}</span><svg class="go" viewBox="0 0 24 24" aria-hidden="true">${ICON.next}</svg></div>`).join('')}${S.memo ? `<p class="h6">${esc(S.memoTitle || '备注')}<span>编辑</span></p><p class="memo">${esc(S.memo)}</p><p class="memo-s">${esc(S.memoBy || '')}</p>` : ''}</section>
-  </div></div>`;
-  board(h, {h: 900, ...s.board}, inner);
-};
-
-RK['mock-calendar'] = (h, s) => {
-  need(s, ['board', 'app', 'year', 'month', 'events', 'legend']);
-  const T = {}; s.legend.forEach(x => { T[x.type] = x.tone; });
-  const d0 = new Date(s.year, s.month - 1, 1), ws = s.weekStart ?? 1;
-  const start = new Date(d0); start.setDate(1 - ((d0.getDay() - ws + 7) % 7));
-  const key = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  let cells = [0, 1, 2, 3, 4, 5, 6].map(i => `<div class="wd">${WD[(i + ws) % 7]}</div>`).join('');
-  for (let i = 0; i < 42; i++) {
-    const d = new Date(start); d.setDate(start.getDate() + i); const k = key(d);
-    const lbl = (d.getDate() === 1 || i === 0) ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate();
-    const ev = (s.events[k] || []).map(([t, l]) => `<span class="cev ${tone(T[t])}">${esc(l)}</span>`).join('');
-    cells += `<div class="dc${d.getMonth() !== s.month - 1 ? ' out' : ''}${k === s.today ? ' td' : ''}"><span class="d">${lbl}</span>${s.past && s.past[k] ? `<p class="pc">${esc(s.past[k])}</p>` : ''}${ev}</div>`;
-  }
-  const md = k => { const [, m, d] = k.split('-'); return `${+m}/${d}`; };
-  const U = s.upcoming;
-  let tl = '';
-  if (U) {
-    const t0 = new Date(U.from), span = U.days || 14;
-    tl = U.items.map((it, j) => { const di = Math.round((new Date(it.date) - t0) / 864e5); const x = (di / (span - 1) * 100).toFixed(2); const al = di >= span - 1 ? ' ae' : di === 0 ? ' as' : ''; return `<span class="p ${tone(T[it.type])}" style="left:${x}%"></span><span class="l ${j % 2 ? 'dn' : 'up'}${al} ${tone(T[it.type])}" style="left:${x}%"><b>${md(it.date)}</b>${esc(it.label)}</span>`; }).join('');
-  }
-  const inner = `<div class="app cal">${appHead(s.app)}<div class="cal-b">
-    <section class="pnl cal-m"><div class="cal-t"><b>${esc(s.title || `${s.year} 年 ${s.month} 月`)}</b><span class="nv"><span class="bt">上月</span><span class="bt">今天</span><span class="bt">下月</span></span><span class="lg2">${s.legend.map(x => `<span class="${tone(x.tone)}"><i></i>${esc(x.label)}</span>`).join('')}</span></div><div class="cal-g">${cells}</div></section>
-    <aside class="pnl cal-s"><p class="h6">${esc(s.keyTitle || '本月关键节点')}</p><ol class="kn">${(s.keyNodes || []).map(n => `<li class="${tone(T[n.type])}"><time>${md(n.date)}</time><b>${esc(n.label)}</b><span>${esc(n.sub || '')}</span></li>`).join('')}</ol>${s.totals ? `<p class="h6">${esc(s.totalsTitle || '本月合计')}</p><div class="ms">${s.totals.map(t => `<div><b>${esc(t.v)}</b><span>${esc(t.label)}</span></div>`).join('')}</div>` : ''}</aside></div>
-    ${U ? `<div class="cal-f"><b>${esc(U.title)}<small>${esc(U.note || '')}</small></b><div class="tl14">${tl}</div></div>` : '<div></div>'}</div>`;
-  board(h, {h: 900, ...s.board}, inner);
-};
-
-RK['mock-chat'] = (h, s) => {
-  need(s, ['board', 'chats', 'thread', 'side']);
-  const T = s.thread, S = s.side;
-  let items = '', grp = '';
-  const msg = m => m.day ? `<span class="dv">${esc(m.day)}</span>` : `<div class="msg${m.me ? ' me' : ''}"><span class="mh">${esc(m.who)} ${esc(m.time)}</span><div class="bb">${esc(m.text)}</div>${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}</div>`;
-  T.items.forEach(m => { if (m.hl) grp += msg(m); else { if (grp) { items += `<div class="hlg"><span class="why">${esc(T.why || '')}</span>${grp}</div>`; grp = ''; } items += msg(m); } });
-  if (grp) items += `<div class="hlg"><span class="why">${esc(T.why || '')}</span>${grp}</div>`;
-  const inner = `<div class="app wc"><nav class="wc-rail">${(s.rail || ['chat', 'user', 'cal', 'grid']).map((n, i) => `<svg class="${i ? '' : 'on'}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`).join('')}</nav>
-    <aside class="wc-list"><div class="wc-s">${icon('search')}搜索</div>${s.chats.map(c => `<div class="wc-ci${c.on ? ' on' : ''}"><b>${esc(c.name)}</b><time>${esc(c.time)}</time><p>${esc(c.last)}</p>${c.unread ? `<span class="u">${esc(c.unread)}</span>` : ''}</div>`).join('')}</aside>
-    <main class="wc-chat"><header class="wc-ch">${esc(T.title)}<small>${esc(T.members || '')}</small></header><div class="wc-msgs">${items}</div><div class="wc-in">${esc(T.input || '')}</div></main>
-    <aside class="wc-side"><header class="sd-h"><b>${esc(S.name)}</b><span>${esc(S.tag || '')}</span><p>${esc(S.line || '')}</p></header>${S.stage ? stepper(S.stage) : ''}
-      ${S.alert ? `<div class="sd-al"><b>${esc(S.alert.title)}</b><p>${esc(S.alert.text)}</p><div>${(S.alert.actions || []).map((a, i) => `<span class="bt${i ? '' : ' pri'}">${esc(a)}</span>`).join('')}</div></div>` : ''}
-      ${S.summary ? `<section class="sd-sum"><p class="h6">${esc(S.summary.title)}<span>纠正</span></p><ul>${S.summary.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
-      <section class="sd-act"><p class="h6">${esc(S.actions.title)}</p><ol>${S.actions.items.map(a => `<li${a.on ? ' class="on"' : ''}><b>${esc(a.label)}</b><span>${esc(a.hint || '')}</span></li>`).join('')}</ol></section>
-      ${S.foot ? `<p class="sd-ft">${esc(S.foot)}</p>` : ''}</aside></div>`;
-  board(h, {h: 900, ...s.board}, inner);
-};
-
-/* ---------- 场景图：一位销售的一天。按电脑桌面画：左边企微会话，右边工作台；
-   时钟往前走，客户消息一条条进来（会话列表未读数涨），到点工作台推卡片，销售点开、回复（人的动作用琥珀色）。
-   任一时刻的画面都由“时间 → 状态”算出来，所以能播放、暂停、拖动、跳到某个时刻；默认显示一天结束时的完整终态 ---------- */
-RK['scene-day'] = (h, s) => {
-  need(s, ['board', 'hours', 'chats', 'moments']);
-  const H = s.hours; if (!Array.isArray(H) || H.length !== 24) throw new Error('hours 要正好 24 个数');
-  const toMin = t => { const [a, b] = String(t).split(':').map(Number); if (!(a >= 0 && a <= 24)) throw new Error(`时间写错了：${t}`); return a * 60 + (b || 0); };
-  const hm = m => m >= 1440 ? '24:00' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
-  const A = s.app || {}, me = A.user || '我';
-  const C = s.chats.map((c, i) => ({...c, i})), byId = Object.fromEntries(C.map(c => [c.id, c]));
-  const M = s.moments.map((mo, i) => {
-    const open = mo.act && mo.act.open;
-    if (open && !byId[open]) throw new Error(`第 ${i + 1} 个时刻要打开的会话 ${open} 不存在`);
-    if (mo.reply && !open) throw new Error(`第 ${i + 1} 个时刻有 reply，但 act.open 没写回复的是哪个会话`);
-    const t = toMin(mo.t), act = mo.act ? toMin(mo.act.t) : t + 2, rep = mo.reply ? toMin(mo.reply.t) : null;
-    if (act < t || (rep != null && rep <= act)) throw new Error(`第 ${i + 1} 个时刻的时间要按 推送 ≤ 点开 < 回复 排`);
-    return {...mo, i, tm: t, am: act, rm: rep, open, typeAt: rep != null ? act + Math.min(1, (rep - act) / 3) : null};
-  });
-  const RANK = {push: 0, msg: 1, act: 2, rep: 3}, EV = [];
-  C.forEach(c => (c.msgs || []).forEach(x => EV.push({k: 'msg', m: toMin(x.t), c: c.id, x})));
-  M.forEach(mo => { EV.push({k: 'push', m: mo.tm, mo}, {k: 'act', m: mo.am, mo}); if (mo.rm != null) EV.push({k: 'rep', m: mo.rm, mo}); });
-  EV.sort((a, b) => a.m - b.m || RANK[a.k] - RANK[b.k]);
-
-  // 时间 → 状态：把 m 之前发生的事件按顺序过一遍
-  const at = m => {
-    const S = {n: 0, open: s.open || null, unread: {}, last: {}, live: {}, card: M.map(() => ''), cardT: M.map(() => ''), toast: -1, cur: 'rest', say: s.intro || '', typing: ''};
-    C.forEach(c => { S.unread[c.id] = c.unread || 0; S.last[c.id] = {text: c.last || '', time: c.time || '', m: -1}; S.live[c.id] = []; });
-    for (const e of EV) {
-      if (e.m > m) break;
-      S.n++;
-      if (e.k === 'msg') {
-        const x = e.x; S.live[e.c].push(x); S.last[e.c] = {text: (byId[e.c].group && x.who ? x.who + '：' : '') + x.text, time: x.t, m: e.m};
-        if (x.me) S.unread[e.c] = 0; else if (S.open !== e.c) S.unread[e.c] += x.n || 1;
-        if (x.say) S.say = x.say;
-      } else if (e.k === 'push') {
-        const mo = e.mo; S.card[mo.i] = 'new'; S.toast = mo.i; S.say = mo.say || `${mo.t} 工作台推来「${mo.title}」${mo.sub ? '：' + mo.sub : ''}`;
-      } else if (e.k === 'act') {
-        const mo = e.mo; S.card[mo.i] = 'open'; S.cardT[mo.i] = hm(mo.am); S.toast = -1; S.cur = mo.rm != null ? 'toast' : 'c' + mo.i;
-        if (mo.open) { S.open = mo.open; S.unread[mo.open] = 0; }
-        if (mo.act && mo.act.say) S.say = mo.act.say;
-      } else {
-        const mo = e.mo, x = {t: hm(mo.rm), who: me, text: mo.reply.text, me: true};
-        S.live[mo.open].push(x); S.last[mo.open] = {text: (byId[mo.open].group ? me + '：' : '') + x.text, time: x.t, m: e.m};
-        S.card[mo.i] = 'done'; S.cardT[mo.i] = x.t; S.cur = 'send';
-        if (mo.reply.say) S.say = mo.reply.say;
-      }
-    }
-    const ty = M.find(mo => mo.rm != null && m >= mo.typeAt && m < mo.rm);
-    if (ty) { const ch = [...ty.reply.text], k = (m - ty.typeAt) / (ty.rm - ty.typeAt); S.typing = ch.slice(0, Math.max(1, Math.ceil(k * ch.length))).join(''); S.cur = 'input'; }
-    return S;
-  };
-
-  const rowHtml = c => `<div class="sn-ci" data-c="${esc(c.id)}"><b>${esc(c.name)}</b><time></time><p></p><span class="sn-u"></span></div>`;
-  const cardHtml = mo => `<li class="sn-card" data-i="${mo.i}"><p class="sn-ch"><time>${esc(mo.t)}</time><b>${esc(mo.title)}</b><span class="sn-st"></span></p>${mo.sub ? `<p class="sn-sub">${esc(mo.sub)}</p>` : ''}<ul>${(mo.lines || []).map(l => `<li>${esc(l)}</li>`).join('')}</ul>${mo.fact ? `<p class="sn-fact">${esc(mo.fact)}</p>` : ''}</li>`;
-  const inner = `<div class="app sn" style="height:${s.board.h || 860}px">
-    <div class="sn-bar">${icon('user')}<b>${esc(me)}</b><span>${esc(A.org || '')}</span><span class="sn-date">${esc(A.date || '')}</span><b class="sn-clock">24:00</b></div>
-    <div class="sn-desk">
-      <section class="sn-win sn-wc" aria-label="会话窗口"><header class="sn-wh"><b>${esc(A.chatApp || '企业微信')}</b><span>${esc(s.counter || '今日客户来信')} <em class="sn-cnt">0</em> ${esc(s.unit || '条')}</span></header>
-        <div class="sn-wcb"><nav class="sn-rail">${['chat', 'user', 'cal', 'grid'].map((n, i) => `<svg class="${i ? '' : 'on'}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`).join('')}</nav>
-          <aside class="sn-list"><div class="sn-search">${icon('search')}搜索</div><div class="sn-rows">${C.map(rowHtml).join('')}</div></aside>
-          <div class="sn-chat"><header class="sn-th"><b></b><small></small></header><div class="sn-msgs"></div><div class="sn-in"><p class="sn-typed"></p><span class="sn-send">发送</span></div></div></div></section>
-      <section class="sn-win sn-wb" aria-label="工作台窗口"><header class="sn-wh"><b>${esc(A.name || '工作台')}</b><span>${esc(s.feedTitle || '今日推送')} <em class="sn-fc">0</em> / ${M.length}</span></header>
-        <p class="sn-empty">${esc(s.empty || '还没有推送。')}</p><ol class="sn-feed">${M.slice().reverse().map(cardHtml).join('')}</ol></section>
-      <div class="sn-toast">${icon('bell')}<div><small>${esc(A.name || '工作台')} · <time></time></small><b></b><span></span></div></div>
-    </div>
-    <div class="sn-cur"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5l15.5 10.2-6.9 1.4-3.8 6.4z"/></svg><i></i></div>
-  </div>`;
-  board(h, {h: 860, ...s.board}, inner);
-  const mx = Math.max(...H);
-  h.insertAdjacentHTML('beforeend', `<div class="sn-ctl">
-    <div class="sn-top"><button class="btn pri" type="button" data-a="play">${icon('play')}<span>播放这一天</span></button><button class="btn" type="button" data-a="replay">${icon('redo')}重播</button>
-      <span class="sn-now"><b>24:00</b><span>${esc(s.counter || '今日客户来信')} <em class="sn-cnt">0</em> ${esc(s.unit || '条')}</span></span>
-      <span class="sn-jump" role="group" aria-label="跳到推送时刻">${M.map(mo => `<button class="btn" type="button" data-j="${mo.i}"><time>${esc(mo.t)}</time> ${esc(mo.short || mo.title)}</button>`).join('')}</span></div>
-    <div class="sn-trk"><div class="sn-rail2" aria-hidden="true"><div class="sn-dens">${H.map(v => `<i style="height:${Math.max(4, v / mx * 100).toFixed(1)}%"></i>`).join('')}</div>${M.map(mo => `<span class="sn-mk" style="left:${pct(mo.tm, 1440)}">${mo.i + 1}</span>`).join('')}</div><input type="range" min="0" max="1440" step="1" value="1440" aria-label="拖动时间（0 到 24 时）"></div>
-    <div class="sn-ax" aria-hidden="true">${[0, 3, 6, 9, 12, 15, 18, 21, 24].map(x => `<span style="left:${pct(x, 24)}">${x}</span>`).join('')}</div>
-    <p class="sn-say" aria-live="polite"></p></div>`);
-
-  const q = sel => h.querySelector(sel), Q = sel => [...h.querySelectorAll(sel)];
-  const root = q('.sn'), rows = Object.fromEntries(Q('.sn-ci').map(el => [el.dataset.c, el])), cards = Q('.sn-card').sort((a, b) => a.dataset.i - b.dataset.i);
-  const clocks = Q('.sn-clock, .sn-now b'), cnts = Q('.sn-cnt'), fc = q('.sn-fc'), empty = q('.sn-empty');
-  const msgs = q('.sn-msgs'), thT = q('.sn-th b'), thS = q('.sn-th small'), typed = q('.sn-typed'), send = q('.sn-send'), toast = q('.sn-toast'), cur = q('.sn-cur'), say = q('.sn-say'), range = q('input[type=range]'), pb = q('[data-a=play]');
-  const rel = el => { let x = 0, y = 0; for (let e = el; e && e !== root; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; } return [x, y]; };
-  const spot = {
-    rest: () => { const [x, y] = rel(msgs); return [x + msgs.offsetWidth * .62, y + msgs.offsetHeight * .45]; },
-    toast: () => { const [x, y] = rel(toast); return [x + 120, y + 40]; },
-    input: () => { const [x, y] = rel(typed); return [x + Math.min(typed.scrollWidth + 6, typed.offsetWidth - 10), y + 14]; },
-    send: () => { const [x, y] = rel(send); return [x + send.offsetWidth / 2, y + send.offsetHeight / 2]; }
-  };
-  const spotOf = k => k[0] === 'c' ? (el => { const [x, y] = rel(el); return [x + 150, y + 26]; })(cards[+k.slice(1)]) : spot[k]();
-  const bubble = x => x.day ? `<span class="sn-dv">${esc(x.day)}</span>` : `<div class="sn-m${x.me ? ' me' : ''}"><span class="sn-mh">${esc(x.who || '')} ${esc(x.t || '')}</span><div class="sn-bb">${esc(x.text)}</div></div>`;
-  const kick = (el, c) => { if (!el) return; el.classList.remove(c); void el.offsetWidth; el.classList.add(c); };
-  const st = {m: 1440, playing: false, raf: 0, last: 0}, sig = {list: '', type: ''};
-  let prev = null;
-  const draw = (S, m) => {
-    clocks.forEach(el => { el.textContent = hm(m); });
-    let c = 0; H.forEach((v, i) => { const a = i * 60; if (m >= a + 60) c += v; else if (m > a) c += v * (m - a) / 60; });
-    cnts.forEach(el => { el.textContent = Math.round(c).toLocaleString('zh-CN'); });
-    range.value = m;
-    const oc = S.open && byId[S.open];
-    if (sig.list !== S.n + '|' + S.open) {
-      sig.list = S.n + '|' + S.open;
-      C.slice().sort((a, b) => S.last[b.id].m - S.last[a.id].m || a.i - b.i).forEach((c, j) => {
-        const el = rows[c.id], L = S.last[c.id], u = S.unread[c.id], b = el.querySelector('.sn-u');
-        el.style.order = j; el.hidden = !L.text; el.classList.toggle('on', S.open === c.id);
-        el.querySelector('time').textContent = L.time; el.querySelector('p').textContent = el.querySelector('p').title = L.text;
-        b.textContent = u > 99 ? '99+' : u || ''; b.hidden = !u;
-      });
-      thT.textContent = oc ? oc.name : ''; thS.textContent = oc ? (oc.members || '') : '';
-      typed.dataset.ph = oc ? `发送给 ${oc.name}` : '';
-      const live = oc ? S.live[oc.id] : [];
-      msgs.innerHTML = oc ? [...(oc.history || []), ...(live.length && s.today ? [{day: s.today}] : []), ...live].map(bubble).join('') : `<p class="sn-none">${esc(s.idle || '还没打开会话')}</p>`;
-      // 像聊天窗口滚到最底：放不下的旧消息整条去掉，不留半截
-      while (msgs.scrollHeight > msgs.clientHeight + 1 && msgs.children.length > 1) msgs.firstElementChild.remove();
-      let pushed = 0;
-      cards.forEach((el, i) => {
-        const k = S.card[i]; if (k) pushed++;
-        el.classList.toggle('in', !!k); el.classList.toggle('new', k === 'new'); el.classList.toggle('hum', k === 'open' || k === 'done');
-        el.querySelector('.sn-st').textContent = k === 'new' ? '刚推送' : k === 'open' ? `${M[i].open ? '已点开' : '已看过'} ${S.cardT[i]}` : k === 'done' ? `已回复 ${S.cardT[i]}` : '';
-      });
-      fc.textContent = pushed; empty.hidden = pushed > 0;
-      if (S.toast >= 0) { const mo = M[S.toast]; toast.querySelector('time').textContent = mo.t; toast.querySelector('b').textContent = mo.title; toast.querySelector('span').textContent = mo.sub || ''; }
-      toast.classList.toggle('on', S.toast >= 0);
-      say.textContent = S.say;
-    }
-    if (sig.type !== S.typing + '|' + S.cur + '|' + sig.list) {
-      sig.type = S.typing + '|' + S.cur + '|' + sig.list;
-      typed.textContent = S.typing; root.classList.toggle('typing', !!S.typing);
-      const [x, y] = spotOf(S.cur); cur.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
-    }
-  };
-  // 只在播放时加的过渡：新消息的会话闪一下、卡片滑进来、通知弹出、点击处一圈涟漪
-  const fx = S => {
-    if (!prev || reduce || !st.playing) return;
-    C.forEach(c => { if (S.last[c.id].m !== prev.last[c.id].m && S.open !== c.id && S.unread[c.id]) kick(rows[c.id], 'bump'); });
-    M.forEach((mo, i) => { if (S.card[i] === 'new' && prev.card[i] !== 'new') kick(cards[i], 'pop'); });
-    if (S.toast >= 0 && S.toast !== prev.toast) kick(toast, 'pop');
-    if (S.cur !== prev.cur && S.cur !== 'input') kick(cur, 'clk');
-    if (S.open && prev.open === S.open && S.live[S.open].length > prev.live[S.open].length) kick(msgs.lastElementChild, 'pop');
-  };
-  const update = m => { m = Math.max(0, Math.min(1440, m)); st.m = m; const S = at(m); draw(S, m); fx(S); prev = S; };
-  // 平时 seconds 秒走完 24 小时；每个推送时刻前后放慢 slow 倍，让“推送 → 点开 → 打字 → 发送”看得清
-  const v0 = 1440 / ((s.seconds || 12) * 1000), slow = s.slow || 40, Z = M.map(mo => [mo.tm - .5, (mo.rm ?? mo.am) + 1.5]);
-  const setBtn = on => { pb.querySelector('svg').innerHTML = ICON[on ? 'pause' : 'play']; pb.querySelector('span').textContent = on ? '暂停' : '播放这一天'; };
+/* ---------- 通用底座二：时间轴播放器。给现画的交互场景用：场景自己画（SVG / HTML），播放器只管时间。
+   RK.timeline(容器, {render(t, {playing}), start, end, marks:[{t, until, label}], density, format, ticks, seconds, slow, hold, autoplay})
+   render 按 t 画出这一刻的画面，返回这一刻的旁白（可不返回）。默认停在终点（完整终态）；播放到每个关键时刻前后放慢；
+   能暂停、重播、拖动、跳到关键时刻；开了「减少动态效果」不连续走，只逐个跳到每个关键时刻处理完（until）的样子 ---------- */
+RK.timeline = (host, o) => {
+  if (!host || typeof o?.render !== 'function') throw new Error('RK.timeline(容器, {render}) 要给容器和 render(t)');
+  const A = o.start ?? 0, B = o.end ?? 1440, span = B - A;
+  const fmt = o.format || (m => m >= 1440 ? '24:00' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`);
+  const K = (o.marks || []).map((k, i) => ({...k, i, done: k.until ?? k.t})).sort((a, b) => a.t - b.t);
+  const D = o.density, dmx = D ? Math.max(...D, 1) : 0;
+  const ticks = o.ticks || (span === 1440 && A === 0 ? [0, 180, 360, 540, 720, 900, 1080, 1260, 1440].map(t => ({t, label: String(t / 60)})) : [0, .25, .5, .75, 1].map(k => ({t: A + span * k, label: fmt(A + span * k)})));
+  const at = t => ((t - A) / span * 100).toFixed(3) + '%';
+  const wrap = document.createElement('div'); wrap.className = 'tlc';
+  wrap.innerHTML = `<div class="tlc-top"><button class="btn pri" type="button" data-a="play">${icon('play')}<span>${esc(o.playLabel || '播放')}</span></button><button class="btn" type="button" data-a="replay">${icon('redo')}重播</button><b class="tlc-now"></b>
+      ${K.length ? `<span class="tlc-jump" role="group" aria-label="跳到关键时刻">${K.map(k => `<button class="btn" type="button" data-j="${k.i}"><time>${esc(fmt(k.t))}</time> ${esc(k.label || '')}</button>`).join('')}</span>` : ''}</div>
+    <div class="tlc-trk"><div class="tlc-rail" aria-hidden="true">${D ? `<div class="tlc-dens" style="grid-template-columns:repeat(${D.length},minmax(0,1fr))">${D.map(v => `<i style="height:${Math.max(4, v / dmx * 100).toFixed(1)}%"></i>`).join('')}</div>` : ''}${K.map(k => `<span class="tlc-mk" style="left:${at(k.t)}">${k.i + 1}</span>`).join('')}</div><input type="range" min="${A}" max="${B}" step="${o.step || 1}" value="${B}" aria-label="拖动时间"></div>
+    <div class="tlc-ax" aria-hidden="true">${ticks.map(x => `<span style="left:${at(x.t)}">${esc(x.label)}</span>`).join('')}</div>
+    <p class="tlc-say" aria-live="polite"></p>`;
+  const cap = host.querySelector(':scope > figcaption'); cap ? host.insertBefore(wrap, cap) : host.appendChild(wrap);
+  const q = s => wrap.querySelector(s), now = q('.tlc-now'), say = q('.tlc-say'), range = q('input'), pb = q('[data-a=play]');
+  const st = {t: B, playing: false, raf: 0, last: 0};
+  const draw = t => { t = Math.max(A, Math.min(B, t)); st.t = t; const s = o.render(t, {playing: st.playing && !reduce}); now.textContent = fmt(t); range.value = t; if (s != null) say.textContent = s; };
+  const v0 = span / ((o.seconds || 12) * 1000), slow = o.slow || 40, pad = [span / 2880, span / 960], Z = K.map(k => [k.t - pad[0], k.done + pad[1]]);
+  const setBtn = on => { pb.querySelector('svg').innerHTML = ICON[on ? 'pause' : 'play']; pb.querySelector('span').textContent = on ? '暂停' : (o.playLabel || '播放'); };
   const stop = () => { st.playing = false; cancelAnimationFrame(st.raf); clearTimeout(st.raf); setBtn(false); };
-  const frame = t => {
+  const frame = ts => {
     if (!st.playing) return;
-    const dt = Math.min(64, t - st.last); st.last = t;
-    const p = st.m; let n = p + dt * (Z.some(([a, b]) => p >= a && p < b) ? v0 / slow : v0);
+    const dt = Math.min(64, ts - st.last); st.last = ts;
+    const p = st.t; let n = p + dt * (Z.some(([a, b]) => p >= a && p < b) ? v0 / slow : v0);
     const z = Z.find(([a]) => a > p && a <= n); if (z) n = z[0];
-    update(n);
-    if (n >= 1440) { stop(); return; }
+    draw(n);
+    if (n >= B) { stop(); return; }
     st.raf = requestAnimationFrame(frame);
   };
-  // 减少动态效果：不连续走，逐个跳到四个时刻处理完的样子，每处停一下
-  const stepPlay = () => { const seq = [...M.map(mo => mo.rm ?? mo.am), 1440]; let k = seq.findIndex(x => x > st.m); if (k < 0) k = 0; const go = () => { if (!st.playing) return; update(seq[k++]); if (k >= seq.length) { stop(); return; } st.raf = setTimeout(go, s.hold ?? 1600); }; go(); };
-  const play = () => { if (st.m >= 1440) update(0); st.playing = true; setBtn(true); if (reduce) { stepPlay(); return; } st.last = performance.now(); st.raf = requestAnimationFrame(frame); };
+  const stepPlay = () => { const seq = [...K.map(k => k.done), B]; let k = seq.findIndex(x => x > st.t); if (k < 0) k = 0; const go = () => { if (!st.playing) return; draw(seq[k++]); if (k >= seq.length) { stop(); return; } st.raf = setTimeout(go, o.hold ?? 1600); }; go(); };
+  const play = () => { if (st.t >= B) draw(A); st.playing = true; setBtn(true); if (reduce) { stepPlay(); return; } st.last = performance.now(); st.raf = requestAnimationFrame(frame); };
   pb.addEventListener('click', () => st.playing ? stop() : play());
-  q('[data-a=replay]').addEventListener('click', () => { stop(); update(0); play(); });
-  Q('[data-j]').forEach(b => b.addEventListener('click', () => { stop(); const mo = M[+b.dataset.j]; update(mo.rm ?? mo.am); }));
-  range.addEventListener('input', () => { stop(); update(+range.value); });
-  update(1440);
-  if (document.fonts) document.fonts.ready.then(() => { sig.type = ''; update(st.m); });
-  onceVisible(h, () => { update(0); play(); }, .45);
+  q('[data-a=replay]').addEventListener('click', () => { stop(); draw(A); play(); });
+  wrap.querySelectorAll('[data-j]').forEach(b => b.addEventListener('click', () => { stop(); draw(K[+b.dataset.j].done); }));
+  range.addEventListener('input', () => { stop(); draw(+range.value); });
+  draw(B);
+  if (o.autoplay) onceVisible(host, () => { draw(A); play(); }, .45);
+  return {seek: t => { stop(); draw(t); }, play, stop};
 };
+
+/* 报告自己的脚本（现画的交互场景等）写在 RK.ready 里：等页面和画板都准备好再跑 */
+RK.ready = fn => { document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', fn) : fn(); };
 
 /* ---------- 背景：一团缓慢漂移的青色光 + 极淡的横线；减少动态效果时只画一帧 ---------- */
 const background = () => {
@@ -608,7 +435,7 @@ const navigation = () => {
 
 const mount = fig => {
   const type = fig.dataset.viz, host = document.createElement('div');
-  host.className = 'viz' + (/^(mock|scene)-/.test(type) || fig.dataset.frame === 'none' ? '' : ' frame');
+  host.className = 'viz' + (fig.dataset.frame === 'none' ? '' : ' frame');
   fig.insertBefore(host, fig.querySelector('figcaption'));
   try {
     const js = fig.querySelector('script[type="application/json"]');
@@ -617,6 +444,6 @@ const mount = fig => {
     RK[type](host, JSON.parse(js.textContent), fig);
   } catch (e) { host.className = 'viz'; host.innerHTML = `<p class="rk-err">组件 ${esc(type)} 画不出来：${esc(e.message)}</p>`; console.error(type, e); }
 };
-const boot = () => { background(); navigation(); document.querySelectorAll('[data-viz]').forEach(mount); };
+const boot = () => { background(); navigation(); document.querySelectorAll('figure[data-board]').forEach(boardify); document.querySelectorAll('[data-viz]').forEach(mount); };
 document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', boot) : boot();
 })();

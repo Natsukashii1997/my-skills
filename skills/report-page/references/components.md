@@ -1,6 +1,6 @@
 # 组件目录
 
-组件分两类：**文字组件**直接写 HTML（类名照抄）；**图形组件**只写数据，由 `assets/kit.js` 画出来。所有组件只引用 `kit.css` 里的令牌。完整用法看 [../assets/example.src.html](../assets/example.src.html)。
+组件分两类：**文字组件**直接写 HTML（类名照抄）；**图形组件**（数据图、结构图）只写数据，由 `assets/kit.js` 画出来。场景图不是组件，每份报告现画，组件库只给两样通用底座（文末）。所有组件只引用 `kit.css` 里的令牌。每种组件回答什么问题、数据怎么写，看参考页 [../assets/gallery.src.html](../assets/gallery.src.html)；起点是空骨架 [../assets/starter.src.html](../assets/starter.src.html)。
 
 ## 骨架和文字组件（写 HTML）
 
@@ -23,7 +23,7 @@
 
 ## 图形组件（写数据）
 
-写法统一（`mock-*` 和 `scene-*` 自带画板，不加外框）：
+写法统一：
 
 ```html
 <figure class="fig" data-viz="组件名">
@@ -70,28 +70,55 @@
 ### radar 雷达图
 `★series[]`：`name`、`tone`、`dash`；`★axes[]`：`label`、`values`（每组一个原始值）、`unit`、`dp`、`note`（这个轴怎么算，写在右表里）；`norm`（默认按“各组里的最大值 = 外圈”逐轴归一；`"none"` 表示值已是 0–100，配 `max`）；`axisTitle`、`title`、`unitNote`、`aria`。右边自动出原始值表，每轴最大的加粗；悬停某一组只亮它。至少 3 个轴。**检查脚本会查图注里有没有写“归一”。**
 
-### 模拟视图画板（mock-*）
-共用：`★board`：`title`、`note`（必须含“示意”）、`h`（实际高度，默认 900）；`app`：`name`、`tabs[]`、`active`、`date`、`search`、`user`。按 1440 宽画，页面上整体缩放，可切到原尺寸。
+## 通用底座（给现画的场景图用）
 
-- **mock-workbench 三栏工作台**：`★list`：`title`、`hint`、`count`、`more`、`tiers[]`（`name`、`tone`、`hint`、`rows[]`：`name`、`tag`、`why`、`when`、`on`）；`★detail`：`name`、`tag`、`chips[]`（`text`、`hi`）、`line`、`action`、`stats[]`（`k`、`v`、`s`、`warn`）、`messages[]`（`who`、`time`、`text`、`me`、`promise`）、`needsTitle`、`needs[]`、`risks[]`（`text`、`level`、`hi`）；`★side`：`stage`（`steps[]`、`current`）、`actionsHint`、`actions[]`（`icon`：chat / user / cal / grid / edit / tag，`label`、`writes`、`on`）、`memoTitle`、`memo`、`memoBy`。
-- **mock-calendar 月历**：`★year`、`★month`、`today`（“YYYY-MM-DD”）、`weekStart`（1 周一起）、`title`；`★legend[]`：`type`、`label`、`tone`；`past`：`{日期: "来信 71 · 试听 4"}`；`★events`：`{日期: [[type, 文字], …]}`；`keyNodes[]`：`date`、`type`、`label`、`sub`；`totals[]`：`v`、`label`；`upcoming`：`title`、`note`、`from`、`days`、`items[]`（`date`、`type`、`label`）。日期和星期由脚本算，不会错位。
-- **mock-chat 会话 + 右侧边栏**：`rail[]`（图标名）；`★chats[]`：`name`、`time`、`last`、`unread`、`on`；`★thread`：`title`、`members`、`why`（高亮框角标）、`input`、`items[]`（`{day}` 日期分隔，或 `who`、`time`、`text`、`me`、`tag`；`hl: true` 的连续几条框在一起）；`★side`：`name`、`tag`、`line`、`stage`、`alert`（`title`、`text`、`actions[]`）、`summary`（`title`、`items[]`）、`actions`（`title`、`items[]`：`label`、`hint`、`on`）、`foot`。
+场景图没有组件：画什么、长什么样，每份报告按任务自己画（默认内嵌 SVG，必须看先后才懂的才做交互）。组件库只给两样不管画什么都用得上的底座，用不用由报告自己定。
 
-### scene-day 场景图：一个人的一天
-一台电脑的桌面：左边企微会话（会话列表 + 当前会话 + 输入框），右边工作台（推送卡片流），按 1440 宽画进画板；画板外是控制条（播放 / 暂停、重播、跳到某个时刻、拖动时间，时间轴底纹是每小时的量）和一行旁白。任一时刻的画面都由“时间 → 状态”算出来，所以拖动、跳转、播放看到的是同一套状态。
+### 场景图的标注
 
-- `★board`（同上，note 要写“示意”）；`app`：`user`（这个人，也是回复的署名）、`org`、`date`、`chatApp`（默认“企业微信”）、`name`（工作台名）。
-- `★hours`：24 个数，每小时的量，驱动“今日客户来信”计数和时间轴底纹；`counter`、`unit`。
-- `★chats[]`：`id`、`name`、`group`（群聊：列表里的最后一句带发言人）、`members`、`last`、`time`（当天第一条消息之前显示的那一句；都不写的会话等第一条消息来了才出现在列表）、`unread`（初始未读）、`history[]`（之前几天的消息，`{day}` 是日期分隔，或 `who`、`t`、`text`、`me`）、`msgs[]`（当天的消息：`t`、`who`、`text`、`n`（这一下算几条未读，默认 1）、`me`（这个人自己在别的时候回的，会清掉未读）、`say`（这时候旁白说什么））。
-- `★moments[]`：工作台推卡片的时刻。`t`、`title`、`short`（跳转按钮上的字，并排的几个字数一样）、`sub`、`lines[]`、`fact`、`say`；`act`：`t`（点开通知的时间）、`open`（打开哪个会话的 id；不写就是只看卡片）、`say`；`reply`：`t`、`text`、`say`（有 reply 必须有 act.open）。时间要按 推送 ≤ 点开 < 回复 排。
-- `today`（当天的日期分隔，如“10 月 28 日”）、`feedTitle`、`empty`（还没推送时工作台里的话）、`idle`（还没打开会话时的话）、`intro`（零点的旁白）、`open`（零点时已打开的会话）。
-- 播放：`seconds`（平时走完 24 小时的秒数，默认 12）、`slow`（每个时刻前后放慢几倍，默认 40；四个时刻时一共约 22 秒）、`hold`（减少动态效果时每个时刻停多少毫秒，默认 1600）。
+场景图的 figure 加 `data-kind="scene"`，图注或画板说明里写明哪些是“示意”（真实截图写“截图”），检查脚本会查；一节放两张以上场景图会提示。颜色只用令牌（SVG 里写 `fill="var(--acc)"`、`stroke="var(--line3)"`），图标用 `RK.icon(名字)`（`chat`、`user`、`cal`、`grid`、`search`、`bell`、`edit`、`tag`、`next`、`play`、`pause`、`redo`、`diamond`、`arr`）。
 
-人做的动作用琥珀色：光标、点击的涟漪、正在打的字、发送键、自己发出的气泡、卡片上的“已点开 / 已回复”；系统推送用薄荷青。默认显示 24:00 的终态，进入视口自动播一次；开了「减少动态效果」不自动播，点播放只逐个跳到每个时刻处理完的样子。
+### 画板 `figure[data-board]`
+
+现画的产品界面按电脑版 1440 宽写，装进画板，页面上整体等比缩放，带“按 100% 看”。
+
+```html
+<figure class="fig" data-kind="scene" data-board="1440 宽 · 数据为示意" data-title="界面名">
+  <div>…按 1440 宽写的界面（HTML / SVG）…</div>
+  <figcaption class="cap"><b>图 N</b>这张图说明了什么。</figcaption>
+</figure>
+```
+
+`data-board`（★，要写“示意”或“截图”）、`data-title`、`data-w`（默认 1440）、`data-h`（不写按内容实际高度）。画板里只写电脑版，不写窄屏样式。
+
+### 时间轴播放器 `RK.timeline(容器, 选项)`
+
+交互场景自己按时间画，播放器只管时间：播放、暂停、重播、拖动、跳到关键时刻，开了「减少动态效果」只逐个跳到每个关键时刻。控件插在容器的图注前面。报告自己的脚本写在 `RK.ready(() => { … })` 里，放在 `kit.js` 引用之后。
+
+```html
+<script>
+RK.ready(() => {
+  const fig = document.querySelector('#这张场景图');
+  const draw = (t, {playing}) => { /* 按 t 画出这一刻：改 SVG / HTML 的状态；playing 为真时才加过渡 */ return '这一刻的旁白'; };
+  RK.timeline(fig, {render: draw, start: 0, end: 1440, marks: [{t: 510, until: 517, label: '关键时刻'}], density: [/* 可选：每段的量 */]});
+});
+</script>
+```
+
+- `★render(t, {playing})`：画出 t 时刻的画面，返回这一刻的旁白（可不返回）。同一个 t 必须画出同一个画面，拖动、跳转、播放才对得上。
+- `start`、`end`（默认 0–1440，单位自定）、`format(t)`（时间怎么显示，默认 HH:MM）、`ticks[]`（`t`、`label`，横轴刻度）、`step`。
+- `marks[]`：`t`（关键时刻）、`until`（这件事做完的时刻，播放到这里前后放慢，跳转和减少动态效果停在这里）、`label`（跳转按钮上的字，并排的几个字数一样）。
+- `density[]`：可选，时间轴底纹（每段的量）。
+- `seconds`（平时走完全程的秒数，默认 12）、`slow`（关键时刻前后放慢几倍，默认 40）、`hold`（减少动态效果时每处停多少毫秒，默认 1600）、`playLabel`。
+- `autoplay`：进入视口自动播一次。一页最多一个。
+- 默认停在终点（完整终态）。脚本没跑时也要能看懂：把终态直接画在 HTML 里，`render` 只是改它。
+- 返回 `{seek(t), play(), stop()}`。
 
 ## 加一个新组件
+
+先确认值得加：同一种数据图或结构图在不同报告里反复要用，才收进组件库；只用一次的按数据直接画。场景画面不收进组件库。
 
 1. 在 `kit.js` 加 `RK['名字'] = (host, spec, figure) => { need(spec, [...]); host.innerHTML = …; }`：只吃数据，所有文字过 `esc()`，颜色用 `tone()`，默认显示终态，交互要有键盘路径。
 2. 样式写进 `kit.css`，只引用令牌，类名加组件前缀防撞名（之前 `.ev`、`.tg`、`.cm`、`.lv` 都撞过）。
 3. 在 `scripts/lint.mjs` 的 `NEED` 登记必填字段，在本文件写字段说明。
-4. 在样例里用一次，跑 build → lint → 截图 1440 / 400 → ui-preflight。能播放的组件另用 Playwright 按时间截帧，查播放、暂停、拖动和减少动态效果。
+4. 在参考页 `gallery.src.html` 里加一块（写它回答什么问题，数据标“示例数据”），跑 build → lint → 截图 1440 / 400 → ui-preflight；在 `tests/report-page.test.mjs` 补测试。能播放的另用 Playwright 按时间截帧，查播放、暂停、拖动和减少动态效果。

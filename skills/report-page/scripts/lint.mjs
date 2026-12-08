@@ -3,9 +3,10 @@
 // 用法：node lint.mjs <报告.html> [--final]
 //   --final  交付前用：还没内联组件库（没跑 build.mjs）就算不通过
 // ❌ 不通过：导航和章节对不上；某节没有 h2 或没有视觉锚点；图注没以「图 N / 表 N」开头或编号不连续；
-//            data-viz 的数据不是合法 JSON、组件名不认识、缺必填字段；产品画板和场景图的 note 没写「示意」；雷达图图注没写怎么归一；
-//            首屏没有证据图或数字列、没有口径行；标题上方挂小标签（kicker / eyebrow）；远程图片
-// ⚠️ 提示：h2 太短像标签；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板
+//            data-viz 的数据不是合法 JSON、组件名不认识、缺必填字段；画板（data-board）和场景图（data-kind="scene"）没写「示意」；
+//            雷达图图注没写怎么归一；首屏没有证据图或数字列、没有口径行；标题上方挂小标签（kicker / eyebrow）；远程图片；
+//            --final 时：还有「【待填」、没有「可视化方案」、没内联组件库
+// ⚠️ 提示：h2 太短像标签；有 <img>；没有讲数字边界的一节；正文讲到界面却没有画板；一节放了两张以上场景图；留着参考页的「示例数据」
 // 退出码：0 通过（可以有提示）；1 有不通过；2 用法错误。
 import { readFileSync } from 'node:fs';
 
@@ -23,11 +24,9 @@ const NEED = {
   units: ['total', 'parts'], graph: ['nodes', 'edges'], states: ['main'],
   flow: ['columns', 'steps'], compare: ['a', 'b', 'metrics'], roadmap: ['phases', 'lanes', 'items'],
   scorecard: ['rows'], bars: ['items'],
-  line: ['x', 'series'], donut: ['groups'], heatmap: ['rows', 'cols', 'values'], radar: ['axes', 'series'],
-  'scene-day': ['board', 'hours', 'chats', 'moments'],
-  'mock-workbench': ['board', 'app', 'list', 'detail', 'side'], 'mock-calendar': ['board', 'app', 'year', 'month', 'events', 'legend'],
-  'mock-chat': ['board', 'chats', 'thread', 'side']
+  line: ['x', 'series'], donut: ['groups'], heatmap: ['rows', 'cols', 'values'], radar: ['axes', 'series']
 };
+// 场景图没有组件：每份报告按任务现画（SVG / HTML），这里只查它标没标“示意”
 
 // 导航 ↔ 章节
 const navBlock = (html.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/) || [])[1] || '';
@@ -66,14 +65,20 @@ for (const m of html.matchAll(/data-viz="([\w-]+)"[^>]*>\s*<script type="applica
   let spec; try { spec = JSON.parse(raw); } catch (e) { fails.push(`组件 ${type} 的数据不是合法 JSON：${e.message}`); continue; }
   if (!NEED[type]) { fails.push(`不认识的组件：${type}（要先在 kit.js 加渲染器、在这里登记必填字段）`); continue; }
   for (const k of NEED[type]) if (spec[k] == null) fails.push(`组件 ${type} 缺必填字段 ${k}`);
-  if (/^(mock|scene)-/.test(type) && !/示意/.test(spec.board?.note || '')) fails.push(`画板 ${spec.board?.title || type} 的 note 没写“示意”`);
-  if (type === 'scene-day' && spec.hours && spec.hours.length !== 24) fails.push('scene-day 的 hours 要正好 24 个数');
 }
 // 雷达图各轴量纲不同，必须先归一，并在图注里写怎么归一（SKILL.md 第五步）
 for (const f of html.matchAll(/<figure\b[^>]*data-viz="radar"[\s\S]*?<\/figure>/g)) {
   const cap = (f[0].match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/) || [])[1] || '';
   if (!/归一/.test(text(cap))) fails.push('雷达图的图注没写怎么归一（如“各轴除以三人里的最大值”）');
 }
+// 画板和场景图：示意的内容要标出来（SKILL.md 第五步）
+for (const f of html.matchAll(/<figure\b[^>]*>[\s\S]*?<\/figure>/g)) {
+  const tag = f[0].match(/<figure\b[^>]*>/)[0], cap = text((f[0].match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/) || [])[1] || '');
+  const board = tag.match(/data-board="([^"]*)"/);
+  if (board && !/示意|截图/.test(board[1])) fails.push(`画板「${(tag.match(/data-title="([^"]*)"/) || [])[1] || ''}」的 data-board 没写“示意”（真实截图写“截图”）`);
+  if (/data-kind="scene"/.test(tag) && !/示意|截图/.test(cap + (board ? board[1] : ''))) fails.push(`场景图没写“示意”：${cap.slice(0, 24)}…（图注或画板说明里写明哪些是示意）`);
+}
+for (const s of secs) { const n = (s.body.match(/<figure\b[^>]*data-kind="scene"/g) || []).length; if (n > 1) warns.push(`#${s.id} 放了 ${n} 张场景图：讲场景的节一张核心场景图就够`); }
 const vizCount = (html.match(/data-viz="/g) || []).length, specCount = (html.match(/data-viz="[\w-]+"[^>]*>\s*<script type="application\/json">/g) || []).length;
 if (vizCount !== specCount) fails.push(`有 ${vizCount - specCount} 个 data-viz 后面没紧跟数据（<script type="application/json">）`);
 
@@ -88,8 +93,13 @@ const imgs = (html.match(/<img\b/gi) || []).length;
 if (imgs) warns.push(`有 ${imgs} 张 <img>：确认不是数据图或界面截图（这两类用组件画，生图会编数字和品牌）`);
 
 if (!secs.some(s => /口径/.test(text(s.body).slice(0, 300))) && !/口径/.test(navBlock)) warns.push('没有讲数字边界的一节（标题或导航里含“口径”）');
-if (/视图|边栏|侧边栏|工作台|界面/.test(text(secs.map(s => s.body).join(' '))) && !/data-viz="mock-/.test(html)) warns.push('正文讲到了界面，但没有一块模拟视图（mock-*）');
+if (/视图|边栏|侧边栏|工作台|界面/.test(text(secs.map(s => s.body).join(' '))) && !/data-board=|data-kind="scene"/.test(html)) warns.push('正文讲到了界面，但没有画界面示意（画板 data-board 或场景图）');
 const built = /<style>[\s\S]*报告长页组件库/.test(raw) && !/href="[^"]*kit\.css"/.test(raw);
+// 空骨架里的占位、写页面前要交的可视化方案、参考页的示例数据
+const todo = (raw.match(/【待填/g) || []).length;
+if (todo) (final ? fails : warns).push(`还有 ${todo} 处「【待填」没填`);
+if (!/<!--\s*可视化方案/.test(raw)) (final ? fails : warns).push('没有可视化方案：源文件开头的注释里写每节回答什么问题、用哪类图、为什么（空骨架里有格式）');
+if (/示例数据/.test(text(html))) warns.push('页面里有“示例数据”：参考页的数字不能搬进报告');
 if (!built) (final ? fails : warns).push('还是源文件：交付前跑 build.mjs 把组件库内联进来');
 
 for (const f of fails) console.log('❌ ' + f);
