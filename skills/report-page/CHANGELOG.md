@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条一致。升版本规则见仓库 `templates/CHANGELOG.md`。
 
+## 1.2.0 - 2026-12-09
+
+- **收口合并至 `ui-styles` v4.0.0**：常浩确认将 `report-page` 收口至 `ui-styles`，消除两个技能之间的路由冲突。本技能的动态场景结构、专业书面表达规范、双体系可视化选型与双主题长报告能力已完整吸收并升级至 `ui-styles`（`dual-narrative` 默认风格 + `references/editorial-and-viz.md` + `references/craft-patterns.md` + `scripts/audit.mjs`）；`SKILL.md` 改为薄路由直接转发至 `ui-styles`，原有 `assets/` 与 `scripts/` 保留以维持既有回归测试兼容。
+
 ## 0.5.0 - 2026-12-08
 
 常浩 12-08 指出场景图做成组件就写死了：「任务需要什么就生成什么，默认 svg，需要交互再做成交互的」「通用的规则最重要，要灵活应对」；并要求 `scene-day`、`mock-*` 连例子都不留。

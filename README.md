@@ -16,7 +16,7 @@
 | [thinking-model-capture](skills/thinking-model-capture/SKILL.md) | `~/.codex/skills` | 沉淀思维模型候选 |
 | [skill-governance-audit](skills/skill-governance-audit/SKILL.md) | `~/.codex/skills` | Skill 启用前的治理审计 |
 | [excel-aura](skills/excel-aura/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「Excel-Aura」表格配色与版式标准：按表型给写法，10 套标准配色 +「底线 + 默认值」版式规则，带写入前预览和表格审查；新建、美化已有表都能用，飞书 / Excel 通用 |
-| [ui-styles](skills/ui-styles/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「UI 风格库」：做任何给人看的网页或界面时优先用；12 种定稿风格（细线默认，另有终端、柔光、精密暗色、文档站、瑞士网格、便当卡片、数据表格、玻璃拟态、Material 层级、色块拼接、大字动效），每种一份 STYLE.md 加单文件参考页面；共用底线、动效只演示真实业务过程、自带截图自检脚本（原 hairline-page） |
+| [ui-styles](skills/ui-styles/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「UI 风格库」：单文件 HTML 报告与专题页统一主力引擎（已收口整合 `report-page`）；第一性原理三层解耦（动态结构 + 关键内容主动可视化 + 7 套精选视觉语法 + `audit.mjs` 全自动 WCAG/溢出/SVG 硬质检）；默认 `dual-narrative` 双主题叙事，另有细线、荧光笔、精密暗色、瑞士网格、便当卡片、数据表格 |
 | [ai-landing-method](skills/ai-landing-method/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「AI 落地三步法」：访谈提纲 → 技术方案 → 执行规范；先几轮提问把情况和材料问清楚（使用者不用懂方法），像 grill-me 那样把角色、新老、业务线、情境等差异问到底；再判断、填标准提示词槽位，按「从证据到决定」底层框架和数据本体论盘点材料、取证、按读者的论证逻辑排结构，出有网页质感的单页 HTML 报告（页面风格以 ui-styles 为准），对照质量特征自检、机械核对并独立审查；Claude、Codex 通用 |
 | [session-retro](skills/session-retro/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「会话复盘」：读本机 Claude Code、Codex 会话记录，筛出纠正、连续失败、被拒绝的调用和明确决定，整理成规则 / 坑 / 决定三类提案；只出提案，不写规则文件和知识库 |
 | [automation-checkup](skills/automation-checkup/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「自动化体检」：只读检查本机自建的定时任务和常驻服务（launchd、hermes 定时任务、crontab），出一页报告，分「需要处理 / 注意 / 正常」三档，写清原因和怎么办，并和上次对比；体检本身不动任何任务，点名「处理 N」才动手 |
@@ -37,7 +37,7 @@
 | [create-verification-skill](skills/create-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「造验收工具」：给项目生成专属验收技能 verify-<应用名> 和功能清单，像真实用户一样启动、操作、留证据，生成后自己真跑一遍；只手动调用。改编自 poteto pstack（MIT） |
 | [maintain-verification-skill](skills/maintain-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「验收工具体检」：项目改过后核对验收技能和功能清单：按功能读源码、每个功能真跑，结论只有干净 / 有修正 / 卡住，最多一个修正合并请求，不改产品代码；只手动调用。改编自 poteto pstack（MIT） |
 | [correct](skills/correct/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「根除重犯」：找出 agent 在一个仓库里反复犯的错，按架构 → 类型和检查 → 测试 → 文档从高到低选能根除的一层，新检查在真实旧错误上跑红一次，维护「规则 → 由谁强制」对照表；改规则文件先问；只手动调用。改编自 poteto pstack（MIT） |
-| [report-page](skills/report-page/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「报告长页」：把调研分析、方案设计、经营复盘、业务诊断这类工作报告做成往下滚的单页 HTML（暗场青光）；章节、图表、交互按本次任务定，统一的是质量规则（首屏论点配证据、每节结论标题、先讲数字边界、末尾待确认和下一步）；写页面前先交可视化方案，场景图每次按任务现画（默认 SVG，需要才做交互），数据图和结构图用 12 个数据驱动的组件或按数据直接画；带空骨架、组件参考页、构建脚本和结构检查 |
+| [report-page](skills/report-page/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「报告长页（薄路由 → `ui-styles`）」：核心能力已完整收口合并至 `ui-styles` v4.0.0（默认 `dual-narrative` + `references/` + `audit.mjs`），本条目仅作薄路由转发与历史组件脚本兼容 |
 
 链接关系以 [links.tsv](links.tsv) 为准。
 
