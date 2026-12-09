@@ -1,0 +1,679 @@
+<title>秋季新客转化漏斗与承接效能诊断专报</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700;900&display=swap">
+<style>
+/* 默认暗色：深黑炭底 + 薄荷青 × 暖琥珀 */
+:root{
+  color-scheme:dark;
+  --bg:#090B0E;
+  --panel:#11151C;
+  --panel2:#161B24;
+  --line:rgba(255,255,255,.08);
+  --line2:rgba(255,255,255,.15);
+  --ink:#EEF2F6;
+  --ink2:#B6BFCE;
+  --mut:#8D97A8;
+  --acc:#79E3BD;
+  --acc-t:rgba(121,227,189,.14);
+  --acc-ink:#071A14;
+  --acc2:#DEB36A;
+  --acc2-t:rgba(222,179,106,.15);
+  --bad:#F2726F;
+  --bad-t:rgba(242,114,111,.15);
+  --glow1:rgba(121,227,189,.09);
+  --glow2:rgba(222,179,106,.06);
+  --nav-bg:rgba(9,11,14,.84);
+  --sans:'Inter','Noto Sans SC',-apple-system,'PingFang SC',sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --ease:cubic-bezier(.22,.7,.2,1);
+}
+/* 亮色：雪白纸底 + 沉稳钴蓝 × 暖铜琥珀 */
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#F6F8FC;
+  --panel:#FFFFFF;
+  --panel2:#EFF3F9;
+  --line:rgba(15,23,42,.08);
+  --line2:rgba(15,23,42,.15);
+  --ink:#0F172A;
+  --ink2:#394457;
+  --mut:#5A657A;
+  --acc:#1D5FD6;
+  --acc-t:rgba(29,95,214,.10);
+  --acc-ink:#FFFFFF;
+  --acc2:#9A5208;
+  --acc2-t:rgba(154,82,8,.10);
+  --bad:#C42B1C;
+  --bad-t:rgba(196,43,28,.10);
+  --glow1:rgba(29,95,214,.07);
+  --glow2:rgba(180,105,24,.05);
+  --nav-bg:rgba(246,248,252,.88);
+}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:76px;-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font-family:var(--sans);font-size:15.5px;line-height:1.75;
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
+  overflow-x:hidden;transition:background .25s var(--ease),color .25s var(--ease);
+}
+/* 极克制静态氛围光幕（暗/亮自动联动） */
+body::before{
+  content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:
+    radial-gradient(52% 38% at 12% 0%,var(--glow1),transparent 70%),
+    radial-gradient(46% 34% at 92% 100%,var(--glow2),transparent 72%);
+}
+h1,h2,h3,h4,p,ul,ol{margin:0}
+ul,ol{padding:0;list-style:none}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:4px}
+mark{background:var(--acc-t);color:var(--ink);padding:1px 5px;border-radius:4px;font-weight:600}
+.nb{white-space:nowrap}
+.mono{font-family:var(--mono);font-size:11.5px;letter-spacing:.06em}
+.icon{width:15px;height:15px;flex:none;display:inline-block;vertical-align:middle}
+
+.dn-wrap{max-width:1200px;margin:0 auto;padding:0 32px}
+
+/* ---------- 吸顶导航 + 右侧原生双主题一键切换 ---------- */
+.dn-top{
+  position:sticky;top:0;z-index:30;background:var(--nav-bg);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--line);
+}
+.dn-top .dn-wrap{height:56px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.dn-brand{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:700;white-space:nowrap}
+.dn-brand-dot{
+  width:10px;height:10px;border-radius:999px;background:var(--acc);
+  box-shadow:0 0 0 4px var(--acc-t);
+}
+.dn-nav{display:flex;align-items:center;gap:4px;overflow-x:auto;scrollbar-width:none}
+.dn-nav::-webkit-scrollbar{display:none}
+.dn-nav a{
+  padding:5px 11px;border-radius:6px;font-size:13px;color:var(--mut);white-space:nowrap;
+  transition:color .18s,background .18s;
+}
+.dn-nav a:hover{color:var(--ink);background:var(--panel2)}
+.dn-nav a.on{color:var(--ink);background:var(--acc-t);font-weight:600}
+
+.theme-btn{
+  display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border-radius:999px;
+  background:var(--panel);border:1px solid var(--line2);font-size:12.5px;font-weight:600;
+  color:var(--ink);white-space:nowrap;transition:border-color .18s,background .18s;
+}
+.theme-btn:hover{border-color:var(--acc)}
+.theme-dot{width:8px;height:8px;border-radius:999px;background:var(--acc)}
+
+/* ---------- 首屏：核心主张 + 200 格双语义点阵 + 指标与业务口径栏 ---------- */
+.dn-hero{padding:56px 0 64px;border-bottom:1px solid var(--line)}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,.92fr);gap:40px;align-items:stretch}
+.dn-ey{
+  display:inline-flex;align-items:center;gap:8px;
+  font-family:var(--mono);font-size:11.5px;font-weight:700;color:var(--acc);letter-spacing:.08em;
+}
+.dn-ey::before{content:"";width:18px;height:2px;background:var(--acc)}
+.dn-hero h1{
+  margin-top:16px;font-size:clamp(30px,3.4vw,44px);line-height:1.18;
+  font-weight:800;letter-spacing:-.025em;color:var(--ink);
+}
+.dn-hero h1 em{font-style:normal;color:var(--acc)}
+.dn-lede{margin-top:18px;font-size:16px;line-height:1.78;color:var(--ink2);max-width:38em}
+
+.hero-kpis{
+  margin-top:28px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;
+}
+.hk-c{
+  background:var(--panel);border:1px solid var(--line);border-radius:12px;
+  padding:16px 18px;display:flex;flex-direction:column;justify-content:space-between;gap:6px;
+}
+.hk-k{font-size:12px;color:var(--mut);font-weight:600}
+.hk-v{font-family:var(--mono);font-size:clamp(24px,2.4vw,30px);font-weight:700;line-height:1.05;color:var(--ink)}
+.hk-c.cool .hk-v{color:var(--acc)}
+.hk-c.warm .hk-v{color:var(--acc2)}
+.hk-s{font-size:12px;color:var(--mut);line-height:1.45}
+
+/* 首屏右侧：200 格双语义点阵卡 */
+.panel-card{
+  background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  padding:22px 24px;display:flex;flex-direction:column;justify-content:space-between;gap:16px;
+}
+.pc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.pc-head h3{font-size:16px;font-weight:700;line-height:1.4;color:var(--ink)}
+.pc-head p{font-size:12.5px;color:var(--mut);margin-top:3px}
+.pc-tag{
+  font-family:var(--mono);font-size:11px;font-weight:600;padding:3px 9px;border-radius:6px;
+  background:var(--panel2);border:1px solid var(--line);color:var(--mut);white-space:nowrap;
+}
+.svg-box{width:100%;height:auto;display:block}
+.pc-foot{
+  padding-top:12px;border-top:1px dashed var(--line2);
+  display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;
+  font-size:12px;color:var(--mut);
+}
+.lg-row{display:flex;flex-wrap:wrap;gap:14px}
+.lg-i{display:inline-flex;align-items:center;gap:6px}
+.lg-d{width:9px;height:9px;border-radius:2px;display:inline-block}
+
+/* 规范业务来源与口径栏 */
+.scope-bar{
+  margin-top:28px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;
+  background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 20px;
+}
+.sb-col{display:flex;flex-direction:column;gap:4px}
+.sb-col+.sb-col{padding-left:16px;border-left:1px solid var(--line)}
+.sb-col small{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--acc)}
+.sb-col span{font-size:13px;color:var(--ink2);line-height:1.55}
+
+/* ---------- 通用章节 ---------- */
+.dn-sec{padding:76px 0;border-bottom:1px solid var(--line)}
+.sec-hd{margin-bottom:28px;max-width:48em}
+.sec-hd h2{
+  margin-top:10px;font-size:clamp(24px,2.8vw,34px);line-height:1.22;
+  font-weight:800;letter-spacing:-.02em;color:var(--ink);
+}
+.sec-hd p{margin-top:10px;font-size:15px;color:var(--ink2);line-height:1.72}
+
+/* ---------- 02 节：左基线横条图 + 右大字反差双卡（严格等高） ---------- */
+.split-2{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.85fr);gap:24px;align-items:stretch}
+.contrast-stack{display:grid;grid-template-rows:repeat(2,minmax(0,1fr));gap:16px}
+.ct-card{
+  background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  padding:22px 24px;display:flex;flex-direction:column;justify-content:space-between;gap:10px;
+}
+.ct-card.cool{border-top:3px solid var(--acc)}
+.ct-card.warm{border-top:3px solid var(--acc2)}
+.ct-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ct-pill{
+  font-family:var(--mono);font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;
+}
+.ct-card.cool .ct-pill{background:var(--acc-t);color:var(--acc)}
+.ct-card.warm .ct-pill{background:var(--acc2-t);color:var(--acc2)}
+.ct-big{
+  font-family:var(--mono);font-size:clamp(36px,3.6vw,48px);font-weight:800;
+  line-height:1;letter-spacing:-.03em;
+}
+.ct-card.cool .ct-big{color:var(--acc)}
+.ct-card.warm .ct-big{color:var(--acc2)}
+.ct-big small{font-family:var(--sans);font-size:16px;font-weight:700;margin-left:4px;color:var(--ink2)}
+.ct-card h4{font-size:15.5px;font-weight:700;color:var(--ink)}
+.ct-card p{font-size:13.5px;color:var(--ink2);line-height:1.6}
+
+/* ---------- 03 节：高保真静态仿真场景图（冷暖双语义联动） ---------- */
+.sim-win{
+  background:var(--panel);border:1px solid var(--line2);border-radius:14px;overflow:hidden;
+}
+.sim-bar{
+  padding:11px 18px;background:var(--panel2);border-bottom:1px solid var(--line);
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
+}
+.sim-path{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12px;color:var(--ink2)}
+.sim-badge{
+  font-family:var(--mono);font-size:11px;font-weight:700;padding:2px 9px;border-radius:6px;
+  background:var(--acc-t);color:var(--acc);
+}
+.sim-body{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.sim-col{padding:20px 22px;display:flex;flex-direction:column;gap:12px}
+.sim-col+.sim-col{border-left:1px solid var(--line)}
+.sc-h{
+  display:flex;justify-content:space-between;align-items:center;
+  padding-bottom:10px;border-bottom:1px solid var(--line);
+  font-family:var(--mono);font-size:11.5px;color:var(--mut);
+}
+.sc-h b{color:var(--ink);font-family:var(--sans);font-size:13px}
+.s-item{
+  padding:12px 14px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);
+  font-size:13px;line-height:1.6;color:var(--ink2);
+}
+.s-item.cool{border-left:3px solid var(--acc)}
+.s-item.warm{border-left:3px solid var(--acc2)}
+.s-item strong{display:block;color:var(--ink);margin-bottom:3px}
+.sim-cta{
+  margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding-top:10px;border-top:1px dashed var(--line2);
+}
+.dn-btn{
+  padding:8px 14px;border-radius:8px;background:var(--acc);color:var(--acc-ink);
+  font-size:12.5px;font-weight:700;transition:opacity .18s;
+}
+.dn-btn:hover{opacity:.9}
+.dn-btn.done{background:var(--panel2);color:var(--acc);border:1px solid var(--acc)}
+
+/* ---------- 04 节：结论、边界与拍板三栏 ---------- */
+.end-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.end-card{
+  background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  padding:20px 22px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;
+}
+.end-card small{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--acc)}
+.end-card.warm small{color:var(--acc2)}
+.end-card h4{font-size:16px;font-weight:700;line-height:1.4;color:var(--ink)}
+.end-card p{font-size:13.5px;color:var(--ink2);line-height:1.65}
+.end-foot{
+  padding-top:10px;border-top:1px dashed var(--line);
+  font-family:var(--mono);font-size:11.5px;color:var(--mut);
+}
+
+.dn-foot{
+  padding:32px 0 56px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;
+  font-size:12.5px;color:var(--mut);
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width:960px){
+  .dn-wrap{padding:0 20px}
+  .hero-grid,.split-2,.sim-body,.end-grid,.scope-bar{grid-template-columns:minmax(0,1fr)}
+  .sb-col+.sb-col{padding-left:0;border-left:0;padding-top:12px;border-top:1px solid var(--line)}
+  .sim-col+.sim-col{border-left:0;border-top:1px solid var(--line)}
+}
+@media (max-width:640px){
+  .dn-wrap{padding:0 16px}
+  .dn-hero{padding:36px 0 44px}
+  .dn-sec{padding:52px 0}
+  .hero-kpis{grid-template-columns:minmax(0,1fr)}
+  .panel-card{padding:18px 16px}
+  .dn-nav{display:none}
+}
+</style>
+
+<header class="dn-top">
+  <div class="dn-wrap">
+    <a class="dn-brand" href="#top">
+      <span class="dn-brand-dot" aria-hidden="true"></span>
+      <span>新客转化与承接诊断</span>
+    </a>
+    <nav class="dn-nav" aria-label="报告章节">
+      <a href="#top" class="on">核心判断</a>
+      <a href="#s1">漏斗流向</a>
+      <a href="#s2">效能对照</a>
+      <a href="#s3">承接闭环</a>
+      <a href="#s4">结论边界</a>
+    </nav>
+    <button type="button" class="theme-btn" id="themeToggle" aria-label="切换亮色或暗色主题">
+      <span class="theme-dot" aria-hidden="true"></span>
+      <span id="themeLabel">切换亮色版</span>
+    </button>
+  </div>
+</header>
+
+<main class="dn-wrap">
+  <!-- 首屏：核心判断 + 200 格冷暖双语义点阵 -->
+  <section class="dn-hero" id="top">
+    <div class="hero-grid">
+      <div style="display:flex;flex-direction:column;justify-content:space-between">
+        <div>
+          <span class="dn-ey">DIAGNOSTIC REPORT · 2026 AUTUMN</span>
+          <h1>
+            秋季放量期的转化下滑，<br>
+            源于<em>承接超载</em>，而非流量恶化
+          </h1>
+          <p class="dn-lede">
+            对 2026 年 9–10 月 6,400 条新客线索按首次触达时长分层回溯显示：<mark>15 分钟内完成响应的高意向线索转化率仍维持 24.6%</mark>，但旺季排队导致超过六成高意向线索在冷等中流失。
+          </p>
+        </div>
+
+        <div class="hero-kpis">
+          <div class="hk-c cool">
+            <span class="hk-k">15 分钟内承接转化</span>
+            <div class="hk-v">24.6%</div>
+            <span class="hk-s">与淡季基准持平，质量未跌</span>
+          </div>
+          <div class="hk-c warm">
+            <span class="hk-k">超时（&gt;60m）响应占比</span>
+            <div class="hk-v">61.5%</div>
+            <span class="hk-s">低意向占道引发人工排队</span>
+          </div>
+          <div class="hk-c cool">
+            <span class="hk-k">黄金窗口转化反差</span>
+            <div class="hk-v">3.4 倍</div>
+            <span class="hk-s">快响应组 vs 超时组（同渠道）</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div>
+          <div class="pc-head">
+            <div>
+              <h3>每 200 条秋季有效线索中，123 条错过了 15 分钟黄金窗口</h3>
+              <p>冷色 = 15 分钟内及时承接（38.5%）｜ 暖色 = 排队超时承接（61.5%）</p>
+            </div>
+            <span class="pc-tag">N = 6,400</span>
+          </div>
+          <svg id="dnWaffle" class="svg-box" style="margin-top:16px" viewBox="0 0 420 206" role="img" aria-label="200 格线索承接时效分布点阵图：38.5% 及时承接，61.5% 超时承接"></svg>
+        </div>
+        <div class="pc-foot">
+          <div class="lg-row">
+            <span class="lg-i"><i class="lg-d" style="background:var(--acc)"></i>黄金窗内承接 38.5%（77 格）</span>
+            <span class="lg-i"><i class="lg-d" style="background:var(--acc2)"></i>超时排队承接 61.5%（123 格）</span>
+          </div>
+          <span class="mono">FIG 00</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="scope-bar">
+      <div class="sb-col"><small>数据来源</small><span>CRM 新客线索库 + 企微首次建联时间戳（已去重，样张示意）</span></div>
+      <div class="sb-col"><small>统计周期与样本</small><span>2026-09-01 至 2026-10-31，共计 6,400 条有效入库线索</span></div>
+      <div class="sb-col"><small>核心口径界定</small><span>按单条线索首轮触达时长切分；线下自然到访未纳入线上分母</span></div>
+    </div>
+  </section>
+
+  <!-- 01 节：桑基流向图（冷暖双语义精确宽度绘制） -->
+  <section class="dn-sec" id="s1">
+    <div class="sec-hd">
+      <span class="dn-ey">01 / FUNNEL FLOW</span>
+      <h2>高意向搜索与口碑线索，过半被低意向信息流挤出黄金窗口</h2>
+      <p>将全部 6,400 条线索按「渠道来源 → 承接时效 → 首月结果」三级串联，可见人工队列未分层导致高意向线索与低意向线索混排竞争，造成最大转化断层。</p>
+    </div>
+
+    <div class="panel-card">
+      <div class="pc-head">
+        <div>
+          <h3>三类渠道 → 双轨响应时效 → 首月成交/流失流向（按真实线索数比例绘制）</h3>
+          <p>连线宽度严格对应线索量；冷色路径代表 15 分钟内快速承接，暖色路径代表超时排队流失</p>
+        </div>
+        <span class="pc-tag">SANKEY · N = 6,400</span>
+      </div>
+      <svg id="dnSankey" class="svg-box" viewBox="0 0 1120 336" role="img" aria-label="渠道来源至响应时效及最终转化结果的桑基流向图"></svg>
+      <div class="pc-foot">
+        <span>关键归因：搜索与口碑渠道原本转化潜力最高，但因无前置分级，56% 仍落入超时排队轨</span>
+        <span class="mono">FIG 01 · SANKEY</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 节：左基线锚点横条图 + 右等高大字反差双卡 -->
+  <section class="dn-sec" id="s2">
+    <div class="sec-hd">
+      <span class="dn-ey">02 / CROSS VALIDATION</span>
+      <h2>控制渠道来源后，响应速度仍是决定首月转化的头号变量</h2>
+      <p>在四大获客渠道内部各自对比「15 分钟内承接」与「超时承接」，剔除渠道差异后，快响应组转化率仍稳定高出全盘 14.0% 基准线，形成 3.4 倍结构反差。</p>
+    </div>
+
+    <div class="split-2">
+      <div class="panel-card">
+        <div>
+          <div class="pc-head">
+            <div>
+              <h3>各渠道快响应组全面高于 14.0% 全盘基准，超时组全线跌破</h3>
+              <p>垂直虚线 = 秋季全盘均值 14.0%｜ 冷色条 = 15 分钟内承接｜ 暖色条 = 超时承接</p>
+            </div>
+            <span class="pc-tag">BASELINE · 14.0%</span>
+          </div>
+          <svg id="dnBars" class="svg-box" style="margin-top:12px" viewBox="0 0 600 264" role="img" aria-label="四个渠道快响应组与超时组转化率相对 14% 基准线对比横条图"></svg>
+        </div>
+        <div class="pc-foot">
+          <span>所有分组样本均 &gt; 400 条，排除偶发波动</span>
+          <span class="mono">FIG 02 · BASELINE</span>
+        </div>
+      </div>
+
+      <div class="contrast-stack">
+        <div class="ct-card cool">
+          <div class="ct-top"><span class="ct-pill">15 分钟内响应组 · N=2,464</span><span class="mono" style="color:var(--mut)">BENCHMARK</span></div>
+          <div class="ct-big">24.6<small>% 转化</small></div>
+          <div>
+            <h4>高意向窗口内触达，成交效率高出 3.4 倍</h4>
+            <p>客户刚提交表单时需求记忆最鲜活，首次沟通即预约试听的比例达到 62%。</p>
+          </div>
+        </div>
+        <div class="ct-card warm">
+          <div class="ct-top"><span class="ct-pill">超时排队组（&gt;60m）· N=3,936</span><span class="mono" style="color:var(--mut)">BOTTLENECK</span></div>
+          <div class="ct-big">7.2<small>% 转化</small></div>
+          <div>
+            <h4>延迟一小时后，接通率与意向同步断崖</h4>
+            <p>超时线索首次拨打未接通率升至 54%，大量人力耗散在无效二次追呼上。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 节：高保真静态仿真场景图（方案示意） -->
+  <section class="dn-sec" id="s3">
+    <div class="sec-hd">
+      <span class="dn-ey">03 / TARGET MECHANISM</span>
+      <h2>前置规则自动分级：高意向直推人工秒接，低意向交系统培育</h2>
+      <p>无需扩招顾问团队，只需在线索入库 3 秒内按渠道权重与表单完整度自动分流，确保 100% 高意向线索稳稳落在 15 分钟黄金承接窗内。</p>
+    </div>
+
+    <div class="sim-win">
+      <div class="sim-bar">
+        <div class="sim-path">
+          <span style="width:8px;height:8px;border-radius:999px;background:var(--acc);display:inline-block"></span>
+          <span>LEAD-ROUTER / PRIORITY-DISPATCH · 分级承接工作台（方案示意）</span>
+        </div>
+        <span class="sim-badge">方案目标 · 黄金窗覆盖 92%</span>
+      </div>
+
+      <div class="sim-body">
+        <div class="sim-col">
+          <div class="sc-h"><b>01 / 入库自动评分</b><span>3 秒内判定</span></div>
+          <div class="s-item cool">
+            <strong>A 级高意向 · 搜索/口碑来源</strong>
+            表单完整且明确填写班型需求，自动锁定「15 分钟必接」绿色通道。
+          </div>
+          <div class="s-item warm">
+            <strong>C 级培育态 · 泛信息流来源</strong>
+            仅留手机号无明确时间窗，转入自动资料推送序列，不挤占人工队列。
+          </div>
+        </div>
+
+        <div class="sim-col">
+          <div class="sc-h"><b>02 / 顾问黄金承接卡</b><span>只推 A 级</span></div>
+          <div class="s-item cool">
+            <strong>线索 #LD-4819 · 百度品牌词（刚入库 1m）</strong>
+            意向：秋季周末提高班 · 区域：华东<br>
+            推荐开场：直接核对周六 14:00 试听空位并发送定位卡。
+          </div>
+          <div class="sim-cta">
+            <span class="mono" id="dnSimHint" style="color:var(--mut)">点击验证一键回写态</span>
+            <button type="button" class="dn-btn" id="dnSimBtn">认领并发送试听卡</button>
+          </div>
+        </div>
+
+        <div class="sim-col">
+          <div class="sc-h"><b>03 / 自动回写与超时兜底</b><span>闭环保障</span></div>
+          <div class="s-item">
+            <strong>自动回写 CRM 触达时间戳</strong>
+            顾问点击确认后同步更新状态，免去手工填表与群内报备。
+          </div>
+          <div class="s-item warm">
+            <strong>10 分钟未认领自动改派</strong>
+            若原顾问正在通话，第 10 分钟自动转入空闲顾问池，杜绝超时漏接。
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 节：结论、待拍板与已知边界 -->
+  <section class="dn-sec" id="s4" style="border-bottom:0">
+    <div class="sec-hd">
+      <span class="dn-ey">04 / CONCLUSION &amp; BOUNDARY</span>
+      <h2>正面结论、需拍板事项与已知边界</h2>
+    </div>
+
+    <div class="end-grid">
+      <article class="end-card">
+        <div>
+          <small>01 · 核心结论</small>
+          <h4>暂缓削减投放预算，优先上线线索分级</h4>
+          <p>证据表明流量基本盘健康；只要把高意向线索从 61.5% 的排队泥潭里捞出来，整体转化即可恢复至 18% 以上（方案目标）。</p>
+        </div>
+        <div class="end-foot">预计 2 周内完成规则配置</div>
+      </article>
+      <article class="end-card">
+        <div>
+          <small>02 · 待管理层拍板</small>
+          <h4>批准 C 级泛线索转由系统自动培育 48 小时</h4>
+          <p>允许 C 级线索先走企微资料自动触达、产生二次点击后再进入人工池，释放顾问 45% 以上呼出产能。</p>
+        </div>
+        <div class="end-foot">拍板人：增长与电销负责人</div>
+      </article>
+      <article class="end-card warm">
+        <div>
+          <small>03 · 已知边界</small>
+          <h4>线下到访与二次复购未纳入本轮线上漏斗口径</h4>
+          <p>本报告仅覆盖线上表单线索首月转化；C 级自动培育对 60 天长尾转化的真实拉动须在试点 4 周后二次核验。</p>
+        </div>
+        <div class="end-foot">复核节点：上线后第 4 周</div>
+      </article>
+    </div>
+
+    <footer class="dn-foot">
+      <span>本页面为 UI 风格库「双主题叙事（dual-narrative）3.0」参考样张，右上角可一键切换暗色/亮色主题；数据均为虚构示意。</span>
+      <span class="mono">DUAL NARRATIVE · REV 3.0</span>
+    </footer>
+  </section>
+</main>
+
+<script>
+(function(){
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (t, a, txt) => {
+    const n = document.createElementNS(NS, t);
+    for (const [k, v] of Object.entries(a || {})) n.setAttribute(k, v);
+    if (txt != null) n.textContent = txt;
+    return n;
+  };
+
+  /* 暗/亮双主题切换（支持 #light 哈希直达亮色态） */
+  const root = document.documentElement;
+  const tBtn = document.getElementById('themeToggle'), tLab = document.getElementById('themeLabel');
+  const setTheme = (mode) => {
+    if (mode === 'light') { root.setAttribute('data-theme', 'light'); tLab.textContent = '切换暗色版'; }
+    else { root.removeAttribute('data-theme'); tLab.textContent = '切换亮色版'; }
+  };
+  if (location.hash === '#light') setTheme('light');
+  tBtn.addEventListener('click', () => setTheme(root.getAttribute('data-theme') === 'light' ? 'dark' : 'light'));
+
+  /* 1. 首屏 200 格双语义点阵（全部用 CSS 变量，双主题瞬间同步） */
+  const wSvg = document.getElementById('dnWaffle');
+  if (wSvg) {
+    const cols = 20, rows = 10, sz = 15, gap = 6;
+    let i = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const isFast = i < 77;
+        wSvg.appendChild(el('rect', {
+          x: 2 + c * (sz + gap), y: 2 + r * (sz + gap),
+          width: sz, height: sz, rx: 2.5,
+          fill: isFast ? 'var(--acc)' : 'var(--acc2)',
+          opacity: isFast ? '0.95' : '0.68'
+        }));
+        i++;
+      }
+    }
+  }
+
+  /* 2. 第 01 节：代码驱动精确宽度桑基图（Sankey Flow） */
+  const sSvg = document.getElementById('dnSankey');
+  if (sSvg) {
+    // 6400 线索总高 = 200px，中栏留足顶部文字空间防压条
+    const total = 6400, scale = 200 / total, topY = 52, colX = [170, 540, 910], nodeW = 14;
+    const cols = [
+      [ { id:'search', label:'搜索与口碑', v:2600, c:'var(--acc)' }, { id:'feed', label:'信息流放量', v:2800, c:'var(--acc2)' }, { id:'kol', label:'内容达人', v:1000, c:'var(--mut)' } ],
+      [ { id:'fast', label:'15m 内黄金承接', v:2464, c:'var(--acc)' }, { id:'slow', label:'超时排队（>60m）', v:3936, c:'var(--acc2)' } ],
+      [ { id:'won', label:'首月成交转化', v:890, c:'var(--acc)' }, { id:'lost', label:'冷等流失/未接', v:5510, c:'var(--acc2)' } ]
+    ];
+    const pos = {};
+    cols.forEach((list, ci) => {
+      let y = topY;
+      const gapY = ci === 1 ? 52 : 28;
+      list.forEach(n => {
+        const h = Math.max(12, n.v * scale);
+        pos[n.id] = { x: colX[ci], y, h, outY: y, inY: y };
+        sSvg.appendChild(el('rect', { x: colX[ci], y, width: nodeW, height: h, rx: 3, fill: n.c }));
+        const isL = ci === 0, isR = ci === 2;
+        const tx = isL ? colX[ci] - 12 : (isR ? colX[ci] + nodeW + 12 : colX[ci] + nodeW / 2);
+        const anchor = isL ? 'end' : (isR ? 'start' : 'middle');
+        const ty = ci === 1 ? y - 24 : y + h / 2 - 2;
+        sSvg.appendChild(el('text', { x: tx, y: ty, 'text-anchor': anchor, fill: 'var(--ink)', 'font-size': 13, 'font-weight': 700, 'font-family': 'var(--sans)' }, n.label));
+        sSvg.appendChild(el('text', { x: tx, y: ty + 15, 'text-anchor': anchor, fill: 'var(--mut)', 'font-size': 11.5, 'font-family': 'var(--mono)' }, n.v.toLocaleString() + ' 条'));
+        y += h + gapY;
+      });
+    });
+
+    const links = [
+      { s:'search', t:'fast', v:1144, c:'var(--acc)' }, { s:'search', t:'slow', v:1456, c:'var(--acc2)' },
+      { s:'feed',   t:'fast', v:840,  c:'var(--acc)' }, { s:'feed',   t:'slow', v:1960, c:'var(--acc2)' },
+      { s:'kol',    t:'fast', v:480,  c:'var(--acc)' }, { s:'kol',    t:'slow', v:520,  c:'var(--acc2)' },
+      { s:'fast',   t:'won',  v:606,  c:'var(--acc)' }, { s:'fast',   t:'lost', v:1858, c:'var(--mut)' },
+      { s:'slow',   t:'won',  v:284,  c:'var(--acc)' }, { s:'slow',   t:'lost', v:3652, c:'var(--acc2)' }
+    ];
+    links.forEach(l => {
+      const a = pos[l.s], b = pos[l.t], h = l.v * scale;
+      const x1 = a.x + nodeW, x2 = b.x, cx = (x1 + x2) / 2;
+      const y1 = a.outY + h / 2, y2 = b.inY + h / 2;
+      a.outY += h; b.inY += h;
+      sSvg.appendChild(el('path', {
+        d: `M${x1},${y1} C${cx},${y1} ${cx},${y2} ${x2},${y2}`,
+        fill: 'none', stroke: l.c, 'stroke-width': Math.max(2, h), opacity: '0.28'
+      }));
+    });
+  }
+
+  /* 3. 第 02 节：带 14% 垂直虚线基准锚点的双组横条对比图 */
+  const bSvg = document.getElementById('dnBars');
+  if (bSvg) {
+    const rows = [
+      { k: '老带新口碑', fast: 34.2, slow: 11.4 },
+      { k: '品牌词搜索', fast: 28.8, slow: 9.1 },
+      { k: '内容达人',   fast: 21.4, slow: 6.5 },
+      { k: '信息流放量', fast: 18.2, slow: 4.8 }
+    ];
+    const lx = 96, rx = 540, maxV = 40, rowH = 56;
+    const xP = (v) => lx + (v / maxV) * (rx - lx);
+
+    [0, 10, 20, 30, 40].forEach(v => {
+      const x = xP(v);
+      bSvg.appendChild(el('line', { x1: x, y1: 24, x2: x, y2: 240, stroke: 'var(--line)', 'stroke-width': 1 }));
+      bSvg.appendChild(el('text', { x, y: 256, 'text-anchor': 'middle', fill: 'var(--mut)', 'font-size': 11, 'font-family': 'var(--mono)' }, v + '%'));
+    });
+
+    // 14% 基准垂直虚线
+    const bx = xP(14);
+    bSvg.appendChild(el('line', { x1: bx, y1: 18, x2: bx, y2: 240, stroke: 'var(--ink)', 'stroke-width': 1.4, 'stroke-dasharray': '4 4', opacity: '0.7' }));
+    bSvg.appendChild(el('text', { x: bx + 6, y: 14, fill: 'var(--ink)', 'font-size': 11, 'font-weight': 700, 'font-family': 'var(--mono)' }, '均值 14.0%'));
+
+    rows.forEach((d, i) => {
+      const y = 38 + i * rowH;
+      bSvg.appendChild(el('text', { x: lx - 12, y: y + 18, 'text-anchor': 'end', fill: 'var(--ink)', 'font-size': 13, 'font-weight': 600, 'font-family': 'var(--sans)' }, d.k));
+      // 快响应条（冷色）
+      const wf = xP(d.fast) - lx;
+      bSvg.appendChild(el('rect', { x: lx, y: y, width: wf, height: 12, rx: 3, fill: 'var(--acc)' }));
+      bSvg.appendChild(el('text', { x: lx + wf + 8, y: y + 10, fill: 'var(--acc)', 'font-size': 11.5, 'font-weight': 700, 'font-family': 'var(--mono)' }, d.fast.toFixed(1) + '%'));
+      // 超时条（暖色）
+      const ws = xP(d.slow) - lx;
+      bSvg.appendChild(el('rect', { x: lx, y: y + 17, width: ws, height: 12, rx: 3, fill: 'var(--acc2)', opacity: '0.82' }));
+      bSvg.appendChild(el('text', { x: lx + ws + 8, y: y + 27, fill: 'var(--acc2)', 'font-size': 11.5, 'font-weight': 700, 'font-family': 'var(--mono)' }, d.slow.toFixed(1) + '%'));
+    });
+  }
+
+  /* 4. 仿真承接卡轻点回写态 */
+  const simBtn = document.getElementById('dnSimBtn'), simHint = document.getElementById('dnSimHint');
+  let claimed = false;
+  simBtn.addEventListener('click', () => {
+    claimed = !claimed;
+    simBtn.classList.toggle('done', claimed);
+    simBtn.textContent = claimed ? '已发送试听卡并回写 CRM' : '认领并发送试听卡';
+    simHint.textContent = claimed ? '触达耗时 1m 24s · 再次点击复原' : '点击验证一键回写态';
+  });
+
+  /* 5. 导航滚动高亮 */
+  const links = [...document.querySelectorAll('.dn-nav a')];
+  const secs = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY + 120;
+    let cur = secs[0];
+    for (const s of secs) { if (s.offsetTop <= y) cur = s; }
+    links.forEach(a => a.classList.toggle('on', cur && a.getAttribute('href') === '#' + cur.id));
+  }, { passive: true });
+})();
+</script>
