@@ -1,0 +1,5 @@
+interface:
+  display_name: "改动波及"
+  short_description: "合并前找出改动在别处会弄坏什么，并跑代码证明它为什么安全"
+policy:
+  allow_implicit_invocation: false
