@@ -58,7 +58,7 @@ node "$REPO/scripts/monthly-health.mjs" --days 90 > "$OUT/monthly-health-90.md"
 | `retro/signals.md` | 纠正、连续失败、重复的话 | 判断「容易出错」 |
 | `monthly-health.md`、`-90.md` | 近 30 天、90 天每个自建 skill 的调用和版本 | 第 4 节的使用反馈和退役 |
 
-- 退出码：`0` 完成；`3` 有缺口，结果照用，缺口用原名写进提案开头（`scan` 的如 `codex_zst_unread`，`ledger` 的如 `ledger_prs_missing`）；`2` 参数错或输出目录在 git 仓库里，停下报告。`scan` 后面不接管道（`| tail` 会把退出码盖成 0）；一周的会话要跑几分钟，放后台就等它结束。
+- 退出码：`0` 完成；`3` 有缺口，结果照用，缺口用原名写进提案开头（`scan` 的如 `codex_zst_unread`，`ledger` 的如 `ledger_prs_missing`）；任务单、合并请求、仓库没读到，或 `decisions.md` 有认不出的行时，`ledger.md` 会写明这次不自动接；`2` 参数错或输出目录在 git 仓库里，停下报告。`scan` 后面不接管道（`| tail` 会把退出码盖成 0）；一周的会话要跑几分钟，放后台就等它结束。
 - 其余几条哪条失败了（没网、没装 node）照常往下做，在提案开头的缺口里写明缺了哪样、哪类判断因此没做。`gh` 失败时 `ledger` 去掉对应参数照跑：分支和主干是本机读的，照样认得出「做了没交」和「已上线」。
 - 总账的状态是现推的：合没合看本机主干的提交标题，写没写看本机分支，有没有合并请求看 `prs.json`（认记过的号、标题里的任务单号、分支名）。本机主干可能比 GitHub 旧：`ledger.md` 标「已合并，本机没拉」「状态未核对」的照原话写进提案，它们不算上线，也不算卡住没做。
 - **这期找不找新候选**看 `ledger.md` 开头那一行。写「这期不找新候选」的（已批没上线的满 2 条）：`session-retro` 和两条 `monthly-health` 不用跑，不算缺口；第 3 节、4.2 跳过，4.3 只看总账标「两次没机会」的，4.1 回量照做；提案只留接续回量结果的 E、R（「接续」指向这期该回量的，或总账里「上线后没触发」「上线后被纠正」「两次没机会」的），第二、三节其余写「无（已批没上线 n 条，这期不找新候选）」。总账里「观察到期」的这期判不了有没有再出现，第一节照写，注明留到恢复找新候选那期再定。用户明说这次照常找的，`ledger` 加 `--find-new` 重跑。
@@ -168,7 +168,7 @@ python3 "$S" check "$OUT/提案.md" && chmod 600 "$OUT/提案.md"
    ```
 
    仍列在「这次接着做的」才接；掉出去的（其实已经合了、任务单已关）在最终回复里说一句。`fetch` 或 `gh` 失败，这次一条都不接。
-2. **再看有没有人正在做、或正等常浩定。** 逐条看任务单最后的交接（`gh issue view <号> -R Natsukashii1997/my-skills --comments`），看它的分支有没有 worktree（`git -C "$REPO" worktree list`）、里面有没有没提交的改动（`git -C <worktree> --no-optional-locks status --short`）。下面两种这次不接：
+2. **再看有没有人正在做、或正等常浩定。** 「做了没交」和「已批未动」的都要看。逐条看任务单最后的交接（`gh issue view <号> -R Natsukashii1997/my-skills --comments`）；看有没有它的 worktree（`ledger.md` 那一行写了的直接用，没写的看 `git -C "$REPO" worktree list` 里分支名或目录名带它的任务单号或 skill 名的）、里面有没有没提交的改动（`git -C <worktree> --no-optional-locks status --short`）。下面两种这次不接：
    - 交接里写着在等常浩定某件事；
    - worktree 里有没提交的改动，而且近 3 天动过：别的会话可能还在做。
 

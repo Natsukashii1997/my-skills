@@ -551,6 +551,7 @@ REVIEW_AFTER, REVIEW_AGAIN_IDLE, REVIEW_AGAIN_NODATA, IDLE_STRIKES = 14, 28, 14,
 # 同一条连接 RESUME_TRIES 次没有新进展就不再自动接。
 BACKLOG_HOLD, RESUME_MAX, RESUME_TRIES = 2, 2, 2
 RESUMABLE = ("做了没交", "已批未动")
+NOTE_MARK = "备注："  # decide 写 --note 时加的前缀；它后面的文字不找任务单号
 BACKLOG_STAGES = RESUMABLE + ("待合并",)  # 算「已批没上线」的：状态没核对的、没登记任务单号的认不准，不算
 UNNUMBERED = "已批，没登记任务单"
 FOLLOW_UP_STAGES = ("上线后没触发", "上线后被纠正", "两次没机会")  # 不找新候选的这期，只收接续这几站或这期回量的
@@ -621,10 +622,11 @@ def read_decisions(path, items):
         if not refs:
             unparsed.append(number)
             continue
+        resumed = re.sub(r"^[\s*`「]+", "", decision).startswith(RESUME_WORD)
+        follow = "" if resumed else follow.split(NOTE_MARK)[0]  # 备注和「接手」行里提到的 #号 是别的事，不是这一条的任务单
         prs = PR_REF.findall(follow) or (previous_prs if "同一个 PR" in follow else [])
         issues = re.findall(r"#(\d+)", PR_REF.sub("", follow))
         renamed, verdict, previous_prs = SKILL_REF.search(follow), normal_decision(decision), prs
-        resumed = re.sub(r"^[\s*`「]+", "", decision).startswith(RESUME_WORD)
         for start, label in refs:
             key = "%s/%s" % (start, label)
             item = items.setdefault(key, {
@@ -657,7 +659,15 @@ def repo_facts(repo):
     refs = git_lines(repo, "for-each-ref", "--format=%(refname:short)%09%(committerdate:iso-strict)%09%(authordate:iso-strict)", "refs/heads", "refs/remotes")
     if log is None or refs is None:
         return None
+    ahead = git_lines(repo, "log", "--branches", "--remotes", "--not", main, "--source", "--format=%S%x09%s", "-n", "3000") or []
+    trees, where = [], None
+    for line in git_lines(repo, "worktree", "list", "--porcelain") or []:
+        if line.startswith("worktree "):
+            where = line[len("worktree "):]
+        elif line.startswith("branch ") and where:
+            trees.append((where, line[len("branch "):].replace("refs/heads/", "", 1)))
     return {"repo": str(repo), "main": main, "log": [tuple(line.split("\t", 1)) for line in log if "\t" in line],
+            "ahead": [tuple(line.split("\t", 1)) for line in ahead if "\t" in line], "worktrees": trees,
             "refs": [tuple(line.split("\t")[:2]) for line in refs if "\t" in line],
             "authored": dict((line.split("\t")[0], line.split("\t")[2]) for line in refs if line.count("\t") >= 2)}
 
@@ -672,13 +682,24 @@ def merged_commit(facts, item):
 def unmerged_branch(facts, item):
     """名字带任务单号、比主干多出提交的分支（最近动过的一个）：做了没交。"""
     best = None
+    by_subject = set(re.sub(r"^refs/(?:heads|remotes)/", "", ref) for ref, subject in facts.get("ahead") or ()
+                     if any(re.search(r"[（(]#%s[）)]" % n, subject) for n in item["issues"]))
     for name, stamp in facts["refs"]:
-        if not any(re.search(BRANCH_OWNER % n, name) for n in item["issues"]):
+        if not any(re.search(BRANCH_OWNER % n, name) for n in item["issues"]) and name not in by_subject:
             continue
         ahead = git_lines(facts["repo"], "rev-list", "--count", "%s..%s" % (facts["main"], name))
         if ahead and ahead[0].strip().isdigit() and int(ahead[0]) > 0 and (best is None or stamp > best[1]):
             best = (name, stamp, int(ahead[0]))
     return best
+
+
+def started_branch(facts, item):
+    """名字带任务单号、还没有提交的分支：有人开了工，第一笔还没提交。"""
+    return next((name for name, _ in facts["refs"] if any(re.search(BRANCH_OWNER % n, name) for n in item["issues"])), None)
+
+
+def worktree_of(facts, branch):
+    return next((short_home(path) for path, name in facts.get("worktrees") or () if branch and (name == branch or branch.endswith("/" + name))), None)
 
 
 def load_listing(path):
@@ -838,21 +859,28 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors, prs=N
         return at("做了没交", "push" if idle_days >= STALL_UNSHIPPED else "going",
                   "分支 %s 比主干多 %d 个提交，最后一次提交 %s（%d 天前），没有开着的合并请求" % (branch[0], branch[2], branch[1][:10], idle_days),
                   "接着做完：先看任务单 %s 里的交接，变基到最新主干、跑测试和准入、开合并请求" % ("、".join("#" + n for n in item["issues"]) or "（没登记）"),
-                  branch=branch[0], progress=max((facts.get("authored") or {}).get(branch[0], branch[1])[:10], item["decided"]))  # 作者时间：变基不算新进展
+                  branch=branch[0], worktree=worktree_of(facts, branch[0]),
+                  progress=max((facts.get("authored") or {}).get(branch[0], branch[1])[:10], item["decided"]))  # 作者时间：变基不算新进展
     if item["advice"].startswith("观察"):  # 提的时候推荐的是先观察：没到可立项，边界和见效标准没定，不能没人看着就开工
         return at("已批未动", "push", "批了 %d 天（%s），没有分支也没有合并请求；当初的提案推荐的是「观察」" % (waited, links),
                   "不自动开工：请常浩在任务单里定边界和「怎么算见效」，定了回「推进 %s」，不做了回「关闭 %s」" % (item["id"], item["id"]), manual=True)
+    opened = started_branch(facts, item)
+    if opened:  # 分支开了、一笔都没提交：可能有会话刚开工
+        return at("已批未动", "push" if waited >= STALL_UNSTARTED else "going",
+                  "批了 %d 天（%s），分支 %s 开了但还没有提交，没有合并请求" % (waited, links, opened),
+                  "先看这个分支的 worktree 里有没有人在做，没有再照 references/after-approval.md 第 2 节开工",
+                  progress=item["decided"], branch=opened, worktree=worktree_of(facts, opened))
     return at("已批未动", "push" if waited >= STALL_UNSTARTED else "going",
               "批了 %d 天（%s），没有分支也没有合并请求" % (waited, links), "照 references/after-approval.md 第 2 节开工", progress=item["decided"])
 
 
-def plan_run(rows, find_new=False, verified=True):
+def plan_run(rows, find_new=False, verified=True, why="开着的任务单、合并请求或本机仓库没读到"):
     """这次运行怎么排。已批没上线的满 BACKLOG_HOLD 条，这期不找新候选（find_new：用户明说照常找）；
     卡住的已批条目里挑最多 RESUME_MAX 条这次接着做，接过 RESUME_TRIES 次还没有新进展的不再自动接。
     verified：开着的任务单、合并请求和本机仓库都读到了；缺一样就认不准谁真的卡住，这次不自动接。"""
     backlog = [r["id"] for r in rows if r.get("decision") == "做" and r["stage"] in BACKLOG_STAGES]
     stuck = [r for r in rows if r["group"] == "push" and r["stage"] in RESUMABLE and r.get("decision") == "做" and not r.get("manual")]
-    resume, spent = [], []
+    resume, spent, shared = [], [], []
     for row in sorted(stuck, key=lambda r: (RESUMABLE.index(r["stage"]), r.get("decided") or "", r["id"])):  # 离交付近的先接
         tries = [day for day in row.get("resumed") or () if day > (row.get("progress") or "")]  # 有了新提交或常浩又说了一次，重新数
         row["resume_tries"] = len(tries)
@@ -860,11 +888,15 @@ def plan_run(rows, find_new=False, verified=True):
             spent.append(row["id"])
             row["next"] = "自动接了 %d 次（%s）都没有新提交，不再自动接。请常浩看任务单里的交接：回「推进 %s」再接，或「关闭 %s」" % (
                 len(tries), "、".join(tries), row["id"], row["id"])
+        elif any(other is not row and other["group"] != "closed" and set(other.get("issues") or ()) & set(row.get("issues") or ()) for other in rows):
+            twin = next(other["id"] for other in rows if other is not row and other["group"] != "closed" and set(other.get("issues") or ()) & set(row.get("issues") or ()))
+            shared.append(row["id"])  # 两条记了同一个任务单号：认不准分支是谁的
+            row["next"] = "任务单号和 %s 记重了，认不准是哪一条的，这次不自动接：请常浩看一眼 decisions.md，改对了再接" % twin
         elif len(resume) < RESUME_MAX and verified:
             resume.append(row["id"])
     return {"backlog": backlog, "hold": len(backlog) >= BACKLOG_HOLD and not find_new, "resume": resume, "resume_spent": spent,
-            "resume_manual": [r["id"] for r in rows if r.get("manual")],
-            "resume_off": None if verified or not stuck else "开着的任务单、合并请求或本机仓库没读到，认不准谁真的卡住，这次不自动接"}
+            "resume_manual": [r["id"] for r in rows if r.get("manual")], "resume_shared": shared,
+            "resume_off": None if verified or not stuck else "%s，认不准谁真的卡住，这次不自动接" % why}
 
 
 def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=DEFAULT_USAGE, scan_dir=None, find_new=False):
@@ -896,7 +928,9 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
                     item["skill"] = lead.group(1)
             item["usage"] = usage.since(item["skill"], item["shipped"], today) if item["skill"] else None
         rows.append(item)
-    plan = plan_run(rows, find_new, verified=facts is not None and open_issues is not None and open_prs is not None)
+    readable = facts is not None and open_issues is not None and open_prs is not None
+    plan = plan_run(rows, find_new, verified=readable and not unparsed,
+                    why="开着的任务单、合并请求或本机仓库没读到" if not readable else "decisions.md 第 %s 行认不出来（可能是手写的决定）" % "、".join(str(n) for n in unparsed))
     return dict(plan, schema=SCHEMA_VERSION, today=today, base=str(base), repo=str(repo), main=facts["main"] if facts else None,
                 gaps=gaps, decisions_unparsed_lines=unparsed, items=rows,
                 push=[r["id"] for r in rows if r["group"] == "push"], due=[r["id"] for r in rows if r["group"] == "due"])
@@ -935,10 +969,12 @@ def render_ledger(ledger):
     lines += ["## 这次接着做的（%d 条，提案写完后照 SKILL.md 第 7 节做）" % len(ledger["resume"]), ""]
     lines += ["- %s %s：%s。任务单 %s%s%s" % (
         key, name(by_id[key]), by_id[key]["stage"], "、".join("#" + n for n in by_id[key]["issues"]) or "没登记",
-        "；分支 %s" % by_id[key]["branch"] if by_id[key].get("branch") else "",
+        "；分支 %s%s" % (by_id[key]["branch"], "（worktree：%s）" % by_id[key]["worktree"] if by_id[key].get("worktree") else "") if by_id[key].get("branch") else "",
         "；之前自动接过 %d 次" % by_id[key]["resume_tries"] if by_id[key].get("resume_tries") else "") for key in ledger["resume"]] or ["无。"]
     if ledger["resume_spent"]:
         lines.append("- 不再自动接、要常浩看的：%s。" % "、".join(ledger["resume_spent"]))
+    if ledger["resume_shared"]:
+        lines.append("- 任务单号记重了、这次不接的：%s。" % "、".join(ledger["resume_shared"]))
     if ledger["resume_manual"]:
         lines.append("- 不自动开工、等常浩定边界的：%s。" % "、".join(ledger["resume_manual"]))
     if ledger["resume_off"]:
@@ -1032,7 +1068,7 @@ def cmd_decide(args):
     title = items[args.item]["title"] if args.item in items else ""
     follow = ["my-skills#%s" % n for n in args.issue or []] + ["PR #%s" % n for n in args.pr or []]
     follow += ["skill：%s" % args.skill] if args.skill else []
-    follow += [args.note.replace("|", "｜").replace("\n", " ")] if args.note else []
+    follow += [NOTE_MARK + args.note.replace("|", "｜").replace("\n", " ")] if args.note else []
     row = "| %s | %s 周 %s %s | %s | %s |\n" % (day, start, label, title.replace("|", "｜"), args.decision, "；".join(follow) or "—")
     path = base / "decisions.md"
     try:
@@ -1189,7 +1225,7 @@ def build_parser():
     ledger.add_argument("--base", default="~/skill-evolution", help="历次提案和 decisions.md 所在目录，默认 ~/skill-evolution")
     ledger.add_argument("--repo", help="my-skills 仓库目录，默认本脚本所在的仓库；只读，不 fetch")
     ledger.add_argument("--issues", help="gh issue list --state open --json number,title 存下来的文件")
-    ledger.add_argument("--prs", help="gh pr list --state open --json number,title 存下来的文件")
+    ledger.add_argument("--prs", help="gh pr list --state all --limit 300 --json number,title,state,headRefName,createdAt,mergedAt 存下来的文件")
     ledger.add_argument("--usage", help="Claude 的 skill 调用记录，默认 agent-kit 的 skill-usage.jsonl")
     ledger.add_argument("--today", help="按哪一天算，YYYY-MM-DD，默认今天")
     ledger.add_argument("--timezone", default="Asia/Shanghai")

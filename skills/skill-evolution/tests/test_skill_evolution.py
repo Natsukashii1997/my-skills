@@ -619,6 +619,52 @@ class LedgerCase(unittest.TestCase):
         self.assertIn("#15（2026-11-06）在 GitHub 上已合并", item["evidence"])
         self.assertEqual((book["resume"], book["backlog"], book["gaps"]), ([], [], []))
 
+    def test_numbers_in_notes_are_not_this_items_issue(self):
+        """备注和「接手」行里提到的 #号 是别的事：不能把别的条目的任务单、合并请求算到这一条头上。"""
+        base = self.copy_base()
+        run_cli(["decide", "2026-10-19/N1", "接手", "--note", "没接：等 #13 那条回量的结论", "--date", "2026-11-03", "--base", str(base)])
+        run_cli(["decide", "2026-10-19/N2", "观察", "--note", "先等 #11 做完", "--date", "2026-11-03", "--base", str(base)])
+        book, items = self.ledger(base=base)
+        self.assertEqual((items["2026-10-19/N1"]["stage"], items["2026-10-19/N1"]["issues"]), ("做了没交", ["11"]))
+        self.assertEqual(items["2026-10-19/N2"]["issues"], ["12"])
+        self.assertEqual((book["resume"], items["2026-10-19/N1"]["resume_tries"]), (["2026-10-19/N1"], 1))  # 接过 1 次，还剩 1 次
+
+    def test_two_items_sharing_an_issue_are_not_resumed(self):
+        root = make_fixture.build_ledger_case(make_fixture.build(self.tmp / "shared"), hold=True)
+        with (root / "base" / "decisions.md").open("a", encoding="utf-8") as handle:
+            handle.write("| 2026-11-03 | 2026-10-19 周 N2 竞品周扫 | 做 | 推进；先等 #11 做完 |\n")  # 手写的一行，没走 decide
+        book = se.build_ledger(root / "base", root / "repo", self.TODAY, root / "issues.json", root / "prs.json", root / "usage.jsonl")
+        self.assertEqual((book["resume"], sorted(book["resume_shared"])), ([], ["2026-10-19/N1", "2026-10-19/N2"]))
+        self.assertIn("任务单号记重了、这次不接的", se.render_ledger(book))
+
+    def test_unparsed_decision_row_stops_auto_resume(self):
+        base = self.copy_base()
+        with (base / "decisions.md").open("a", encoding="utf-8") as handle:
+            handle.write("| 2026-11-09 | N1 访谈纪要入库 | 关闭 | 常浩：不做了 |\n")  # 手写、没写窗口开始日：认不出是哪一条
+        book, items = self.ledger(base=base)
+        self.assertEqual((book["resume"], book["gaps"]), ([], ["ledger_decisions_unparsed"]))
+        self.assertIn("认不出来（可能是手写的决定），认不准谁真的卡住，这次不自动接", book["resume_off"])
+
+    def test_branch_found_by_commit_subject_and_started_branch(self):
+        """分支名没带任务单号的，靠提交标题里的（#号）认；开了分支还没提交的，写出分支和 worktree，不当成没人动。"""
+        repo = self.tmp / "repo-renamed"
+        shutil.copytree(self.root / "repo", repo)
+        subprocess.run(["git", "-C", str(repo), "branch", "-q", "-m", "claude/11-interview-intake", "claude/interview-intake"], check=True)
+        book = se.build_ledger(self.root / "base", repo, self.TODAY, self.root / "issues.json", self.root / "prs.json", self.root / "usage.jsonl")
+        item = dict((i["id"], i) for i in book["items"])["2026-10-19/N1"]
+        self.assertEqual((item["stage"], item["branch"]), ("做了没交", "claude/interview-intake"))
+        fresh = self.tmp / "repo-fresh"
+        shutil.copytree(self.root / "repo", fresh)
+        subprocess.run(["git", "-C", str(fresh), "branch", "-q", "-f", "claude/11-interview-intake", "main"], check=True)
+        tree = self.tmp / "tree-11"
+        subprocess.run(["git", "-C", str(fresh), "worktree", "add", "-q", str(tree), "claude/11-interview-intake"], check=True)
+        book = se.build_ledger(self.root / "base", fresh, self.TODAY, self.root / "issues.json", self.root / "prs.json", self.root / "usage.jsonl")
+        item = dict((i["id"], i) for i in book["items"])["2026-10-19/N1"]
+        self.assertEqual((item["stage"], item["branch"]), ("已批未动", "claude/11-interview-intake"))
+        self.assertIn("开了但还没有提交", item["evidence"])
+        self.assertTrue(item["worktree"].endswith("tree-11"))
+        self.assertIn("（worktree：", se.render_ledger(book))
+
     def test_rebase_is_not_progress(self):
         """接手后只变基、没有新提交：提交时间变了，作者时间没变，照样算一次没进展。"""
         base, repo = self.copy_base(), self.tmp / "repo-rebased"
@@ -849,7 +895,7 @@ class LedgerCase(unittest.TestCase):
         self.assertEqual(run_cli(["decide", "N1", "做", "--base", str(base)])[0], 2)
         code, stdout, _ = run_cli(["decide", "2026-10-19/N1", "做", "--issue", "11", "--skill", "intake", "--note", "先做这条", "--date", "2026-10-26", "--base", str(base)])
         self.assertEqual(code, 0)
-        self.assertIn("| 2026-10-26 | 2026-10-19 周 N1 访谈纪要入库 | 做 | my-skills#11；skill：intake；先做这条 |", stdout)
+        self.assertIn("| 2026-10-26 | 2026-10-19 周 N1 访谈纪要入库 | 做 | my-skills#11；skill：intake；备注：先做这条 |", stdout)
         run_cli(["decide", "2026-10-19/N2", "关闭", "--base", str(base), "--date", "2026-11-01"])
         self.assertEqual(os.stat(str(base / "decisions.md")).st_mode & 0o777, 0o600)
         _, items = self.ledger(base=base)
