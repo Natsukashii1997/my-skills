@@ -568,11 +568,18 @@ def _block(text, head):
 
 
 def window_zone(folder, default):
-    """这一期复盘用的时区。清单读得到、只是没记时区的按默认；清单没有、读不了或不是清单的样子，返回 None：认不出这一期是哪个时区跑的。"""
+    """这一期复盘用的时区。清单要对得上这个目录：window 里的起止日和目录名一致；时区那一栏没写的按默认，写了的要是认得的时区。
+    清单没有、读不了、对不上，或时区写成空的、不认得的，返回 None：认不出这一期是哪个时区跑的。"""
+    named = OUT_DIR.match(Path(folder).name)
     try:
         window = json.loads((Path(folder) / "sessions.json").read_text(encoding="utf-8"))["window"]
-        return str(window.get("timezone") or default) if isinstance(window, dict) else None
-    except (OSError, ValueError, KeyError, TypeError):
+        if not named or not isinstance(window, dict) or (window["start"], window["end_exclusive"]) != named.group(1, 2):
+            return None
+        if "timezone" not in window:
+            return default
+        ZoneInfo(window["timezone"])  # 空的、不是字符串的、不认得的都在这里报错
+        return window["timezone"]
+    except (OSError, ValueError, KeyError, TypeError, ZoneInfoNotFoundError):
         return None
 
 

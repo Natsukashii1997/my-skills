@@ -805,8 +805,34 @@ class LedgerCase(unittest.TestCase):
             self.assertEqual((ledger["unanswered"], ledger["hold"], ledger["resume"]), (["2026-10-19/E1", "2026-10-19/N1"], True, []), name)
             self.assertIn("ledger_window_unknown", ledger["gaps"], name)
             self.assertIn("2026-10-19_2026-10-26 的 sessions.json 没有或读不了", se.render_ledger(ledger), name)
+        def window(**fields):  # 清单是 JSON、有 window，但 window 不是这一期完整的样子
+            return lambda f: f.write_text(json.dumps({"window": fields, "usage": []}), encoding="utf-8")
+        dates = {"start": "2026-10-19", "end_exclusive": "2026-10-26"}
+        broken = {"window 是空的": window(), "缺结束日": window(start="2026-10-19"), "缺开始日": window(end_exclusive="2026-10-26"),
+                  "起止日和目录名对不上": window(start="2026-10-12", end_exclusive="2026-10-19"), "日期不是日期": window(start="x", end_exclusive="y"),
+                  "时区写成 null": window(timezone=None, **dates), "时区是空的": window(timezone="", **dates),
+                  "时区不认得": window(timezone="Mars/Olympus", **dates), "时区不是字符串": window(timezone=8, **dates)}
+        for name, damage in broken.items():
+            ledger = book(damage)
+            self.assertEqual((ledger["unanswered"], ledger["hold"], ledger["resume"]), (["2026-10-19/E1", "2026-10-19/N1"], True, []), name)
+            self.assertIn("ledger_window_unknown", ledger["gaps"], name)
         fine = book(lambda f: f.write_text(json.dumps({"window": {"start": "2026-10-19", "end_exclusive": "2026-10-26"}, "usage": []}), encoding="utf-8"))
         self.assertEqual((fine["unanswered"], fine["hold"], fine["gaps"]), ([], False, []))  # 清单读得到、只是没记时区：按默认的北京时间，算同一个窗口
+
+    def test_incomplete_scan_of_this_run_exempts_nothing(self):
+        """这次输出目录自己的清单不完整：认不出这次是哪个窗口，历史提案一条都不豁免。"""
+        for name, fields in (("空的", {}), ("缺结束日", {"start": "2026-10-19", "timezone": "Asia/Shanghai"}),
+                             ("时区是空的", {"start": "2026-10-19", "end_exclusive": "2026-10-26", "timezone": ""}),
+                             ("起止日对不上", {"start": "2026-10-26", "end_exclusive": "2026-11-02", "timezone": "Asia/Shanghai"})):
+            base = self.tmp / ("now-%d" % len(list(self.tmp.iterdir())))
+            self.add_scan(base / "2026-10-19_2026-10-26")
+            (base / "2026-10-19_2026-10-26" / "提案.md").write_text(GOOD, encoding="utf-8")
+            out = base / "2026-10-19_2026-10-26-2"
+            out.mkdir()
+            (out / "sessions.json").write_text(json.dumps({"window": fields, "usage": []}), encoding="utf-8")
+            ledger = se.build_ledger(base, self.root / "repo", "2026-11-17", self.root / "issues.json", self.root / "prs.json",
+                                     self.root / "usage.jsonl", scan_dir=out)
+            self.assertEqual((ledger["unanswered"], ledger["hold"]), (["2026-10-19/E1", "2026-10-19/N1"], True), name)
 
     def test_mixed_scan_timezones_count_as_a_gap(self):
         """各期清单时区不一致时，按日期看是接上的，实际中间可能有空档：报成缺口，check 不让判「见效」「没机会」。"""
