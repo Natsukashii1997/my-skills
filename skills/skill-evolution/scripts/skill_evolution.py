@@ -550,6 +550,9 @@ REVIEW_AFTER, REVIEW_AGAIN_IDLE, REVIEW_AGAIN_NODATA, IDLE_STRIKES = 14, 28, 14,
 # 同一条连接 RESUME_TRIES 次没有新进展就不再自动接。
 BACKLOG_HOLD, RESUME_MAX, RESUME_TRIES = 2, 2, 2
 RESUMABLE = ("做了没交", "已批未动")
+BACKLOG_STAGES = RESUMABLE + ("待合并",)  # 算「已批没上线」的：状态没核对的、没登记任务单号的认不准，不算
+UNNUMBERED = "已批，没登记任务单"
+FOLLOW_UP_STAGES = ("上线后没触发", "上线后被纠正", "两次没机会")  # 不找新候选的这期，只收接续这几站或这期回量的
 RESUME_MARK = "这次接着做"
 LEDGER_GAPS = ("ledger_decisions_unparsed", "ledger_issues_missing", "ledger_prs_missing", "ledger_repo_unreadable", "ledger_usage_missing")
 
@@ -739,9 +742,10 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
         return dict(more, stage=stage, group=group, evidence=evidence, next=then)
 
     links = "、".join(["#" + n for n in item["issues"]] + ["PR #" + n for n in item["prs"]]) or "没有登记任务单或合并请求"
-    if item["id"] in successors:
-        return at("已并入 " + successors[item["id"]], "closed", "后来的提案接续了它", "看 " + successors[item["id"]])
     decision = item["decision"]
+    merged = merged_commit(facts, item) if facts is not None and decision not in (None, "不做", "关闭") else None
+    if item["id"] in successors and not (decision == "做" and not merged):  # 批过「做」还没上线的，不因为被接续就关账
+        return at("已并入 " + successors[item["id"]], "closed", "后来的提案接续了它", "看 " + successors[item["id"]])
     if decision is None:
         waited = _days(today, item["proposed"])
         if waited >= EXPIRE_UNDECIDED:
@@ -750,7 +754,6 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
         return at("待批", group, "提出 %d 天，推荐「%s」" % (waited, item["advice"] or "—"), "常浩回一句：做、观察或不做")
     if decision in ("不做", "关闭"):
         return at("已关闭（%s）" % decision, "closed", "%s 定的" % item["decided"], "无")
-    merged = merged_commit(facts, item) if facts is not None else None
     if decision == "观察" and not merged:
         waited = _days(today, item["decided"])
         if waited >= WATCH_LIMIT:
@@ -793,6 +796,14 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
         mine = [n for n in sorted(open_prs) if n in item["prs"] or any(re.search(r"#%s(?!\d)" % i, open_prs[n]) for i in item["issues"])]
         if mine:
             return at("待合并", "going", "合并请求 %s 开着" % "、".join("#" + n for n in mine), "开它的会话照工程流程交合并")
+    waited = _days(today, item["decided"])
+    if not item["issues"] and not item["prs"]:
+        return at(UNNUMBERED, "push", "批了 %d 天，决定里没记任务单号和合并请求号，总账认不出它做没做" % waited,
+                  "补记一行：decide %s 做 --issue <号>；已经上线的把合并请求号也记上（--pr <号>）" % item["id"])
+    closed = [n for n in item["issues"] if open_issues is not None and n not in open_issues]
+    if closed:  # 先于分支判：合并发生在 GitHub 上、本机主干没拉时，本机分支还在，不能当成「做了没交」再接一遍
+        return at("已批，状态未核对", "push", "任务单 %s 不在开着的列表里，但本机主干上没找到对应的合并提交（本机主干可能旧了）" % "、".join("#" + n for n in closed),
+                  "到 my-skills 主目录拉一次主干再跑 ledger；拉了还是这样的，任务单是没做完就关的，请常浩回「关闭 %s」或重开任务单" % item["id"])
     branch = unmerged_branch(facts, item)
     if branch:
         idle_days = _days(today, branch[1])
@@ -800,19 +811,15 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
                   "分支 %s 比主干多 %d 个提交，最后一次提交 %s（%d 天前），没有开着的合并请求" % (branch[0], branch[2], branch[1][:10], idle_days),
                   "接着做完：先看任务单 %s 里的交接，变基到最新主干、跑测试和准入、开合并请求" % ("、".join("#" + n for n in item["issues"]) or "（没登记）"),
                   branch=branch[0], progress=max(branch[1][:10], item["decided"]))
-    waited = _days(today, item["decided"])
-    closed = [n for n in item["issues"] if open_issues is not None and n not in open_issues]
-    if closed:
-        return at("已批，状态未核对", "push", "任务单 %s 不在开着的列表里，但本机主干上没找到对应的合并提交（本机主干可能旧了）" % "、".join("#" + n for n in closed),
-                  "到 my-skills 主目录拉一次主干再跑 ledger")
     return at("已批未动", "push" if waited >= STALL_UNSTARTED else "going",
               "批了 %d 天（%s），没有分支也没有合并请求" % (waited, links), "照 references/after-approval.md 第 2 节开工", progress=item["decided"])
 
 
-def plan_run(rows, find_new=False):
+def plan_run(rows, find_new=False, verified=True):
     """这次运行怎么排。已批没上线的满 BACKLOG_HOLD 条，这期不找新候选（find_new：用户明说照常找）；
-    卡住的已批条目里挑最多 RESUME_MAX 条这次接着做，接过 RESUME_TRIES 次还没有新进展的不再自动接。"""
-    backlog = [r["id"] for r in rows if r.get("decision") == "做" and not r.get("shipped") and r["group"] != "closed"]
+    卡住的已批条目里挑最多 RESUME_MAX 条这次接着做，接过 RESUME_TRIES 次还没有新进展的不再自动接。
+    verified：开着的任务单、合并请求和本机仓库都读到了；缺一样就认不准谁真的卡住，这次不自动接。"""
+    backlog = [r["id"] for r in rows if r.get("decision") == "做" and r["stage"] in BACKLOG_STAGES]
     stuck = [r for r in rows if r["group"] == "push" and r["stage"] in RESUMABLE and r.get("decision") == "做"]
     resume, spent = [], []
     for row in sorted(stuck, key=lambda r: (RESUMABLE.index(r["stage"]), r.get("decided") or "", r["id"])):  # 离交付近的先接
@@ -822,9 +829,10 @@ def plan_run(rows, find_new=False):
             spent.append(row["id"])
             row["next"] = "自动接了 %d 次（%s）都没有新提交，不再自动接。请常浩看任务单里的交接：回「推进 %s」再接，或「关闭 %s」" % (
                 len(tries), "、".join(tries), row["id"], row["id"])
-        elif len(resume) < RESUME_MAX:
+        elif len(resume) < RESUME_MAX and verified:
             resume.append(row["id"])
-    return {"backlog": backlog, "hold": len(backlog) >= BACKLOG_HOLD and not find_new, "resume": resume, "resume_spent": spent}
+    return {"backlog": backlog, "hold": len(backlog) >= BACKLOG_HOLD and not find_new, "resume": resume, "resume_spent": spent,
+            "resume_off": None if verified or not stuck else "开着的任务单、合并请求或本机仓库没读到，认不准谁真的卡住，这次不自动接"}
 
 
 def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=DEFAULT_USAGE, scan_dir=None, find_new=False):
@@ -856,7 +864,7 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
                     item["skill"] = lead.group(1)
             item["usage"] = usage.since(item["skill"], item["shipped"], today) if item["skill"] else None
         rows.append(item)
-    plan = plan_run(rows, find_new)
+    plan = plan_run(rows, find_new, verified=facts is not None and open_issues is not None and open_prs is not None)
     return dict(plan, schema=SCHEMA_VERSION, today=today, base=str(base), repo=str(repo), main=facts["main"] if facts else None,
                 gaps=gaps, decisions_unparsed_lines=unparsed, items=rows,
                 push=[r["id"] for r in rows if r["group"] == "push"], due=[r["id"] for r in rows if r["group"] == "due"])
@@ -899,6 +907,8 @@ def render_ledger(ledger):
         "；之前自动接过 %d 次" % by_id[key]["resume_tries"] if by_id[key].get("resume_tries") else "") for key in ledger["resume"]] or ["无。"]
     if ledger["resume_spent"]:
         lines.append("- 不再自动接、要常浩看的：%s。" % "、".join(ledger["resume_spent"]))
+    if ledger["resume_off"]:
+        lines.append("- %s。" % ledger["resume_off"])
     lines += ["", "## 先推进的（%d 条，逐条写进提案第一节）" % len(pick("push")), ""]
     if pick("push"):
         lines += ["| 编号 | 名称 | 在哪一站 | 证据 | 下一步 |", "|---|---|---|---|---|"]
@@ -978,6 +988,12 @@ def cmd_decide(args):
     except (ValueError, ZoneInfoNotFoundError) as error:
         sys.stderr.write("参数错误：%s\n" % error)
         return 2
+    if args.decision == RESUME_WORD:
+        decided = dict((key, dict(value)) for key, value in items.items())
+        read_decisions(base / "decisions.md", decided)
+        if (decided.get(args.item) or {}).get("decision") != "做":
+            sys.stderr.write("%s 在 %s 里没有批过「做」，不能接手。只接常浩批过的；--base 要和这次 ledger 用的是同一个。\n" % (args.item, short_home(base / "decisions.md")))
+            return 2
     start, label = args.item.split("/")
     title = items[args.item]["title"] if args.item in items else ""
     follow = ["my-skills#%s" % n for n in args.issue or []] + ["PR #%s" % n for n in args.pr or []]
@@ -1029,9 +1045,12 @@ def check_ledger(text, ledger):
         for head in ITEM_HEAD.finditer(text):
             label, following = head.group(1) + head.group(2), ANY_HEAD.search(text, head.end())
             block = text[head.end(): following.start() if following else len(text)]
-            if head.group(1) == "N" or not ITEM_REF.search(field_value(block, "接续") or ""):
-                problems.append("第 %d 行 %s：已批没上线的有 %d 条，这期不找新候选（见 ledger.md 开头），只留接续总账某一条的 E、R（带「接续」一行）；"
-                                "其余的删掉，第二、三节写「无」并说明原因。" % (text.count("\n", 0, head.start()) + 1, label, len(ledger.get("backlog") or ())))
+            target = ITEM_REF.search(field_value(block, "接续") or "")
+            allowed = set(ledger.get("due") or ()) | set(key for key, row in rows.items() if row.get("stage") in FOLLOW_UP_STAGES)
+            if head.group(1) == "N" or not target or "%s/%s" % target.groups() not in allowed:
+                problems.append("第 %d 行 %s：已批没上线的有 %d 条，这期不找新候选（见 ledger.md 开头），只留接续回量结果的 E、R："
+                                "「接续」一行要指向这期该回量的，或总账里「%s」的那几条。其余的删掉，第二、三节写「无」并说明原因。" % (
+                                    text.count("\n", 0, head.start()) + 1, label, len(ledger.get("backlog") or ()), "」「".join(FOLLOW_UP_STAGES)))
     judged = dict((found.group(1), found.group(2)) for found in VERDICT_LINE.finditer(fourth))
     for key in ledger.get("due") or ():
         if key not in judged:

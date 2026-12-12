@@ -454,13 +454,18 @@ class CheckCase(unittest.TestCase):
         self.assertEqual(se.check_proposal(text.replace("停了 13 天。", "停了 13 天。这次接着做。"), self.IDS, (), ledger), [])
 
     def test_hold_keeps_only_follow_ups(self):
-        """已批没上线的满 2 条：新候选和不接续总账的改进都不收，接续总账的照收。"""
-        ledger = {"push": [], "due": [], "hold": True, "backlog": ["2026-10-19/N1", "2026-10-19/N2"], "items": []}
+        """已批没上线的满 2 条：新候选和不接续回量结果的改进都不收，接续回量结果的照收。"""
+        ledger = {"push": [], "due": [], "hold": True, "backlog": ["2026-10-19/N1", "2026-10-19/N2"],
+                  "items": [{"id": "2026-10-19/N1", "stage": "做了没交"}, {"id": "2026-10-19/E1", "stage": "上线后没触发"}]}
         problems = se.check_proposal(GOOD, self.IDS, (), ledger)
         self.assertEqual(sum("这期不找新候选" in p for p in problems), 2)  # GOOD 里的 N1 和 E1
         only_follow_up = GOOD[:GOOD.index("### N1")] + "无（已批没上线 2 条，这期不找新候选）。\n\n" + GOOD[GOOD.index("## 三、"):]
         only_follow_up = only_follow_up.replace("- **改法**：description 加「美化一下」。\n", "- **改法**：description 加「美化一下」。\n- **接续**：2026-10-19/E1\n")
         self.assertEqual(se.check_proposal(only_follow_up, self.IDS, (), ledger), [])
+        due = dict(ledger, due=["2026-10-19/E1"], items=ledger["items"][:1])  # 这期刚回量的也能接续
+        self.assertTrue(all("这期不找新候选" not in p for p in se.check_proposal(only_follow_up, self.IDS, (), due)))
+        wrong = only_follow_up.replace("- **接续**：2026-10-19/E1", "- **接续**：2026-10-19/N1")  # 随手接续一条批过没上线的：不收
+        self.assertTrue(any("「接续」一行要指向这期该回量的" in p for p in se.check_proposal(wrong, self.IDS, (), ledger)))
         self.assertEqual(se.check_proposal(GOOD, self.IDS, (), dict(ledger, hold=False)), [])
 
     def test_recommending_do_needs_effect_criterion(self):
@@ -734,6 +739,47 @@ class LedgerCase(unittest.TestCase):
         book, items = self.ledger(base=base)
         self.assertEqual((book["resume"], items["2026-10-19/N1"]["resume_tries"]), (["2026-10-19/N1"], 0))
 
+    def test_closed_issue_with_a_local_branch_is_not_resumed(self):
+        """合并发生在 GitHub 上、本机主干没拉：任务单已关，本机分支还在。不能当成做了没交再接一遍。"""
+        issues = self.tmp / "issues-closed.json"
+        issues.write_text(json.dumps([{"number": 12, "title": "候选：rival-scan"}]))
+        book, items = self.ledger(issues=issues)
+        self.assertEqual(items["2026-10-19/N1"]["stage"], "已批，状态未核对")
+        self.assertEqual((book["resume"], book["backlog"]), ([], []))
+
+    def test_approved_without_a_recorded_issue_is_not_resumed(self):
+        """批的时候没记号：总账认不出它上没上线，不自动接、不占名额，请补号。"""
+        base = self.copy_base()
+        text = (base / "decisions.md").read_text(encoding="utf-8").replace("my-skills#13；PR #14", "—")
+        (base / "decisions.md").write_text(text, encoding="utf-8")
+        book, items = self.ledger(base=base)
+        self.assertEqual((items["2026-10-19/E1"]["stage"], items["2026-10-19/E1"]["group"]), ("已批，没登记任务单", "push"))
+        self.assertIn("decide 2026-10-19/E1 做 --issue", items["2026-10-19/E1"]["next"])
+        self.assertEqual((book["resume"], book["backlog"], book["hold"]), (["2026-10-19/N1"], ["2026-10-19/N1"], False))
+
+    def test_no_resume_when_inputs_are_missing(self):
+        book, items = self.ledger(issues=None, prs=None)
+        self.assertEqual(items["2026-10-19/N1"]["stage"], "做了没交")
+        self.assertEqual(book["resume"], [])
+        self.assertIn("这次不自动接", book["resume_off"])
+        self.assertIn("这次不自动接", se.render_ledger(book))
+        self.assertIsNone(self.ledger()[0]["resume_off"])
+
+    def test_follow_up_does_not_close_an_approved_unshipped_item(self):
+        base = self.copy_base()
+        follow = GOOD.replace("- **改法**：description 加「美化一下」。\n", "- **改法**：description 加「美化一下」。\n- **接续**：2026-10-19/N1\n")
+        self.add_proposal(base, "2026-11-02", "2026-11-09", follow)
+        book, items = self.ledger(base=base)
+        self.assertEqual(items["2026-10-19/N1"]["stage"], "做了没交")  # 还在总账上，照样接着做
+        self.assertEqual(book["resume"], ["2026-10-19/N1"])
+
+    def test_resume_word_only_for_approved_items(self):
+        base = self.copy_base()
+        code, _, stderr = run_cli(["decide", "2026-10-19/N2", "接手", "--base", str(base)])  # N2 批的是「观察」
+        self.assertEqual(code, 2)
+        self.assertIn("没有批过「做」，不能接手", stderr)
+        self.assertNotIn("接手", (base / "decisions.md").read_text(encoding="utf-8"))
+
     def test_plan_picks_at_most_two_and_skips_what_is_moving(self):
         def row(key, stage, group, decided, **more):
             return dict(more, id=key, stage=stage, group=group, decision="做", decided=decided, progress=decided)
@@ -744,6 +790,7 @@ class LedgerCase(unittest.TestCase):
         plan = se.plan_run(rows)
         self.assertEqual(plan["resume"], ["2026-10-12/N2", "2026-10-12/E1"])  # 写完没交的先接，其中批得早的在前；刚批的、开着合并请求的不接
         self.assertEqual(len(plan["backlog"]), 5)  # 上线了的和只是观察的不算
+        self.assertEqual(se.plan_run(rows, verified=False)["resume"], [])
         self.assertTrue(plan["hold"])
         self.assertFalse(se.plan_run(rows[:1])["hold"])
 
