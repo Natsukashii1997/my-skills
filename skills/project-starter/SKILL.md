@@ -2,7 +2,7 @@
 name: project-starter
 description: 「项目起步」：给新项目、或还没有 AGENTS.md / LESSONS 的项目铺 Claude 与 Codex 接力用的两层骨架：协作规矩（AGENTS 入口与导航表、LESSONS 与三级升级、交接模板与格式测试、防伪造五条、提交和推送前钩子（转发到 agent-kit 共用实现，差异写 scripts/hooks.json）、已定内容登记表、网页基线截图对比、GitHub CI（合并执行器的合并条件））和 Matt Pocock 开发流程（GitHub Issues 看板、分流标签、领域文档约定、AGENTS 里的 Agent skills 一节）。仅在用户要求给项目铺协作骨架、或显式调用 project-starter 时使用；先列计划等确认，不覆盖已有文件。
 metadata:
-  version: "0.8.0"
+  version: "0.9.0"
   governance:
     network: required
     external-writes: required
@@ -40,7 +40,7 @@ metadata:
    - `AGENTS.md`：`{{项目名}}`、`{{一句话说明}}`（这是什么、给谁用）、`{{需求文件}}`、`{{证据目录}}`。没有需求文件时，把引用它的那句和那一行改成「暂无需求文件」。
    - `docs/agents/issue-tracker.md`：`{{GitHub仓库}}`。
    - `CURRENT.md`：`{{日期}}`、`{{阶段}}`、`{{下一步}}`、`{{执行方}}`（Claude / Codex）、`{{提交状态}}`、`{{开工时刻}}`、`{{测试结果}}`、`{{检查输出}}`、`{{遗留}}`。
-6. 按项目实际改 `AGENTS.md`：「结构」列出项目里已有的目录和文件；「运行」加项目自己的命令；「规则」不适用的条删掉。`scripts/hooks.json` 只写和 agent-kit 默认值不同的地方（写法和默认值见 agent-kit `git-hooks/config.mjs`）：源码目录不是默认的 `src`、`server` 时，在 `checkRules` 里加 `scan` 指向项目源码目录；项目已有依赖要列进 `checkRules.allowedDeps`，并在交接里写明。共用规则检查各条的范围不一样（见 `config.mjs` 开头的写法说明）：常规源码规则扫 `scan` 目录里 `exts` 列的扩展名（默认 JS / TS、Vue、Svelte）；`set -u` 那条扫 `scanSh` 目录里的 `.sh`；「只做电脑版」在 `exts` 之外还扫样式和模板（`.css`、`.scss`、`.less`、`.html` 等）；依赖白名单查 `package.json`。别的技术栈（如 Python）的源码没有对应的检查：不靠改 `scan` 假装能查，在交接里写明，要查的写进项目自己的测试。
+6. 按项目实际改 `AGENTS.md`：「运行」加项目自己的命令；「规则」不适用的条删掉。`scripts/hooks.json` 只写和 agent-kit 默认值不同的地方（写法和默认值见 agent-kit `git-hooks/config.mjs`）：源码目录不是默认的 `src`、`server` 时，在 `checkRules` 里加 `scan` 指向项目源码目录；项目已有依赖要列进 `checkRules.allowedDeps`，并在交接里写明。共用规则检查各条的范围不一样（见 `config.mjs` 开头的写法说明）：常规源码规则扫 `scan` 目录里 `exts` 列的扩展名（默认 JS / TS、Vue、Svelte）；`set -u` 那条扫 `scanSh` 目录里的 `.sh`；「只做电脑版」在 `exts` 之外还扫样式和模板（`.css`、`.scss`、`.less`、`.html` 等）；依赖白名单查 `package.json`。别的技术栈（如 Python）的源码没有对应的检查：不靠改 `scan` 假装能查，在交接里写明，要查的写进项目自己的测试。
    - 网页项目：基线截图要用 `@playwright/test`（已在 `allowedDeps` 里）。装依赖、建 `docs/design/pages.json`（格式见 `scripts/ui-baseline.mjs` 开头）列进第 3 步的计划，用户同意再装；第一次拍基线等用户验收界面的那一轮再拍，并登记进 `docs/DECIDED.md`。
    - 不是网页项目：删掉 `scripts/ui-baseline.mjs`、`scripts/ui-baseline.spec.mjs`、`tests/ui-baseline.test.mjs`，`scripts/hooks.json` 白名单里的 `@playwright/test` 和 AGENTS.md 里提到它们的几处一起删；`docs/DECIDED.md` 照样留着（文案、交互、数据格式也会定）。给用户的计划里要逐项写出这三处：删哪三个文件、从 `scripts/hooks.json` 的 `checkRules.allowedDeps` 删 `@playwright/test`、删 AGENTS.md 里的哪几处引用，不用「相关的地方一并删掉」这类概括代替。
 7. 跑 `node --test tests/*.test.mjs` 和共用规则检查（在项目根目录，用 AGENTS「运行」里那条先查装好没有的命令，本机没装时它打印「跳过共用规则检查（未运行，不代表通过）」），把原样结果填进 `CURRENT.md` 顶部那一节，再跑一次测试；规则检查没跑的，`{{检查输出}}` 填「未运行：本机没装 agent-kit 共用钩子（用户没同意装机）」。本机还没装 agent-kit 共用钩子时不自己顺手装：agent-kit 的 `node tools/install.mjs --apply` 除了钩子，还会改 `~/.claude/settings.json`、`~/.codex/hooks.json`、`~/.codex/rules/agent-kit.rules` 这些全局配置。用户在第 3 步单独同意了，才在 agent-kit 主目录 main 上跑；没同意就跳过规则检查和第 7b 步，写进交接。
