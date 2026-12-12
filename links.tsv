@@ -50,3 +50,5 @@ correct	~/.claude/skills
 correct	~/.agents/skills
 report-page	~/.claude/skills
 report-page	~/.agents/skills
+blast-radius	~/.claude/skills
+blast-radius	~/.agents/skills
