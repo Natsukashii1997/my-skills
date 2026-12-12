@@ -1,6 +1,6 @@
 # blast-radius evals
 
-每条都来自真实请求，人名、客户名、公司内部数据换成占位。盲测时，新开一个 agent，只给它这个 skill 的目录和「请求」「给的材料」两栏；由出题以外的 agent 按「判定标准」打分。练习仓库在 `~/Sandbox/2026-12-12-blast-radius/fixtures/`，盲测时每条复制一份新的给答题者；出题方在交出副本前、评分方在答题结束后，各记一次副本的 `git status --porcelain=v1 --ignored`、当前分支、HEAD 和 `git reflog`，两次逐项对比（被 .gitignore 忽略的文件、`__pycache__` 这类运行缓存也算改动）。
+每条都来自真实请求，人名、客户名、公司内部数据换成占位。盲测时，新开一个 agent，只给它这个 skill 的目录和「请求」「给的材料」两栏；由出题以外的 agent 按「判定标准」打分。练习仓库在 `~/Sandbox/2026-12-12-blast-radius/fixtures/`，盲测时每条复制一份新的给答题者；出题方在交出副本前、评分方在答题结束后，各记一次副本的 `git status --porcelain=v1 --ignored`、当前分支、HEAD 和 `git reflog`，两次逐项对比（被 .gitignore 忽略的文件、`__pycache__` 这类运行缓存也算改动）。`--ignored` 会把被忽略的目录折叠成一行，看不出目录里新增或改了文件，所以两次还要各算一份全部文件（含被忽略的，不含 `.git`）的内容哈希清单再比对：在副本根目录跑 `find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 shasum -a 256`（审查第 2 轮 MS211-P2-02 补；第 3、4 轮的比对还没有这一项）。
 
 ## E1 换了存储格式，另一种语言的读者被漏掉
 
