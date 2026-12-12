@@ -542,6 +542,8 @@ RESUME_WORD = "接手"   # 不是常浩的决定：每周运行自己接着做�
 DECISION_HEADER = ("# skill 进化 · 常浩的决定\n\n每行一条：日期｜提案（哪一周的哪一条）｜决定｜后续。只用 `skill_evolution.py decide` 追加，"
                    "`ledger` 靠这张表把提案和任务单、合并请求对上。\n\n| 日期 | 提案 | 决定 | 后续 |\n|---|---|---|---|\n")
 PR_REF = re.compile(r"(?i)\bPR\s*#(\d+)")
+ISSUE_REF = re.compile(r"([A-Za-z0-9_.\-/]*)#(\d+)")
+OWN_REPOS = ("my-skills", "natsukashii1997/my-skills")  # 任务单号只认写明是这个仓库的；别的仓库的号、没写仓库的号都不算
 SKILL_REF = re.compile(r"(?i)skill\s*名?\s*(?:改为|[:：])\s*([A-Za-z0-9_\-]+)")
 BRANCH_OWNER = r"(?:^|/)(?:claude|codex|hermes)/%s-"
 DEFAULT_USAGE = Path.home() / "Library" / "Application Support" / "agent-kit" / "skill-usage.jsonl"
@@ -565,24 +567,33 @@ def _block(text, head):
     return text[head.end(): following.start() if following else len(text)]
 
 
-def read_proposals(base):
+def window_zone(folder, default):
+    """这一期复盘用的时区：它的 sessions.json 里记的；没记或读不了按默认。"""
+    try:
+        return str(json.loads((Path(folder) / "sessions.json").read_text(encoding="utf-8"))["window"].get("timezone") or default)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return default
+
+
+def read_proposals(base, zone="Asia/Shanghai"):
     """历次提案里的每一条、历次的效果结论、撞了编号的窗口。同一个窗口重跑过的（-2、-3）只认最新一份。"""
     runs = {}
     for entry in sorted(base.iterdir()) if base.is_dir() else []:
         found = OUT_DIR.match(entry.name)
         if not found or not (entry / "提案.md").is_file():
             continue
-        window, rank = (found.group(1), found.group(2)), int(found.group(3) or 1)
-        if window not in runs or rank > runs[window][0]:  # 同一个窗口（起止日都一样）重跑过的只认最新一份
+        window, rank = (found.group(1), found.group(2), window_zone(entry, zone)), int(found.group(3) or 1)
+        if window not in runs or rank > runs[window][0]:  # 同一个窗口（起止日、时区都一样）重跑过的只认最新一份
             runs[window] = (rank, entry)
     latest, conflicts = {}, []
-    for start, end in sorted(runs):  # 编号只带开始日：同一天开始、结束日不同的两个窗口编号会撞，只能认结束日晚的那份，并报出来
+    for window in sorted(runs):  # 编号只带开始日：同一天开始、结束日或时区不同的两个窗口编号会撞，只能认排在后面的那份，并报出来
+        start, end, where = window
         if start in latest:
-            conflicts.append("%s 与 %s" % (latest[start][1].name, runs[(start, end)][1].name))
-        latest[start] = (runs[(start, end)][0], runs[(start, end)][1], end)
+            conflicts.append("%s 与 %s" % (latest[start][1].name, runs[window][1].name))
+        latest[start] = (runs[window][0], runs[window][1], end, where)
     items, verdicts = {}, defaultdict(list)
     for start in sorted(latest):
-        _, entry, end = latest[start]
+        _, entry, end, where = latest[start]
         try:
             text = (entry / "提案.md").read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -596,7 +607,7 @@ def read_proposals(base):
             items["%s/%s" % (start, label)] = {
                 "id": "%s/%s" % (start, label), "kind": kind, "title": TENTATIVE.sub("", title).strip() or label,
                 "skill": (target.group(1) if target else None) if kind in "ER" else (named.group(1) if named else None),
-                "proposed": end, "advice": (field_value(block, "推荐") or "").strip()[:2].rstrip("（( ，,"),
+                "proposed": end, "zone": where, "advice": (field_value(block, "推荐") or "").strip()[:2].rstrip("（( ，,"),
                 "expect": field_value(block, "怎么算见效"), "follows": "%s/%s" % follows.groups() if follows else None,
                 "decision": None, "decided": None, "issues": [], "prs": [], "notes": []}
         for found in VERDICT_LINE.finditer(text):
@@ -631,7 +642,7 @@ def read_decisions(path, items):
         resumed = re.sub(r"^[\s*`「]+", "", decision).startswith(RESUME_WORD)
         follow = "" if resumed else follow.split(NOTE_MARK)[0]  # 备注和「接手」行里提到的 #号 是别的事，不是这一条的任务单
         prs = PR_REF.findall(follow) or (previous_prs if "同一个 PR" in follow else [])
-        issues = re.findall(r"#(\d+)", PR_REF.sub("", follow))
+        issues = [n for repo, n in ISSUE_REF.findall(PR_REF.sub("", follow)) if repo.lower() in OWN_REPOS]
         renamed, verdict, previous_prs = SKILL_REF.search(follow), normal_decision(decision), prs
         for start, label in refs:
             key = "%s/%s" % (start, label)
@@ -778,7 +789,7 @@ class Usage(object):
                 return when >= moment and day <= until
             return (_local_day(moment, self.zone) if moment else shipped[:10]) < day <= until
 
-        windows, straddle, gaps, covered = {}, {}, set(), {}
+        windows, straddle, gaps, covered, zones = {}, {}, set(), {}, set()
         for start, end, calls, holes, zone in self.scans:  # 同一个窗口重跑过的只算一份
             day = _local_day(moment, zone) if moment else shipped[:10]  # 上线那天，按这份清单自己的时区算
             if end <= day or start > until:
@@ -788,7 +799,10 @@ class Usage(object):
             else:  # 这一期跨着上线那天：清单只有整期的次数，分不清上线前后
                 straddle[start] = max(straddle.get(start, 0), calls.get(skill, 0))
             gaps.update(holes)
+            zones.add(zone)
             covered[start] = (max(covered.get(start, (end, day))[0], end), day)
+        if len(zones) > 1:  # 各期的日期不是同一个时区的，按日期接起来会漏掉中间的空档：当缺口，不支持「见效」「没机会」
+            gaps.add("scan_timezones_mixed")
         missing, cursor = [], None
         for start in sorted(covered):  # 上线那天起到最后一期清单，中间哪几段没有清单
             end, day = covered[start]
@@ -924,10 +938,10 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors, prs=N
 
 
 def plan_run(rows, find_new=False, verified=True, why="开着的任务单、合并请求或本机仓库没读到", current=None, conflicts=()):
-    """这次运行怎么排。之前的提案还有没回话的，这期不出新提案（find_new：用户明说照常找；current：这次复盘窗口的起止日，
+    """这次运行怎么排。之前的提案还有没回话的，这期不出新提案（find_new：用户明说照常找；current：这次复盘窗口的起止日和时区，
     同一个窗口重跑时它自己上一版的提案不算；conflicts：历次目录里编号相撞的窗口，有就认不全之前的提案，一律不出新的）；卡住的已批条目里挑最多 RESUME_MAX 条这次接着做，接过 RESUME_TRIES 次还没有
     新进展的不再自动接。verified：开着的任务单、合并请求和本机仓库都读到了；缺一样就认不准谁真的卡住，这次不自动接。"""
-    unanswered = [r["id"] for r in rows if r["stage"] == "待批" and (r["id"].split("/")[0], r.get("proposed")) != tuple(current or ())]
+    unanswered = [r["id"] for r in rows if r["stage"] == "待批" and (r["id"].split("/")[0], r.get("proposed"), r.get("zone")) != tuple(current or ())]
     backlog = [r["id"] for r in rows if r.get("decision") == "做" and r["stage"] in BACKLOG_STAGES]
     stuck = [r for r in rows if r["group"] == "push" and r["stage"] in RESUMABLE and r.get("decision") == "做" and not r.get("manual")
              and r.get("issues")]  # 再拦一道：没有任务单号的，不管上面判成哪一站都不接
@@ -954,7 +968,7 @@ def plan_run(rows, find_new=False, verified=True, why="开着的任务单、合�
 
 def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=DEFAULT_USAGE, scan_dir=None, find_new=False, zone="Asia/Shanghai"):
     base = Path(base).expanduser()
-    items, verdicts, conflicts = read_proposals(base)
+    items, verdicts, conflicts = read_proposals(base, zone)
     unparsed = read_decisions(base / "decisions.md", items)
     facts, open_issues, open_prs, prs = repo_facts(repo), load_open(issues_path), load_open(prs_path), load_listing(prs_path)
     usage = Usage(Path(usage_path).expanduser(), base, Path(scan_dir).expanduser() if scan_dir else None, zone)
@@ -989,7 +1003,7 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
            "decisions.md 第 %s 行认不出来（可能是手写的决定）" % "、".join(str(n) for n in unparsed) if unparsed else
            "历次提案目录里有编号相撞的窗口（%s），之前的提案认不全" % "；".join(conflicts))
     plan = plan_run(rows, find_new, verified=readable and not unparsed and not conflicts, why=why,
-                    current=(window.group(1), window.group(2)) if window else None, conflicts=conflicts)
+                    current=(window.group(1), window.group(2), window_zone(scan_dir, zone)) if window else None, conflicts=conflicts)
     return dict(plan, schema=SCHEMA_VERSION, today=today, base=str(base), repo=str(repo), main=facts["main"] if facts else None,
                 gaps=gaps, decisions_unparsed_lines=unparsed, items=rows,
                 push=[r["id"] for r in sorted(rows, key=lambda r: r["stage"] != "待批") if r["group"] == "push"],  # 等常浩回话的排最前
@@ -999,7 +1013,7 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
 def _hold_text(ledger):
     waiting = ledger["unanswered"]
     if ledger.get("window_conflicts"):
-        return "历次提案目录里有同一天开始、结束日不同的窗口（%s），编号相撞，总账只认得结束日晚的那份，之前的提案认不全：这期不出新提案，先请常浩把目录理清" % "；".join(ledger["window_conflicts"])
+        return "历次提案目录里有同一天开始、结束日或时区不同的窗口（%s），编号相撞，总账只认得结束日晚的那份，之前的提案认不全：这期不出新提案，先请常浩把目录理清" % "；".join(ledger["window_conflicts"])
     if ledger["hold"]:
         return "有 %d 条提案还没回话（%s）：这期不出新提案，先请常浩逐条回话（同意、不同意都算）；总账和回量照做" % (len(waiting), "、".join(waiting))
     if waiting:

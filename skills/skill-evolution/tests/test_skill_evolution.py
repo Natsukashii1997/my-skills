@@ -640,7 +640,7 @@ class LedgerCase(unittest.TestCase):
     def test_two_items_sharing_an_issue_are_not_resumed(self):
         root = make_fixture.build_ledger_case(make_fixture.build(self.tmp / "shared"), hold=True)
         with (root / "base" / "decisions.md").open("a", encoding="utf-8") as handle:
-            handle.write("| 2026-11-03 | 2026-10-19 周 N2 竞品周扫 | 做 | 推进；先等 #11 做完 |\n")  # 手写的一行，没走 decide
+            handle.write("| 2026-11-03 | 2026-10-19 周 N2 竞品周扫 | 做 | 推进；先等 my-skills#11 做完 |\n")  # 手写的一行，没走 decide
         book = se.build_ledger(root / "base", root / "repo", self.TODAY, root / "issues.json", root / "prs.json", root / "usage.jsonl")
         self.assertEqual((book["resume"], sorted(book["resume_shared"])), ([], ["2026-10-19/N1", "2026-10-19/N2"]))
         self.assertIn("任务单号记重了、这次不接的", se.render_ledger(book))
@@ -746,6 +746,62 @@ class LedgerCase(unittest.TestCase):
         two = book([("2026-10-19_2026-10-26", "甲"), ("2026-10-26_2026-11-02", "乙")], "2026-11-09_2026-11-16", decided=("2026-10-19/N1", "2026-10-19/E1"))
         self.assertEqual(len(two["items"]), 4)  # 两个不同窗口的提案都进总账
         self.assertEqual((two["unanswered"], two["hold"]), (["2026-10-26/E1", "2026-10-26/N1"], True))  # 其中一份没回话：停
+
+    def test_same_dates_in_another_timezone_is_another_window(self):
+        """起止日一样、时区不同，复盘的会话不是同一批：不算同一个窗口的重跑，不能豁免，也不能互相顶替。"""
+        def book(folders, current, current_zone=None):
+            base = self.tmp / ("zone-%d" % len(list(self.tmp.iterdir())))
+            for name, where, proposal in list(folders) + [(current, current_zone, False)]:
+                (base / name).mkdir(parents=True)
+                window = {"start": name[:10], "end_exclusive": name[11:21]}
+                if where:
+                    window["timezone"] = where
+                (base / name / "sessions.json").write_text(json.dumps({"window": window, "usage": []}), encoding="utf-8")
+                if proposal:
+                    (base / name / "提案.md").write_text(GOOD, encoding="utf-8")
+            return se.build_ledger(base, self.root / "repo", "2026-11-17", self.root / "issues.json", self.root / "prs.json",
+                                   self.root / "usage.jsonl", scan_dir=base / current)
+        same = book([("2026-10-19_2026-10-26", "Asia/Shanghai", True)], "2026-10-19_2026-10-26-2", "Asia/Shanghai")
+        self.assertEqual((same["unanswered"], same["hold"]), ([], False))  # 真的是同一个窗口重跑
+        unset = book([("2026-10-19_2026-10-26", None, True)], "2026-10-19_2026-10-26-2", "Asia/Shanghai")
+        self.assertFalse(unset["hold"])  # 旧清单没记时区：按默认的北京时间
+        moved = book([("2026-10-19_2026-10-26", "Asia/Shanghai", True)], "2026-10-19_2026-10-26-2", "America/Los_Angeles")
+        self.assertEqual((moved["unanswered"], moved["hold"]), (["2026-10-19/E1", "2026-10-19/N1"], True))  # 换了时区：旧提案照样算没回话
+        clash = book([("2026-10-19_2026-10-26", "Asia/Shanghai", True), ("2026-10-19_2026-10-26-2", "America/Los_Angeles", True)], "2026-11-09_2026-11-16")
+        self.assertEqual((clash["hold"], clash["resume"]), (True, []))
+        self.assertIn("ledger_window_conflict", clash["gaps"])
+
+    def test_mixed_scan_timezones_count_as_a_gap(self):
+        """各期清单时区不一致时，按日期看是接上的，实际中间可能有空档：报成缺口，check 不让判「见效」「没机会」。"""
+        def used(zones):
+            base = self.tmp / ("mix-%d" % len(list(self.tmp.iterdir())))
+            for (start, end), where in zip((("2026-10-27", "2026-11-03"), ("2026-11-03", "2026-11-10")), zones):
+                (base / ("%s_%s" % (start, end))).mkdir(parents=True)
+                (base / ("%s_%s" % (start, end)) / "sessions.json").write_text(json.dumps(
+                    {"window": {"start": start, "end_exclusive": end, "timezone": where}, "usage": [{"skill": "doc-polish", "calls": 1}]}), encoding="utf-8")
+            return se.Usage(self.tmp / "none.jsonl", base).since("doc-polish", "2026-10-26T20:00:00+00:00", "2026-11-12")
+        for zones in (("Asia/Shanghai", "America/Los_Angeles"), ("America/Los_Angeles", "Asia/Shanghai")):
+            mixed = used(zones)
+            self.assertIn("scan_timezones_mixed", mixed["scan_gaps"], zones)
+            book = {"push": [], "due": ["2026-10-19/E1"], "items": [{"id": "2026-10-19/E1", "stage": "该回量", "usage": mixed}]}
+            for verdict in ("见效", "没机会"):
+                text = GOOD.replace("## 四、上线后的效果\n\n无", "## 四、上线后的效果\n\n- **2026-10-19/E1 doc-polish**：%s。H05。" % verdict)
+                self.assertTrue(any("没看全" in p for p in se.check_proposal(text, CheckCase.IDS, (), book)), (zones, verdict))
+        self.assertEqual(used(("Asia/Shanghai", "Asia/Shanghai"))["scan_gaps"], [])
+
+    def test_issue_numbers_of_other_repos_do_not_count(self):
+        """决定里写的别的仓库的号（agent-kit#287）恰好和 my-skills 一张开着的任务单重号：不算这一条的任务单，不自动接。"""
+        base = self.copy_base()
+        text = (base / "decisions.md").read_text(encoding="utf-8").replace("| 做 | my-skills#11 |", "| 做 | PR #15；关联 agent-kit#287，另见 #288、other/my-skills#289 |")
+        (base / "decisions.md").write_text(text, encoding="utf-8")
+        issues, prs = self.tmp / "issues-287.json", self.tmp / "prs-15.json"
+        issues.write_text(json.dumps([{"number": n, "title": "别的事"} for n in (287, 288, 289)], ensure_ascii=False))
+        prs.write_text(json.dumps([{"number": 15, "title": "interview-intake", "state": "CLOSED", "headRefName": "claude/interview"}]))
+        book, items = self.ledger(base=base, issues=issues, prs=prs)
+        self.assertEqual((items["2026-10-19/N1"]["issues"], items["2026-10-19/N1"]["stage"], book["resume"]), ([], "已批，没登记任务单", []))
+        own = text.replace("关联 agent-kit#287", "关联 Natsukashii1997/my-skills#287")
+        (base / "decisions.md").write_text(own, encoding="utf-8")
+        self.assertEqual(self.ledger(base=base, issues=issues, prs=prs)[1]["2026-10-19/N1"]["issues"], ["287"])
 
     def test_item_with_only_a_pull_request_number_is_not_resumed(self):
         """决定里只记了合并请求号、没有任务单号，那个合并请求又关了没合：不自动接，单列请补任务单号。"""
@@ -1056,8 +1112,8 @@ class LedgerCase(unittest.TestCase):
         waiting = rows + [dict(id="2026-10-26/E1", stage="待批", group="push", decision=None, proposed="2026-11-02")]
         self.assertEqual((se.plan_run(waiting)["hold"], se.plan_run(waiting)["unanswered"]), (True, ["2026-10-26/E1"]))
         self.assertFalse(se.plan_run(waiting, find_new=True)["hold"])
-        self.assertFalse(se.plan_run(waiting, current=("2026-10-26", "2026-11-02"))["hold"])
-        self.assertTrue(se.plan_run(waiting, current=("2026-10-26", "2026-11-09"))["hold"])  # 结束日不同就不是同一个窗口
+        self.assertFalse(se.plan_run(waiting, current=("2026-10-26", "2026-11-02", None))["hold"])
+        self.assertTrue(se.plan_run(waiting, current=("2026-10-26", "2026-11-09", None))["hold"])  # 结束日不同就不是同一个窗口
 
     def test_decide_appends_a_row_the_ledger_reads(self):
         base = self.copy_base()
