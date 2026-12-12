@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover
     sys.stderr.write("需要 Python 3.9 及以上\n")
     raise
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 HERE = Path(__file__).resolve()
 SKILLS_DIR = HERE.parents[2]  # my-skills/skills
 MAX_PROPOSALS = 7
@@ -536,6 +536,7 @@ VERDICTS = ("见效", "没触发", "没机会", "被纠正", "数据不足")
 VERDICT_LINE = re.compile(r"(?m)^\s*[-*]\s*\*\*\s*(\d{4}-\d{2}-\d{2}/[NER]\d+)\b[^*\n]*\*\*\s*[：:]\s*(%s)" % "|".join(VERDICTS))
 DECISION_ROW = re.compile(r"^\|\s*(\d{4}-\d{2}-\d{2})\s*\|(.*)\|(.*)\|(.*)\|\s*$")
 DECISIONS = ("做", "观察", "不做", "关闭")
+RESUME_WORD = "接手"   # 不是常浩的决定：每周运行自己接着做一条已批的之前记一行，总账靠它数接了几次
 DECISION_HEADER = ("# skill 进化 · 常浩的决定\n\n每行一条：日期｜提案（哪一周的哪一条）｜决定｜后续。只用 `skill_evolution.py decide` 追加，"
                    "`ledger` 靠这张表把提案和任务单、合并请求对上。\n\n| 日期 | 提案 | 决定 | 后续 |\n|---|---|---|---|\n")
 PR_REF = re.compile(r"(?i)\bPR\s*#(\d+)")
@@ -545,6 +546,11 @@ DEFAULT_USAGE = Path.home() / "Library" / "Application Support" / "agent-kit" / 
 # 各站停多久算卡住（天）
 STALL_UNSTARTED, STALL_UNSHIPPED, STALL_UNDECIDED, EXPIRE_UNDECIDED, WATCH_LIMIT = 7, 3, 7, 14, 28
 REVIEW_AFTER, REVIEW_AGAIN_IDLE, REVIEW_AGAIN_NODATA, IDLE_STRIKES = 14, 28, 14, 2
+# 常浩 2026-12-13 定（my-skills#217）：已批没上线的满 BACKLOG_HOLD 条，这期不找新候选；卡住的每次自动接着做最多 RESUME_MAX 条，
+# 同一条连接 RESUME_TRIES 次没有新进展就不再自动接。
+BACKLOG_HOLD, RESUME_MAX, RESUME_TRIES = 2, 2, 2
+RESUMABLE = ("做了没交", "已批未动")
+RESUME_MARK = "这次接着做"
 LEDGER_GAPS = ("ledger_decisions_unparsed", "ledger_issues_missing", "ledger_prs_missing", "ledger_repo_unreadable", "ledger_usage_missing")
 
 
@@ -614,6 +620,7 @@ def read_decisions(path, items):
         prs = PR_REF.findall(follow) or (previous_prs if "同一个 PR" in follow else [])
         issues = re.findall(r"#(\d+)", PR_REF.sub("", follow))
         renamed, verdict, previous_prs = SKILL_REF.search(follow), normal_decision(decision), prs
+        resumed = re.sub(r"^[\s*`「]+", "", decision).startswith(RESUME_WORD)
         for start, label in refs:
             key = "%s/%s" % (start, label)
             item = items.setdefault(key, {
@@ -622,6 +629,8 @@ def read_decisions(path, items):
                 "notes": ["历次提案里没找到这一条，只有 decisions.md 第 %d 行" % number]})
             if verdict:
                 item["decision"], item["decided"] = verdict, day
+            if resumed:
+                item["resumed"] = (item.get("resumed") or []) + [day]
             item["issues"] += [n for n in issues if n not in item["issues"]]
             item["prs"] += [n for n in prs if n not in item["prs"]]
             if renamed:
@@ -789,17 +798,36 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
         idle_days = _days(today, branch[1])
         return at("做了没交", "push" if idle_days >= STALL_UNSHIPPED else "going",
                   "分支 %s 比主干多 %d 个提交，最后一次提交 %s（%d 天前），没有开着的合并请求" % (branch[0], branch[2], branch[1][:10], idle_days),
-                  "接着做完：先看任务单 %s 里的交接，变基到最新主干、跑测试和准入、开合并请求" % ("、".join("#" + n for n in item["issues"]) or "（没登记）"))
+                  "接着做完：先看任务单 %s 里的交接，变基到最新主干、跑测试和准入、开合并请求" % ("、".join("#" + n for n in item["issues"]) or "（没登记）"),
+                  branch=branch[0], progress=max(branch[1][:10], item["decided"]))
     waited = _days(today, item["decided"])
     closed = [n for n in item["issues"] if open_issues is not None and n not in open_issues]
     if closed:
         return at("已批，状态未核对", "push", "任务单 %s 不在开着的列表里，但本机主干上没找到对应的合并提交（本机主干可能旧了）" % "、".join("#" + n for n in closed),
                   "到 my-skills 主目录拉一次主干再跑 ledger")
     return at("已批未动", "push" if waited >= STALL_UNSTARTED else "going",
-              "批了 %d 天（%s），没有分支也没有合并请求" % (waited, links), "起一个会话照 SKILL.md 第 6 节开工")
+              "批了 %d 天（%s），没有分支也没有合并请求" % (waited, links), "照 references/after-approval.md 第 2 节开工", progress=item["decided"])
 
 
-def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=DEFAULT_USAGE, scan_dir=None):
+def plan_run(rows, find_new=False):
+    """这次运行怎么排。已批没上线的满 BACKLOG_HOLD 条，这期不找新候选（find_new：用户明说照常找）；
+    卡住的已批条目里挑最多 RESUME_MAX 条这次接着做，接过 RESUME_TRIES 次还没有新进展的不再自动接。"""
+    backlog = [r["id"] for r in rows if r.get("decision") == "做" and not r.get("shipped") and r["group"] != "closed"]
+    stuck = [r for r in rows if r["group"] == "push" and r["stage"] in RESUMABLE and r.get("decision") == "做"]
+    resume, spent = [], []
+    for row in sorted(stuck, key=lambda r: (RESUMABLE.index(r["stage"]), r.get("decided") or "", r["id"])):  # 离交付近的先接
+        tries = [day for day in row.get("resumed") or () if day > (row.get("progress") or "")]  # 有了新提交或常浩又说了一次，重新数
+        row["resume_tries"] = len(tries)
+        if len(tries) >= RESUME_TRIES:
+            spent.append(row["id"])
+            row["next"] = "自动接了 %d 次（%s）都没有新提交，不再自动接。请常浩看任务单里的交接：回「推进 %s」再接，或「关闭 %s」" % (
+                len(tries), "、".join(tries), row["id"], row["id"])
+        elif len(resume) < RESUME_MAX:
+            resume.append(row["id"])
+    return {"backlog": backlog, "hold": len(backlog) >= BACKLOG_HOLD and not find_new, "resume": resume, "resume_spent": spent}
+
+
+def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=DEFAULT_USAGE, scan_dir=None, find_new=False):
     base = Path(base).expanduser()
     items, verdicts = read_proposals(base)
     unparsed = read_decisions(base / "decisions.md", items)
@@ -828,9 +856,19 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
                     item["skill"] = lead.group(1)
             item["usage"] = usage.since(item["skill"], item["shipped"], today) if item["skill"] else None
         rows.append(item)
-    return {"schema": SCHEMA_VERSION, "today": today, "base": str(base), "repo": str(repo), "main": facts["main"] if facts else None,
-            "gaps": gaps, "decisions_unparsed_lines": unparsed, "items": rows,
-            "push": [r["id"] for r in rows if r["group"] == "push"], "due": [r["id"] for r in rows if r["group"] == "due"]}
+    plan = plan_run(rows, find_new)
+    return dict(plan, schema=SCHEMA_VERSION, today=today, base=str(base), repo=str(repo), main=facts["main"] if facts else None,
+                gaps=gaps, decisions_unparsed_lines=unparsed, items=rows,
+                push=[r["id"] for r in rows if r["group"] == "push"], due=[r["id"] for r in rows if r["group"] == "due"])
+
+
+def _hold_text(ledger):
+    count, ids = len(ledger["backlog"]), "、".join(ledger["backlog"]) or "无"
+    if ledger["hold"]:
+        return "已批没上线 %d 条（%s），满 %d 条：这期不找新候选，只推总账和回量" % (count, ids, BACKLOG_HOLD)
+    if count >= BACKLOG_HOLD:
+        return "已批没上线 %d 条（%s），满 %d 条；用户说了这次照常找新候选" % (count, ids, BACKLOG_HOLD)
+    return "已批没上线 %d 条（%s），不满 %d 条：照常找新候选" % (count, ids, BACKLOG_HOLD)
 
 
 def _usage_text(row):
@@ -851,8 +889,17 @@ def render_ledger(ledger):
     lines = ["# skill 进化 · 总账（截至 %s）" % ledger["today"], "",
              "每条提案走到哪一站。状态是现推的：提案和决定来自 `%s`，合没合看本机 my-skills 仓库 `%s` 的提交标题（没有 fetch），"
              "写没写看本机分支，用没用看调用记录。" % (short_home(ledger["base"]), ledger["main"] or "读不了"),
-             "- 缺口：%s" % ("、".join(ledger["gaps"]) if ledger["gaps"] else "无"), ""]
-    lines += ["## 先推进的（%d 条，逐条写进提案第一节）" % len(pick("push")), ""]
+             "- 缺口：%s" % ("、".join(ledger["gaps"]) if ledger["gaps"] else "无"),
+             "- 这期找不找新候选：%s。" % _hold_text(ledger), ""]
+    by_id = dict((r["id"], r) for r in rows)
+    lines += ["## 这次接着做的（%d 条，提案写完后照 SKILL.md 第 7 节做）" % len(ledger["resume"]), ""]
+    lines += ["- %s %s：%s。任务单 %s%s%s" % (
+        key, name(by_id[key]), by_id[key]["stage"], "、".join("#" + n for n in by_id[key]["issues"]) or "没登记",
+        "；分支 %s" % by_id[key]["branch"] if by_id[key].get("branch") else "",
+        "；之前自动接过 %d 次" % by_id[key]["resume_tries"] if by_id[key].get("resume_tries") else "") for key in ledger["resume"]] or ["无。"]
+    if ledger["resume_spent"]:
+        lines.append("- 不再自动接、要常浩看的：%s。" % "、".join(ledger["resume_spent"]))
+    lines += ["", "## 先推进的（%d 条，逐条写进提案第一节）" % len(pick("push")), ""]
     if pick("push"):
         lines += ["| 编号 | 名称 | 在哪一站 | 证据 | 下一步 |", "|---|---|---|---|---|"]
         lines += ["| %s | %s | %s | %s | %s |" % (r["id"], name(r), r["stage"], r["evidence"], r["next"]) for r in pick("push")]
@@ -896,7 +943,7 @@ def cmd_ledger(args):
         sys.stderr.write("参数错误：%s\n" % error)
         return 2
     ledger = build_ledger(args.base, Path(args.repo).expanduser() if args.repo else default_repo(), today,
-                          args.issues, args.prs, args.usage or DEFAULT_USAGE, args.out)
+                          args.issues, args.prs, args.usage or DEFAULT_USAGE, args.out, args.find_new)
     text = render_ledger(ledger)
     if args.out:
         out = Path(args.out).expanduser()
@@ -907,9 +954,10 @@ def cmd_ledger(args):
         out.mkdir(parents=True, exist_ok=True)
         retro.write_private(out / "ledger.json", json.dumps(ledger, ensure_ascii=False, indent=2) + "\n")
         retro.write_private(out / "ledger.md", text)
-        sys.stdout.write("已写入 %s\n总账 %d 条：先推进的 %d 条（%s），该回量的 %d 条（%s）；缺口：%s\n" % (
+        sys.stdout.write("已写入 %s\n总账 %d 条：先推进的 %d 条（%s），该回量的 %d 条（%s）；缺口：%s\n%s。这次接着做：%s\n" % (
             out, len(ledger["items"]), len(ledger["push"]), "、".join(ledger["push"]) or "无",
-            len(ledger["due"]), "、".join(ledger["due"]) or "无", "、".join(ledger["gaps"]) or "无"))
+            len(ledger["due"]), "、".join(ledger["due"]) or "无", "、".join(ledger["gaps"]) or "无",
+            _hold_text(ledger), "、".join(ledger["resume"]) or "无"))
     else:
         sys.stdout.write(text)
     return 3 if ledger["gaps"] else 0
@@ -974,6 +1022,16 @@ def check_ledger(text, ledger):
         if stage and stage not in own:
             problems.append("总账里 %s 在「%s」这一站，提案「## %s」里它那一条没写这个站名：照 ledger.md 写，别写成别的状态（写完没交的不是「还没做」）。" % (
                 key, stage, SECTIONS[0]))
+        if key in (ledger.get("resume") or ()) and RESUME_MARK not in own:
+            problems.append("总账里 %s 列在「这次接着做的」，提案「## %s」里它那一条要写明「%s」：提案交付后照 SKILL.md 第 7 节接着做，不用等常浩再说一次。" % (
+                key, SECTIONS[0], RESUME_MARK))
+    if ledger.get("hold"):
+        for head in ITEM_HEAD.finditer(text):
+            label, following = head.group(1) + head.group(2), ANY_HEAD.search(text, head.end())
+            block = text[head.end(): following.start() if following else len(text)]
+            if head.group(1) == "N" or not ITEM_REF.search(field_value(block, "接续") or ""):
+                problems.append("第 %d 行 %s：已批没上线的有 %d 条，这期不找新候选（见 ledger.md 开头），只留接续总账某一条的 E、R（带「接续」一行）；"
+                                "其余的删掉，第二、三节写「无」并说明原因。" % (text.count("\n", 0, head.start()) + 1, label, len(ledger.get("backlog") or ())))
     judged = dict((found.group(1), found.group(2)) for found in VERDICT_LINE.finditer(fourth))
     for key in ledger.get("due") or ():
         if key not in judged:
@@ -1061,7 +1119,9 @@ def cmd_check(args):
     if not problems:
         sys.stdout.write("通过：%d 条提案，六个节齐全，会话编号都对得上%s。\n" % (
             len(ITEM_HEAD.findall(text)),
-            "；总账里先推进的 %d 条、该回量的 %d 条都写到了" % (len(ledger.get("push") or ()), len(ledger.get("due") or ())) if ledger else "；没对总账"))
+            "；总账里先推进的 %d 条、该回量的 %d 条都写到了%s" % (
+                len(ledger.get("push") or ()), len(ledger.get("due") or ()),
+                "，这期不找新候选" if ledger.get("hold") else "") if ledger else "；没对总账"))
         return 0
     sys.stdout.write("\n".join(problems) + "\n")
     return 1
@@ -1080,10 +1140,12 @@ def build_parser():
     ledger.add_argument("--timezone", default="Asia/Shanghai")
     ledger.add_argument("--out", help="输出目录（和这次的 sessions.json 放一起）")
     ledger.add_argument("--allow-in-repo", action="store_true", help="允许输出到 git 仓库里（默认拒绝）")
+    ledger.add_argument("--find-new", action="store_true", help="用户明说这次照常找新候选：已批没上线的满 %d 条也不停" % BACKLOG_HOLD)
     ledger.set_defaults(func=cmd_ledger)
     decide = sub.add_parser("decide", help="常浩批复之后，往 decisions.md 追加一行")
     decide.add_argument("item", help="提案编号：窗口开始日/编号，如 2026-11-16/N1")
-    decide.add_argument("decision", choices=DECISIONS, help="做、观察、不做、关闭（观察到期或不再跟的）")
+    decide.add_argument("decision", choices=DECISIONS + (RESUME_WORD,),
+                        help="做、观察、不做、关闭（观察到期或不再跟的）；接手：每周运行自己接着做一条已批的之前记一行，不改决定")
     decide.add_argument("--issue", action="append", help="对应的 my-skills 任务单号，可重复")
     decide.add_argument("--pr", action="append", help="对应的合并请求号，可重复")
     decide.add_argument("--skill", help="最终的 skill 名（和提案里的暂定名不一样时）")

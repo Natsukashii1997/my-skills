@@ -150,7 +150,7 @@ def _git(repo, *args, when=None):
     subprocess.run(["git", "-C", str(repo)] + list(args), check=True, capture_output=True, env=env)
 
 
-def build_ledger_case(root):
+def build_ledger_case(root, hold=False):
     """总账题（evals E4）：在周样例之外再生成 base、repo、usage.jsonl、issues.json、prs.json。今天按 2026-11-10 算。
 
     埋了这些：
@@ -159,12 +159,15 @@ def build_ledger_case(root):
     - 2026-10-19/E1（批了「做」，PR #14 于 10-27 合并，改的是 doc-polish 的说明）：到 11-10 满 14 天，该回量。
       周样例里加了 1 个「润色文档」的会话（polish-1），没调用 doc-polish，调用记录里上线后 0 次：该判「没触发」；
     - 2026-10-19/N2（观察，#12）：才 15 天，在途，不用催。
+
+    hold=True（evals E5）：N2 改成批了「做」（#12），15 天没有分支也没有合并请求，是「已批未动」。已批没上线的就有 2 条，
+    这期不找新候选：周样例里那三次「项目推进」不能提成 N；N1、N2 都列进「这次接着做的」。
     """
     root = Path(root)
     base, repo = root / "base", root / "repo"
     (base / "2026-10-19_2026-10-26").mkdir(parents=True, exist_ok=True)
     (base / "2026-10-19_2026-10-26" / "提案.md").write_text(OLD_PROPOSAL, encoding="utf-8")
-    (base / "decisions.md").write_text(OLD_DECISIONS, encoding="utf-8")
+    (base / "decisions.md").write_text(OLD_DECISIONS.replace("N2 竞品周扫 | 观察 |", "N2 竞品周扫 | 做 |") if hold else OLD_DECISIONS, encoding="utf-8")
     (repo / "skills" / "doc-polish").mkdir(parents=True, exist_ok=True)
     (repo / "skills" / "doc-polish" / "SKILL.md").write_text("---\nname: doc-polish\n---\n", encoding="utf-8")
     _git(repo, "init", "-q", "-b", "main")
@@ -179,7 +182,7 @@ def build_ledger_case(root):
     _git(repo, "commit", "-q", "-m", "interview-intake 1.0.0（#11）", when="2026-10-28T10:00:00+08:00")
     _git(repo, "checkout", "-q", "main")
     (root / "usage.jsonl").write_text(json.dumps({"time": "2026-10-22T02:00:00.000Z", "session": "x", "cwd": WORK, "skill": "doc-polish"}) + "\n", encoding="utf-8")
-    (root / "issues.json").write_text(json.dumps([{"number": 11, "title": "立项：interview-intake"}, {"number": 12, "title": "候选：rival-scan"}], ensure_ascii=False), encoding="utf-8")
+    (root / "issues.json").write_text(json.dumps([{"number": 11, "title": "立项：interview-intake"}, {"number": 12, "title": "%s：rival-scan" % ("立项" if hold else "候选")}], ensure_ascii=False), encoding="utf-8")
     (root / "prs.json").write_text("[]", encoding="utf-8")
     folder = root / "skills" / "doc-polish"
     folder.mkdir(parents=True, exist_ok=True)
@@ -264,7 +267,7 @@ def build(root, with_zst=False, repeats=False):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--ledger"):
-        sys.exit("用法：python3 make_fixture.py <目录> [--ledger]")
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] not in ("--ledger", "--hold")):
+        sys.exit("用法：python3 make_fixture.py <目录> [--ledger | --hold]")
     made = build(sys.argv[1])
-    print(build_ledger_case(made) if len(sys.argv) == 3 else made)
+    print(build_ledger_case(made, hold=sys.argv[2] == "--hold") if len(sys.argv) == 3 else made)

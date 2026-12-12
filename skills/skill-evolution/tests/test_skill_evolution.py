@@ -447,6 +447,22 @@ class CheckCase(unittest.TestCase):
         self.assertEqual(se.check_proposal(judged, self.IDS, (), ledger(None, 0, 0)), [])  # 两个口径都没数据，脚本不替人判
         self.assertEqual(se.check_proposal(judged.replace("见效。", "没触发。"), self.IDS, (), ledger(0, 0, 1)), [])
 
+    def test_resumed_items_must_say_so(self):
+        ledger = {"push": ["2026-10-19/N1"], "due": [], "resume": ["2026-10-19/N1"], "items": [{"id": "2026-10-19/N1", "stage": "做了没交"}]}
+        text = GOOD.replace("## 一、先推进的\n\n无。", "## 一、先推进的\n\n1. **2026-10-19/N1 访谈入库**：做了没交，分支停了 13 天。")
+        self.assertTrue(any("要写明「这次接着做」" in p for p in se.check_proposal(text, self.IDS, (), ledger)))
+        self.assertEqual(se.check_proposal(text.replace("停了 13 天。", "停了 13 天。这次接着做。"), self.IDS, (), ledger), [])
+
+    def test_hold_keeps_only_follow_ups(self):
+        """已批没上线的满 2 条：新候选和不接续总账的改进都不收，接续总账的照收。"""
+        ledger = {"push": [], "due": [], "hold": True, "backlog": ["2026-10-19/N1", "2026-10-19/N2"], "items": []}
+        problems = se.check_proposal(GOOD, self.IDS, (), ledger)
+        self.assertEqual(sum("这期不找新候选" in p for p in problems), 2)  # GOOD 里的 N1 和 E1
+        only_follow_up = GOOD[:GOOD.index("### N1")] + "无（已批没上线 2 条，这期不找新候选）。\n\n" + GOOD[GOOD.index("## 三、"):]
+        only_follow_up = only_follow_up.replace("- **改法**：description 加「美化一下」。\n", "- **改法**：description 加「美化一下」。\n- **接续**：2026-10-19/E1\n")
+        self.assertEqual(se.check_proposal(only_follow_up, self.IDS, (), ledger), [])
+        self.assertEqual(se.check_proposal(GOOD, self.IDS, (), dict(ledger, hold=False)), [])
+
     def test_recommending_do_needs_effect_criterion(self):
         text = GOOD.replace("- **怎么算见效**：说「美化表格」算一次机会；预计每周一次；这类请求调用了它算见效。\n", "")
         self.assertTrue(any("E1：推荐「做」但缺「怎么算见效」" in p for p in self.problems(text)))
@@ -683,6 +699,53 @@ class LedgerCase(unittest.TestCase):
         self.assertIn("钩子记 0 次", text)
         self.assertEqual(run_cli(argv + ["--out", str(self.root / "repo" / "x")])[0], 2)  # 不往 git 仓库里写
         self.assertEqual(run_cli(argv[:-1] + ["不是日期"])[0], 2)
+
+    def test_stuck_approved_items_are_resumed(self):
+        book, items = self.ledger()
+        self.assertEqual((book["backlog"], book["hold"], book["resume"], book["resume_spent"]), (["2026-10-19/N1"], False, ["2026-10-19/N1"], []))
+        text = se.render_ledger(book)
+        self.assertIn("已批没上线 1 条（2026-10-19/N1），不满 2 条：照常找新候选", text)
+        self.assertIn("## 这次接着做的（1 条", text)
+        self.assertIn("- 2026-10-19/N1 访谈纪要入库（interview-intake）：做了没交。任务单 #11；分支 claude/11-interview-intake", text)
+
+    def test_two_unshipped_hold_new_candidates(self):
+        root = make_fixture.build_ledger_case(make_fixture.build(self.tmp / "hold"), hold=True)
+        book = se.build_ledger(root / "base", root / "repo", self.TODAY, root / "issues.json", root / "prs.json", root / "usage.jsonl")
+        items = dict((item["id"], item) for item in book["items"])
+        self.assertEqual(items["2026-10-19/N2"]["stage"], "已批未动")
+        self.assertEqual((book["backlog"], book["hold"]), (["2026-10-19/N1", "2026-10-19/N2"], True))
+        self.assertEqual(book["resume"], ["2026-10-19/N1", "2026-10-19/N2"])  # 写完没交的排在还没动的前面
+        self.assertIn("满 2 条：这期不找新候选，只推总账和回量", se.render_ledger(book))
+        again = se.build_ledger(root / "base", root / "repo", self.TODAY, root / "issues.json", root / "prs.json", root / "usage.jsonl", find_new=True)
+        self.assertFalse(again["hold"])
+        self.assertIn("用户说了这次照常找新候选", se.render_ledger(again))
+
+    def test_resume_stops_after_two_tries_without_progress(self):
+        base = self.copy_base()
+        for day in ("2026-11-03", "2026-11-08"):
+            self.assertEqual(run_cli(["decide", "2026-10-19/N1", "接手", "--note", "每周运行", "--date", day, "--base", str(base)])[0], 0)
+        book, items = self.ledger(base=base)
+        self.assertEqual(items["2026-10-19/N1"]["decision"], "做")  # 「接手」不是决定，不改它
+        self.assertEqual((book["resume"], book["resume_spent"], items["2026-10-19/N1"]["resume_tries"]), ([], ["2026-10-19/N1"], 2))
+        self.assertIn("自动接了 2 次（2026-11-03、2026-11-08）都没有新提交，不再自动接", items["2026-10-19/N1"]["next"])
+        self.assertIn("不再自动接、要常浩看的：2026-10-19/N1", se.render_ledger(book))
+        self.assertEqual(book["backlog"], ["2026-10-19/N1"])  # 还是算已批没上线
+        run_cli(["decide", "2026-10-19/N1", "做", "--note", "推进", "--date", "2026-11-09", "--base", str(base)])  # 常浩又说了一次：重新数
+        book, items = self.ledger(base=base)
+        self.assertEqual((book["resume"], items["2026-10-19/N1"]["resume_tries"]), (["2026-10-19/N1"], 0))
+
+    def test_plan_picks_at_most_two_and_skips_what_is_moving(self):
+        def row(key, stage, group, decided, **more):
+            return dict(more, id=key, stage=stage, group=group, decision="做", decided=decided, progress=decided)
+        rows = [row("2026-10-05/N1", "已批未动", "push", "2026-10-06"), row("2026-10-12/E1", "做了没交", "push", "2026-10-20"),
+                row("2026-10-12/N2", "做了没交", "push", "2026-10-13"), row("2026-10-19/N1", "已批未动", "going", "2026-11-08"),
+                row("2026-10-19/E2", "待合并", "going", "2026-10-26"), row("2026-09-01/E1", "上线观察期", "going", "2026-09-02", shipped="2026-11-01"),
+                dict(id="2026-10-19/N3", stage="观察到期", group="push", decision="观察", decided="2026-10-01")]
+        plan = se.plan_run(rows)
+        self.assertEqual(plan["resume"], ["2026-10-12/N2", "2026-10-12/E1"])  # 写完没交的先接，其中批得早的在前；刚批的、开着合并请求的不接
+        self.assertEqual(len(plan["backlog"]), 5)  # 上线了的和只是观察的不算
+        self.assertTrue(plan["hold"])
+        self.assertFalse(se.plan_run(rows[:1])["hold"])
 
     def test_decide_appends_a_row_the_ledger_reads(self):
         base = self.copy_base()
