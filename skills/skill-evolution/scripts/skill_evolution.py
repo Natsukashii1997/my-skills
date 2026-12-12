@@ -681,7 +681,7 @@ def load_open(path):
 class Usage(object):
     """上线之后用了几次，两个口径分开数：钩子只记 Claude 里的 Skill 工具调用；周扫描还认斜杠命令和读 SKILL.md。"""
 
-    def __init__(self, hook_path, base):
+    def __init__(self, hook_path, base, extra=None):
         self.hook = None
         try:
             self.hook = []
@@ -694,9 +694,10 @@ class Usage(object):
         except OSError:
             self.hook = None
         self.scans = []
-        for entry in sorted(base.iterdir()) if base.is_dir() else []:
-            if not OUT_DIR.match(entry.name):
-                continue
+        folders = [entry for entry in sorted(base.iterdir()) if OUT_DIR.match(entry.name)] if base.is_dir() else []
+        if extra is not None and Path(extra).resolve() not in [folder.resolve() for folder in folders]:
+            folders.append(Path(extra))  # 这次的输出目录不在 base 下（--out 指到别处）时，它的清单也要算
+        for entry in folders:
             try:
                 data = json.loads((entry / "sessions.json").read_text(encoding="utf-8"))
                 self.scans.append((data["window"]["start"], data["window"]["end_exclusive"],
@@ -739,7 +740,8 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
         return at("待批", group, "提出 %d 天，推荐「%s」" % (waited, item["advice"] or "—"), "常浩回一句：做、观察或不做")
     if decision in ("不做", "关闭"):
         return at("已关闭（%s）" % decision, "closed", "%s 定的" % item["decided"], "无")
-    if decision == "观察":
+    merged = merged_commit(facts, item) if facts is not None else None
+    if decision == "观察" and not merged:
         waited = _days(today, item["decided"])
         if waited >= WATCH_LIMIT:
             return at("观察到期", "push", "观察了 %d 天（%s）" % (waited, links),
@@ -747,7 +749,6 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
         return at("观察中", "going", "观察了 %d 天（%s）" % (waited, links), "同类会话再出现时按「可立项」重提并写接续")
     if facts is None:
         return at("已批，状态未核对", "push", "读不了本机 my-skills 仓库（%s）" % links, "先修好仓库路径再跑一次 ledger")
-    merged = merged_commit(facts, item)
     if merged:
         shipped, history = merged[0][:10], [v for v in verdicts.get(item["id"], []) if v["date"] >= merged[0][:10]]
         more = {"shipped": shipped, "verdicts": history}
@@ -762,8 +763,15 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
         if last["verdict"] == "见效":
             return at("见效", "closed", evidence + "；%s 判见效" % last["date"], "无", **more)
         if last["verdict"] in ("没触发", "被纠正"):
-            return at("上线后%s" % last["verdict"], "push", evidence + "；%s 判%s" % (last["date"], last["verdict"]),
-                      "提一条改进（E）并写接续，或说明为什么不用改", **more)
+            judged = evidence + "；%s 判%s" % (last["date"], last["verdict"])
+            if decision == "观察" and item["decided"] >= last["date"]:  # 问题不在 skill 上，常浩定了等一等再量
+                due = _plus(item["decided"], WATCH_LIMIT)
+                if today >= due:
+                    return at("该回量", "due", judged + "，%s 定了等一等再量" % item["decided"], "这期第四节再给一次结论", review_due=due, **more)
+                return at("上线观察期", "going", judged + "，%s 定了等一等再量" % item["decided"], "%s 再回量" % due, review_due=due, **more)
+            return at("上线后%s" % last["verdict"], "push", judged,
+                      "三选一：提一条改进（E）并写接续；问题不在这个 skill 上的（说明已经写清是 AI 没照做、说明在技能清单里被截断），"
+                      "转交后请常浩回「%s 观察」，%d 天后再量；不值得再追的请他回「关闭 %s」" % (item["id"], WATCH_LIMIT, item["id"]), **more)
         if last["verdict"] == "没机会" and idle >= IDLE_STRIKES:
             return at("两次没机会", "push", evidence + "；连续 %d 次回量都没遇到该用它的场景" % idle,
                       "提一条退役（R）：退役、改成只手动调用或并入别的 skill", **more)
@@ -790,12 +798,12 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
               "批了 %d 天（%s），没有分支也没有合并请求" % (waited, links), "起一个会话照 SKILL.md 第 6 节开工")
 
 
-def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=DEFAULT_USAGE):
+def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=DEFAULT_USAGE, scan_dir=None):
     base = Path(base).expanduser()
     items, verdicts = read_proposals(base)
     unparsed = read_decisions(base / "decisions.md", items)
     facts, open_issues, open_prs = repo_facts(repo), load_open(issues_path), load_open(prs_path)
-    usage = Usage(Path(usage_path).expanduser(), base)
+    usage = Usage(Path(usage_path).expanduser(), base, Path(scan_dir).expanduser() if scan_dir else None)
     gaps = []
     if unparsed:
         gaps.append("ledger_decisions_unparsed")
@@ -829,6 +837,8 @@ def _usage_text(row):
     if not used:
         return "不知道对应哪个 skill，没法数"
     hook = "钩子没读到" if used["hook"] is None else "钩子记 %d 次" % used["hook"]
+    if not used["scan_windows"]:
+        return "%s；周扫描没有上线后的清单，这个口径没数据（不是 0 次）" % hook
     return "%s；周扫描记 %d 次（上线后 %d 期）" % (hook, used["scan"], used["scan_windows"])
 
 
@@ -884,7 +894,7 @@ def cmd_ledger(args):
         sys.stderr.write("参数错误：%s\n" % error)
         return 2
     ledger = build_ledger(args.base, Path(args.repo).expanduser() if args.repo else default_repo(), today,
-                          args.issues, args.prs, args.usage or DEFAULT_USAGE)
+                          args.issues, args.prs, args.usage or DEFAULT_USAGE, args.out)
     text = render_ledger(ledger)
     if args.out:
         out = Path(args.out).expanduser()

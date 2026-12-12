@@ -520,7 +520,7 @@ class LedgerCase(unittest.TestCase):
     def ledger(self, today=None, base=None, **paths):
         root = self.root
         book = se.build_ledger(base or root / "base", root / "repo", today or self.TODAY, paths.get("issues", root / "issues.json"),
-                               paths.get("prs", root / "prs.json"), paths.get("usage", root / "usage.jsonl"))
+                               paths.get("prs", root / "prs.json"), paths.get("usage", root / "usage.jsonl"), paths.get("scan_dir"))
         return book, dict((item["id"], item) for item in book["items"])
 
     def copy_base(self):
@@ -573,6 +573,38 @@ class LedgerCase(unittest.TestCase):
         self.assertEqual((items["2026-10-19/E1"]["stage"], items["2026-10-19/E1"]["review_due"]), ("上线观察期", "2026-12-07"))
         self.add_proposal(base, "2026-11-30", "2026-12-07", section % "没机会")
         self.assertEqual(self.ledger(base=base, today="2026-12-08")[1]["2026-10-19/E1"]["stage"], "两次没机会")
+
+    def test_not_triggered_has_three_ways_out(self):
+        """判了「没触发」之后不能周周原样挂着：接续、等一等再量、关闭，三条路都要走得通。"""
+        base = self.copy_base()
+        self.add_proposal(base, "2026-11-02", "2026-11-09", "# x\n\n## 四、上线后的效果\n\n- **2026-10-19/E1 doc-polish**：没触发。依据略。\n")
+        item = self.ledger(base=base)[1]["2026-10-19/E1"]
+        self.assertEqual((item["stage"], item["group"]), ("上线后没触发", "push"))
+        self.assertIn("「2026-10-19/E1 观察」", item["next"])
+        self.assertIn("「关闭 2026-10-19/E1」", item["next"])
+        decide = ["decide", "2026-10-19/E1", "观察", "--note", "说明已写清，转规则", "--date", "2026-11-10", "--base", str(base)]
+        self.assertEqual(run_cli(decide)[0], 0)
+        item = self.ledger(base=base, today="2026-11-17")[1]["2026-10-19/E1"]  # 等一等：不再催，也没丢掉「已上线」
+        self.assertEqual((item["stage"], item["group"], item["shipped"], item["review_due"]), ("上线观察期", "going", "2026-10-27", "2026-12-08"))
+        item = self.ledger(base=base, today="2026-12-08")[1]["2026-10-19/E1"]
+        self.assertEqual((item["stage"], item["group"]), ("该回量", "due"))
+        self.assertEqual(run_cli(["decide", "2026-10-19/E1", "关闭", "--date", "2026-12-08", "--base", str(base)])[0], 0)
+        self.assertEqual(self.ledger(base=base, today="2026-12-09")[1]["2026-10-19/E1"]["group"], "closed")
+        # 从没上线过的候选记「观察」，还是原来的观察中
+        self.assertEqual(self.ledger(base=base)[1]["2026-10-19/N2"]["stage"], "观察中")
+
+    def test_scan_count_needs_a_session_list(self):
+        """周扫描口径：上线后没有任何一期清单时是没数据，不是 0 次；这次的输出目录不在 base 下也要算进去。"""
+        book, items = self.ledger()
+        self.assertEqual(items["2026-10-19/E1"]["usage"]["scan_windows"], 0)
+        self.assertIn("这个口径没数据（不是 0 次）", se.render_ledger(book))
+        out = self.tmp / "elsewhere"
+        out.mkdir()
+        (out / "sessions.json").write_text(json.dumps({"window": {"start": "2026-11-02", "end_exclusive": "2026-11-09"},
+                                                         "usage": [{"skill": "doc-polish", "calls": 2}]}), encoding="utf-8")
+        book, items = self.ledger(scan_dir=out)
+        self.assertEqual((items["2026-10-19/E1"]["usage"]["scan"], items["2026-10-19/E1"]["usage"]["scan_windows"]), (2, 1))
+        self.assertIn("周扫描记 2 次（上线后 1 期）", se.render_ledger(book))
 
     def test_watching_and_undecided_expire(self):
         _, items = self.ledger()
