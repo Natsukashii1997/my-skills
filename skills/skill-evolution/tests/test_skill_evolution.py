@@ -804,7 +804,7 @@ class LedgerCase(unittest.TestCase):
             ledger = book(damage)
             self.assertEqual((ledger["unanswered"], ledger["hold"], ledger["resume"]), (["2026-10-19/E1", "2026-10-19/N1"], True, []), name)
             self.assertIn("ledger_window_unknown", ledger["gaps"], name)
-            self.assertIn("2026-10-19_2026-10-26 的 sessions.json 没有或读不了", se.render_ledger(ledger), name)
+            self.assertIn("2026-10-19_2026-10-26 的 sessions.json 没有、读不了或对不上", se.render_ledger(ledger), name)
         def window(**fields):  # 清单是 JSON、有 window，但 window 不是这一期完整的样子
             return lambda f: f.write_text(json.dumps({"window": fields, "usage": []}), encoding="utf-8")
         dates = {"start": "2026-10-19", "end_exclusive": "2026-10-26"}
@@ -818,6 +818,28 @@ class LedgerCase(unittest.TestCase):
             self.assertIn("ledger_window_unknown", ledger["gaps"], name)
         fine = book(lambda f: f.write_text(json.dumps({"window": {"start": "2026-10-19", "end_exclusive": "2026-10-26"}, "usage": []}), encoding="utf-8"))
         self.assertEqual((fine["unanswered"], fine["hold"], fine["gaps"]), ([], False, []))  # 清单读得到、只是没记时区：按默认的北京时间，算同一个窗口
+
+    def test_impossible_window_stops_auto_resume(self):
+        """目录名和清单一致、时区也对，但日期不是真日期，或结束日不晚于开始日：一样认不出。
+        那一期里有批过「做」、写完没交的条目时，这次不自动接（不只是没有可接的）。"""
+        def book(name, moved=None):
+            base = self.copy_base()
+            (base / "2026-10-19_2026-10-26").rename(base / name)
+            self.add_scan(base / name)
+            if moved:
+                decisions = base / "decisions.md"
+                decisions.write_text(decisions.read_text(encoding="utf-8").replace("2026-10-19", moved), encoding="utf-8")
+            return self.ledger(base=base)
+        normal, items = book("2026-10-19_2026-10-26")  # 正常日期、正常时区：照常认，照常接
+        self.assertEqual((normal["gaps"], normal["resume"], items["2026-10-19/N1"]["stage"]), ([], ["2026-10-19/N1"], "做了没交"))
+        for name, moved in (("2026-10-19_2026-10-12", None), ("2026-10-19_2026-10-19", None), ("2026-10-19_2026-02-30", None),
+                            ("2026-02-30_2026-03-06", "2026-02-30"), ("2026-13-01_2026-13-08", "2026-13-01")):
+            ledger, items = book(name, moved)
+            key = "%s/N1" % name[:10]
+            self.assertEqual((items[key]["stage"], items[key]["decision"]), ("做了没交", "做"), name)  # 有可接的
+            self.assertEqual((ledger["resume"], ledger["gaps"]), ([], ["ledger_window_unknown"]), name)  # 但这次不接
+            self.assertIn("这次不自动接", ledger["resume_off"], name)
+            self.assertIsNone(se.window_zone(Path(ledger["base"]) / name, "Asia/Shanghai"), name)
 
     def test_incomplete_scan_of_this_run_exempts_nothing(self):
         """这次输出目录自己的清单不完整：认不出这次是哪个窗口，历史提案一条都不豁免。"""

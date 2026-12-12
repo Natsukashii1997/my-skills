@@ -568,12 +568,14 @@ def _block(text, head):
 
 
 def window_zone(folder, default):
-    """这一期复盘用的时区。清单要对得上这个目录：window 里的起止日和目录名一致；时区那一栏没写的按默认，写了的要是认得的时区。
+    """这一期复盘用的时区。清单要对得上这个目录：window 里的起止日和目录名一致，是真日期，结束日晚于开始日；时区那一栏没写的按默认，写了的要是认得的时区。
     清单没有、读不了、对不上，或时区写成空的、不认得的，返回 None：认不出这一期是哪个时区跑的。"""
     named = OUT_DIR.match(Path(folder).name)
     try:
         window = json.loads((Path(folder) / "sessions.json").read_text(encoding="utf-8"))["window"]
         if not named or not isinstance(window, dict) or (window["start"], window["end_exclusive"]) != named.group(1, 2):
+            return None
+        if date.fromisoformat(window["start"]) >= date.fromisoformat(window["end_exclusive"]):  # 不是真日期的在这里报错；结束日不晚于开始日的不算窗口
             return None
         if "timezone" not in window:
             return default
@@ -1015,7 +1017,7 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
     why = ("开着的任务单、合并请求或本机仓库没读到" if not readable else
            "decisions.md 第 %s 行认不出来（可能是手写的决定）" % "、".join(str(n) for n in unparsed) if unparsed else
            "历次提案目录里有编号相撞的窗口（%s），之前的提案认不全" % "；".join(conflicts) if conflicts else
-           "历次目录 %s 的 sessions.json 没有或读不了，认不出那一期是哪个时区跑的" % "、".join(unknown))
+           "历次目录 %s 的 sessions.json 没有、读不了或对不上，认不出那一期是哪个时区跑的" % "、".join(unknown))
     here = window_zone(scan_dir, zone) if window else None  # 这次的清单也读不了时，谁都不豁免
     plan = plan_run(rows, find_new, verified=readable and not unparsed and not conflicts and not unknown, why=why,
                     current=(window.group(1), window.group(2), here) if here else None, conflicts=conflicts)
@@ -1059,7 +1061,7 @@ def render_ledger(ledger):
              "- 缺口：%s" % ("、".join(ledger["gaps"]) if ledger["gaps"] else "无"),
              "- 这期出不出新提案：%s。" % _hold_text(ledger)]
     if ledger.get("window_unknown"):
-        lines.append("- 历次目录 %s 的 sessions.json 没有或读不了，认不出那一期是哪个时区跑的：它的提案不算这次窗口的重跑，这次也不自动接着做。" % "、".join(ledger["window_unknown"]))
+        lines.append("- 历次目录 %s 的 sessions.json 没有、读不了或对不上，认不出那一期是哪个时区跑的：它的提案不算这次窗口的重跑，这次也不自动接着做。" % "、".join(ledger["window_unknown"]))
     lines.append("")
     by_id = dict((r["id"], r) for r in rows)
     lines += ["## 这次接着做的（%d 条，提案写完后照 SKILL.md 第 7 节做）" % len(ledger["resume"]), ""]
