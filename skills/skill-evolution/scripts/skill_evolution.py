@@ -570,7 +570,7 @@ def _block(text, head):
 def read_scan(folder, default):
     """一期的会话清单，核过才给：(开始日, 结束日, 时区, {skill: 调用数}, 缺口)。总账认窗口和数调用都走这一处，两边认的是同一份。
     要求：window 里的起止日是真日期、结束日晚于开始日，目录名是「开始_结束」的要和目录名一致；时区那一栏没写的按默认，写了的要是认得的时区；
-    usage 每行有 skill 和不小于 0 的整数 calls。清单没有、读不了或对不上的返回 None。"""
+    usage、gaps 写了的要是列表，usage 每行有 skill 和不小于 0 的整数 calls、同一个 skill 只有一行。清单没有、读不了或对不上的返回 None。"""
     named = OUT_DIR.match(Path(folder).name)
     try:
         data = json.loads((Path(folder) / "sessions.json").read_text(encoding="utf-8"))
@@ -582,13 +582,13 @@ def read_scan(folder, default):
             return None  # 不是真日期的在上一行报错；结束日不晚于开始日的不算窗口
         zone = window["timezone"] if "timezone" in window else default
         ZoneInfo(zone)  # 空的、不是字符串的、不认得的都在这里报错
-        calls, holes = {}, data.get("gaps") or []
-        for row in data.get("usage") or []:
-            if not isinstance(row["skill"], str) or type(row["calls"]) is not int or row["calls"] < 0:
+        calls, rows, holes = {}, data.get("usage", []), data.get("gaps", [])  # 旧清单没有这两栏的按空的算；写了的就得是列表，写成 null、{}、"" 的不认
+        if not isinstance(rows, list) or not isinstance(holes, list) or not all(isinstance(hole, str) for hole in holes):
+            return None
+        for row in rows:
+            if not isinstance(row["skill"], str) or type(row["calls"]) is not int or row["calls"] < 0 or row["skill"] in calls:
                 return None
             calls[row["skill"]] = row["calls"]
-        if not isinstance(holes, list) or not all(isinstance(hole, str) for hole in holes):
-            return None
         return start, end, zone, calls, holes
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ZoneInfoNotFoundError):
         return None
@@ -836,10 +836,9 @@ class Usage(object):
             gaps.update(holes)
             zones.add(zone)
             covered[start] = (max(covered.get(start, (end, day))[0], end), day)
-        spans = set((start, end) for start, end, _, _, _ in self.scans)
         day = _local_day(moment, self.zone) if moment else shipped[:10]
-        lost = sorted(name for name, span in self.unknown  # 认不出的清单：日子认不出的、可能盖着上线之后的都算缺口；同样起止日另有一份好清单的不算
-                      if span is None or (span not in spans and span[1] >= day and span[0] <= _plus(until, 1)))
+        lost = sorted(name for name, span in self.unknown  # 认不出的清单：日子认不出的、可能盖着上线之后的都算缺口。
+                      if span is None or (span[1] >= day and span[0] <= _plus(until, 1)))  # 同样起止日另有一份好清单也不抵：不知道它是哪个时区跑的，盖的未必是同一段时间
         if lost:  # 那一期用了没用不知道：不支持「见效」「没机会」
             gaps.add("scan_window_unknown")
         if len(zones) > 1:  # 各期的日期不是同一个时区的，按日期接起来会漏掉中间的空档：当缺口，不支持「见效」「没机会」
