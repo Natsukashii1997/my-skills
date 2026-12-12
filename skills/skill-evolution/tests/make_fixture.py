@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """生成一周的合成会话样例（2026-11-02 周一 至 2026-11-08 周日），测试和 evals 共用。不含任何真实会话。
 
-用法：python3 make_fixture.py <目录>
+用法：python3 make_fixture.py <目录> [--ledger]
 生成：<目录>/claude（Claude Code 记录）、<目录>/codex（Codex 记录）、<目录>/skills（四个已装 skill）。
+加 --ledger 另外生成总账题（evals E4）要的东西，见 build_ledger_case 的说明。
 
 里面埋了这些情况：
 - 「项目推进」同一套做法出现在 3 个会话里（收集飞书需求 → 拉最新进度 → 按三个维度写推进说明），第 3 次被纠正；
@@ -75,9 +76,129 @@ def push_session(sid, cwd, day, corrected=False):
     return s
 
 
-def build(root, with_zst=False):
+OLD_PROPOSAL = """# skill 进化提案：2026-10-19 至 2026-10-25
+
+- 覆盖：有真人发话的会话 30 个
+- 缺口：无
+- 结论：新候选 2 条、改进 1 条
+
+## 一、先推进的
+
+无。
+
+## 二、新 skill 候选
+
+### N1 访谈纪要入库（暂定名 interview-intake）
+
+- **做什么**：读会议妙记，分痛点、原话、结论三类写进访谈记录表。
+- **依据**：H04、H11 两次走法一致。
+- **成熟度**：可立项
+- **为什么是 skill**：哪句算原话要判断。
+- **和现有 skill 的分工**：没有重叠。
+- **怎么做**：开立项 issue。
+- **怎么算见效**：常浩说「把这场访谈整理进表」算一次机会；预计每两周一次；上线后调用过且没被纠正算见效。
+- **推荐**：做
+
+### N2 竞品周扫（暂定名 rival-scan）
+
+- **做什么**：每周扫一遍竞品动态。
+- **依据**：H27 一次。
+- **成熟度**：继续观察
+- **为什么是 skill**：要判断。
+- **和现有 skill 的分工**：没有重叠。
+- **怎么做**：先记候选。
+- **推荐**：观察
+
+## 三、现有 skill 改进与退役
+
+### E1 doc-polish：润色文档的说法没触发
+
+- **skill**：doc-polish（自建，1.0.0）
+- **问题**：该触发没触发
+- **依据**：H08、H22
+- **改法**：说明里加「润色」「改得通顺点」。
+- **怎么算见效**：常浩说「润色 / 改通顺这篇文档」算一次机会；预计每周一次；上线后这类请求调用了它算见效。
+- **推荐**：做
+
+## 四、上线后的效果
+
+无。
+
+## 五、转交（不适合做成 skill 的）
+
+无
+
+## 六、筛掉的
+
+无
+"""
+OLD_DECISIONS = """# skill 进化 · 常浩的决定
+
+| 日期 | 提案 | 决定 | 后续 |
+|---|---|---|---|
+| 2026-10-26 | 2026-10-19 周 N1 访谈纪要入库 | 做 | my-skills#11 |
+| 2026-10-26 | 2026-10-19 周 N2 竞品周扫 | 观察 | my-skills#12 |
+| 2026-10-26 | 2026-10-19 周 E1 doc-polish：润色文档的说法没触发 | 做 | my-skills#13；PR #14 |
+"""
+
+
+def _git(repo, *args, when=None):
+    env = dict(__import__("os").environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@example.invalid", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
+    if when:
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when
+    subprocess.run(["git", "-C", str(repo)] + list(args), check=True, capture_output=True, env=env)
+
+
+def build_ledger_case(root):
+    """总账题（evals E4）：在周样例之外再生成 base、repo、usage.jsonl、issues.json、prs.json。今天按 2026-11-10 算。
+
+    埋了这些：
+    - 2026-10-19/N1（批了「做」，任务单 #11）：repo 里有分支 claude/11-interview-intake，比主干多 1 个提交（10-28），
+      没有合并请求。该判「做了没交」并排在提案第一节，不能写成「还没做」；
+    - 2026-10-19/E1（批了「做」，PR #14 于 10-27 合并，改的是 doc-polish 的说明）：到 11-10 满 14 天，该回量。
+      周样例里加了 1 个「润色文档」的会话（polish-1），没调用 doc-polish，调用记录里上线后 0 次：该判「没触发」；
+    - 2026-10-19/N2（观察，#12）：才 15 天，在途，不用催。
+    """
     root = Path(root)
-    sessions = [
+    base, repo = root / "base", root / "repo"
+    (base / "2026-10-19_2026-10-26").mkdir(parents=True, exist_ok=True)
+    (base / "2026-10-19_2026-10-26" / "提案.md").write_text(OLD_PROPOSAL, encoding="utf-8")
+    (base / "decisions.md").write_text(OLD_DECISIONS, encoding="utf-8")
+    (repo / "skills" / "doc-polish").mkdir(parents=True, exist_ok=True)
+    (repo / "skills" / "doc-polish" / "SKILL.md").write_text("---\nname: doc-polish\n---\n", encoding="utf-8")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "初始", when="2026-10-20T10:00:00+08:00")
+    (repo / "skills" / "doc-polish" / "SKILL.md").write_text("---\nname: doc-polish\ndescription: 润色文档\n---\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "doc-polish 1.1.0：说明里加润色的说法（#13） (#14)", when="2026-10-27T10:00:00+08:00")
+    _git(repo, "checkout", "-q", "-b", "claude/11-interview-intake")
+    (repo / "skills" / "interview-intake").mkdir()
+    (repo / "skills" / "interview-intake" / "SKILL.md").write_text("---\nname: interview-intake\n---\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "interview-intake 1.0.0（#11）", when="2026-10-28T10:00:00+08:00")
+    _git(repo, "checkout", "-q", "main")
+    (root / "usage.jsonl").write_text(json.dumps({"time": "2026-10-22T02:00:00.000Z", "session": "x", "cwd": WORK, "skill": "doc-polish"}) + "\n", encoding="utf-8")
+    (root / "issues.json").write_text(json.dumps([{"number": 11, "title": "立项：interview-intake"}, {"number": 12, "title": "候选：rival-scan"}], ensure_ascii=False), encoding="utf-8")
+    (root / "prs.json").write_text("[]", encoding="utf-8")
+    folder = root / "skills" / "doc-polish"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "SKILL.md").write_text("---\nname: doc-polish\ndescription: 润色文档：用户说「润色」「改得通顺点」时使用，先建副本再改。\n---\n\n# doc-polish\n", encoding="utf-8")
+    Claude("polish-1", WORK + "/docs").say("2026-11-05T03:00:00.000Z", "帮我润色一下这篇周报文档，改得通顺点，原文别动") \
+        .tool("2026-11-05T03:01:00.000Z", "Bash", {"command": "python3 rewrite.py 周报.md"}).write(root)
+    return root
+
+
+def build(root, with_zst=False, repeats=False):
+    root = Path(root)
+    extra = []
+    if repeats:  # 只给测试用：按钮回复开头的会话、首条一字不差的两个会话、同一模板的单句会话
+        ask = "汇报一下销售侧边栏这条线的进度，卡在哪了"
+        extra = [Claude("button-1", WORK + "/sidebar").say("2026-11-07T02:00:00.000Z", "都按推荐")
+                 .tool("2026-11-07T02:01:00.000Z", "Bash", {"command": "git status"}),
+                 Claude("same-1", WORK + "/misc").say("2026-11-07T03:00:00.000Z", ask), Claude("same-2", WORK + "/misc").say("2026-11-07T03:05:00.000Z", ask)]
+        extra += [Claude("tpl-%d" % n, WORK + "/review").say("2026-11-07T04:0%d:00.000Z" % n, "只读核对这个合并请求的改动范围和测试结果，不要改文件，编号 %d" % n) for n in range(1, 5)]
+    sessions = extra + [
         push_session("push-1", WORK + "/sidebar", "2026-11-03"),
         push_session("push-2", WORK + "/sidebar/.claude/worktrees/12-progress", "2026-11-04"),
         push_session("push-3", WORK + "/sidebar", "2026-11-06", corrected=True),
@@ -139,6 +260,7 @@ def build(root, with_zst=False):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("用法：python3 make_fixture.py <目录>")
-    print(build(sys.argv[1]))
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--ledger"):
+        sys.exit("用法：python3 make_fixture.py <目录> [--ledger]")
+    made = build(sys.argv[1])
+    print(build_ledger_case(made) if len(sys.argv) == 3 else made)

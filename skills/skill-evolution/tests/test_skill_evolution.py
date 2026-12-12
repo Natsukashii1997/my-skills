@@ -323,9 +323,9 @@ GOOD = """# skill 进化提案
 - 缺口：无
 - 结论：新候选 1 条、改进 1 条
 
-## 一、最值得做的
+## 一、先推进的
 
-1. **N1**：做了三遍。
+无。
 
 ## 二、新 skill 候选
 
@@ -337,9 +337,10 @@ GOOD = """# skill 进化提案
 - **为什么是 skill**：有判断点，不是固定脚本。
 - **和现有 skill 的分工**：business-notice 只管成稿语气。
 - **怎么做**：先开立项 issue。
+- **怎么算见效**：说「推进一下某项目」算一次机会；预计每周一次；调用过且没被纠正漏项算见效。
 - **推荐**：做
 
-## 三、现有 skill 改进
+## 三、现有 skill 改进与退役
 
 ### E1 excel-aura 该触发没触发
 
@@ -347,9 +348,10 @@ GOOD = """# skill 进化提案
 - **问题**：该触发没触发
 - **依据**：H05、H06
 - **改法**：description 加「美化一下」。
+- **怎么算见效**：说「美化表格」算一次机会；预计每周一次；这类请求调用了它算见效。
 - **推荐**：做
 
-## 四、上次的提案现在怎样
+## 四、上线后的效果
 
 无
 
@@ -411,21 +413,228 @@ class CheckCase(unittest.TestCase):
         self.assertEqual(self.problems(GOOD.replace("- 缺口：无", "- 缺口：codex_zst_unread=3"), ["codex_zst_unread"]), [])
 
     def test_too_many(self):
-        extra = "".join("\n### E%d x\n\n- **skill**：a\n- **问题**：b\n- **依据**：H01\n- **改法**：c\n- **推荐**：做\n" % n for n in range(2, 9))
+        extra = "".join("\n### E%d x\n\n- **skill**：a\n- **问题**：b\n- **依据**：H01\n- **改法**：c\n- **推荐**：不做\n" % n for n in range(2, 9))
         self.assertTrue(any("超过上限 7 条" in p for p in self.problems(GOOD.replace("\n## 四、", extra + "\n## 四、"))))
+
+    def test_due_items_need_a_verdict_in_section_four(self):
+        ledger = {"push": [], "due": ["2026-10-19/E1"]}
+        self.assertTrue(any("2026-10-19/E1 该回量了" in p for p in se.check_proposal(GOOD, self.IDS, (), ledger)))
+        judged = GOOD.replace("## 四、上线后的效果\n\n无", "## 四、上线后的效果\n\n- **2026-10-19/E1 doc-polish**：没触发。H05 该用没用。")
+        self.assertEqual(se.check_proposal(judged, self.IDS, (), ledger), [])
+        vague = GOOD.replace("## 四、上线后的效果\n\n无", "## 四、上线后的效果\n\n- **2026-10-19/E1 doc-polish**：还行，继续放着。")
+        self.assertTrue(any("该回量了" in p for p in se.check_proposal(vague, self.IDS, (), ledger)))
+        elsewhere = GOOD.replace("## 六、筛掉的\n\n无", "## 六、筛掉的\n\n- **2026-10-19/E1 doc-polish**：没触发。")  # 写错地方不算
+        self.assertTrue(any("该回量了" in p for p in se.check_proposal(elsewhere, self.IDS, (), ledger)))
+
+    def test_recommending_do_needs_effect_criterion(self):
+        text = GOOD.replace("- **怎么算见效**：说「美化表格」算一次机会；预计每周一次；这类请求调用了它算见效。\n", "")
+        self.assertTrue(any("E1：推荐「做」但缺「怎么算见效」" in p for p in self.problems(text)))
+        self.assertEqual(self.problems(text.replace("description 加「美化一下」。\n- **推荐**：做", "description 加「美化一下」。\n- **推荐**：不做")), [])
+
+    def test_retire_items(self):
+        retire = "\n### R1 idle-skill 建成 60 天没人用\n\n- **skill**：idle-skill\n- **依据**：90 天两个口径都是 0 次。\n- **处置**：退役\n- **推荐**：做\n"
+        self.assertEqual(self.problems(GOOD.replace("\n## 四、", retire + "\n## 四、")), [])  # 退役的依据是次数，不要求会话编号
+        self.assertTrue(any("R1：「处置」只能以" in p for p in self.problems(GOOD.replace("\n## 四、", retire.replace("处置**：退役", "处置**：先放着") + "\n## 四、"))))
 
     def test_cli(self):
         folder = Path(tempfile.mkdtemp(prefix="skill-evolution-check-"))
         try:
             (folder / "sessions.json").write_text(json.dumps({"sessions": [{"id": i} for i in sorted(self.IDS)], "gaps": ["files_unreadable"]}))
             (folder / "提案.md").write_text(GOOD.replace("- 缺口：无", "- 缺口：files_unreadable=1"), encoding="utf-8")
+            self.assertEqual(run_cli(["check", str(folder / "提案.md")])[0], 2)  # 没有 ledger.json 又没说 --no-ledger
+            code, out, _ = run_cli(["check", str(folder / "提案.md"), "--no-ledger"])
+            self.assertEqual((code, out.strip()), (0, "通过：2 条提案，六个节齐全，会话编号都对得上；没对总账。"))
+            (folder / "ledger.json").write_text(json.dumps({"gaps": ["ledger_prs_missing"], "push": ["2026-10-19/N1"], "due": []}))
             code, out, _ = run_cli(["check", str(folder / "提案.md")])
-            self.assertEqual((code, out.strip()), (0, "通过：2 条提案，六个节齐全，会话编号都对得上。"))
+            self.assertEqual(code, 1)
+            self.assertIn("ledger_prs_missing", out)  # 总账的缺口也要写进提案开头
+            self.assertIn("2026-10-19/N1 卡住了", out)
+            fixed = GOOD.replace("- 缺口：无", "- 缺口：files_unreadable=1、ledger_prs_missing").replace(
+                "## 一、先推进的\n\n无。", "## 一、先推进的\n\n1. **2026-10-19/N1**：做了没交。")
+            (folder / "提案.md").write_text(fixed, encoding="utf-8")
+            code, out, _ = run_cli(["check", str(folder / "提案.md")])
+            self.assertEqual((code, out.strip()), (0, "通过：2 条提案，六个节齐全，会话编号都对得上；总账里先推进的 1 条、该回量的 0 条都写到了。"))
             (folder / "提案.md").write_text(GOOD, encoding="utf-8")  # 缺口没写
-            self.assertEqual(run_cli(["check", str(folder / "提案.md")])[0], 1)
+            self.assertEqual(run_cli(["check", str(folder / "提案.md"), "--no-ledger"])[0], 1)
             self.assertEqual(run_cli(["check", str(folder / "没有.md")])[0], 2)
         finally:
             shutil.rmtree(str(folder), ignore_errors=True)
+
+
+class RepeatsCase(Base):
+    """按钮回复开头的会话、首条一字不差的会话、同一模板的单句会话。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="skill-evolution-test-"))
+        cls.root = make_fixture.build(cls.tmp / "week", repeats=True)
+        cls.out = cls.tmp / "out"
+        cls.code, cls.stdout, cls.stderr = run_cli(cls.argv(cls.out))
+        cls.result = json.loads((cls.out / "sessions.json").read_text(encoding="utf-8"))
+        cls.markdown = (cls.out / "sessions.md").read_text(encoding="utf-8")
+        cls.by_sid = {s["session_id"]: s for s in cls.result["sessions"]}
+
+    def test_button_reply_gets_the_assistant_reply(self):
+        button = self.by_sid["button-1"]
+        self.assertEqual(button["first"]["text"], "都按推荐")
+        self.assertEqual(button["first_reply"]["text"], "好的，我来做。")
+        self.assertIn("AI 接着说：「好的，我来做。」", self.markdown)
+        self.assertIsNone(self.by_sid["push-1"]["first_reply"])  # 首条说得清的不补
+
+    def test_identical_first_messages_are_marked(self):
+        first, second = sorted((self.by_sid["same-1"], self.by_sid["same-2"]), key=lambda s: s["id"])
+        self.assertIsNone(first["same_first_as"])
+        self.assertEqual(second["same_first_as"], first["id"])
+        self.assertIn("（和 %s 的首条一字不差）" % first["id"], self.markdown)
+
+    def test_single_message_template_is_folded(self):
+        (group,) = self.result["templates"]
+        self.assertEqual(sorted(group["ids"]), sorted(self.by_sid["tpl-%d" % n]["id"] for n in range(1, 5)))
+        self.assertIn("### 同一模板的单句会话（已折叠）", self.markdown)
+        self.assertNotIn("- **%s**" % self.by_sid["tpl-1"]["id"], self.markdown)  # 不再逐条列
+        self.assertIn(self.by_sid["tpl-1"]["id"], self.markdown)  # 但编号还在，能引用
+        self.assertNotIn("template", self.by_sid["same-1"])  # 只有两个的不折
+
+
+class LedgerCase(unittest.TestCase):
+    TODAY = "2026-11-10"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="skill-evolution-ledger-"))
+        cls.root = make_fixture.build_ledger_case(make_fixture.build(cls.tmp / "week"))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(str(cls.tmp), ignore_errors=True)
+
+    def ledger(self, today=None, base=None, **paths):
+        root = self.root
+        book = se.build_ledger(base or root / "base", root / "repo", today or self.TODAY, paths.get("issues", root / "issues.json"),
+                               paths.get("prs", root / "prs.json"), paths.get("usage", root / "usage.jsonl"))
+        return book, dict((item["id"], item) for item in book["items"])
+
+    def copy_base(self):
+        base = Path(tempfile.mkdtemp(prefix="base-", dir=str(self.tmp)))
+        shutil.copytree(str(self.root / "base"), str(base), dirs_exist_ok=True)
+        return base
+
+    def add_proposal(self, base, start, end, body):
+        folder = base / ("%s_%s" % (start, end))
+        folder.mkdir()
+        (folder / "提案.md").write_text(body, encoding="utf-8")
+
+    def test_written_but_not_handed_in_is_pushed(self):
+        book, items = self.ledger()
+        item = items["2026-10-19/N1"]
+        self.assertEqual((item["stage"], item["group"]), ("做了没交", "push"))
+        self.assertIn("claude/11-interview-intake", item["evidence"])
+        self.assertIn("13 天前", item["evidence"])
+        self.assertEqual(book["push"], ["2026-10-19/N1"])
+        self.assertEqual(book["gaps"], [])
+
+    def test_open_pull_request_wins_over_branch(self):
+        prs = self.tmp / "prs-open.json"
+        prs.write_text(json.dumps([{"number": 15, "title": "interview-intake 1.0.0（#11）"}], ensure_ascii=False))
+        _, items = self.ledger(prs=prs)
+        self.assertEqual((items["2026-10-19/N1"]["stage"], items["2026-10-19/N1"]["group"]), ("待合并", "going"))
+
+    def test_shipped_item_is_due_after_two_weeks(self):
+        book, items = self.ledger()
+        item = items["2026-10-19/E1"]
+        self.assertEqual((item["stage"], item["shipped"], item["review_due"]), ("该回量", "2026-10-27", "2026-11-10"))
+        self.assertEqual(item["usage"]["hook"], 0)  # 上线前那 1 次不算
+        self.assertEqual(book["due"], ["2026-10-19/E1"])
+        _, earlier = self.ledger(today="2026-11-09")
+        self.assertEqual((earlier["2026-10-19/E1"]["stage"], earlier["2026-10-19/E1"]["group"]), ("上线观察期", "going"))
+
+    def test_verdicts_move_a_shipped_item_on(self):
+        section = "# x\n\n## 四、上线后的效果\n\n- **2026-10-19/E1 doc-polish**：%s。依据略。\n"
+        base = self.copy_base()
+        self.add_proposal(base, "2026-11-02", "2026-11-09", section % "见效")
+        self.assertEqual(self.ledger(base=base)[1]["2026-10-19/E1"]["group"], "closed")
+        base = self.copy_base()
+        self.add_proposal(base, "2026-11-02", "2026-11-09", section % "没触发")
+        self.assertEqual(self.ledger(base=base)[1]["2026-10-19/E1"]["stage"], "上线后没触发")
+        self.add_proposal(base, "2026-11-09", "2026-11-16", "# x\n\n### E1 doc-polish 再改触发\n\n- **skill**：doc-polish\n- **接续**：2026-10-19/E1\n- **推荐**：做\n")
+        self.assertEqual(self.ledger(base=base)[1]["2026-10-19/E1"]["stage"], "已并入 2026-11-09/E1")
+        base = self.copy_base()
+        self.add_proposal(base, "2026-11-02", "2026-11-09", section % "没机会")
+        _, items = self.ledger(base=base, today="2026-11-20")
+        self.assertEqual((items["2026-10-19/E1"]["stage"], items["2026-10-19/E1"]["review_due"]), ("上线观察期", "2026-12-07"))
+        self.add_proposal(base, "2026-11-30", "2026-12-07", section % "没机会")
+        self.assertEqual(self.ledger(base=base, today="2026-12-08")[1]["2026-10-19/E1"]["stage"], "两次没机会")
+
+    def test_watching_and_undecided_expire(self):
+        _, items = self.ledger()
+        self.assertEqual((items["2026-10-19/N2"]["stage"], items["2026-10-19/N2"]["group"]), ("观察中", "going"))
+        self.assertEqual(self.ledger(today="2026-11-24")[1]["2026-10-19/N2"]["stage"], "观察到期")
+        base = self.copy_base()
+        (base / "decisions.md").write_text("", encoding="utf-8")
+        _, items = self.ledger(base=base, today="2026-11-02")
+        self.assertEqual((items["2026-10-19/N1"]["stage"], items["2026-10-19/N1"]["group"]), ("待批", "push"))
+        self.assertEqual(self.ledger(base=base, today="2026-11-10")[1]["2026-10-19/N1"]["stage"], "过期未批")
+
+    def test_approved_but_untouched(self):
+        base = self.copy_base()
+        (base / "decisions.md").write_text("| 2026-10-26 | 2026-10-19 周 N1 访谈纪要入库 | 做 | my-skills#99 |\n", encoding="utf-8")
+        issues = self.tmp / "issues-99.json"
+        issues.write_text(json.dumps([{"number": 99, "title": "立项"}]))
+        item = self.ledger(base=base, issues=issues)[1]["2026-10-19/N1"]
+        self.assertEqual((item["stage"], item["group"]), ("已批未动", "push"))
+        item = self.ledger(base=base)[1]["2026-10-19/N1"]  # #99 不在开着的任务单里，主干上又找不到
+        self.assertEqual(item["stage"], "已批，状态未核对")
+
+    def test_real_decision_row_shapes(self):
+        base = self.copy_base()
+        (base / "decisions.md").write_text(
+            "| 日期 | 提案 | 决定 | 后续 |\n|---|---|---|---|\n"
+            "| 2026-10-26 | 2026-10-19 周 N1 访谈纪要入库 | 做 | 立项 my-skills#11，PR #14 合并；skill 名改为 doc-polish（重名） |\n"
+            "| 2026-10-26 | 2026-10-19 周 E1 doc-polish | 做（待改动确认） | — |\n"
+            "| 2026-10-27 | 2026-10-19 周 E1 doc-polish | 改动确认回「都按推荐」 | 和上一行同一个 PR |\n"
+            "| 2026-10-27 | 随手记的一行 | 做 | — |\n", encoding="utf-8")
+        book, items = self.ledger(base=base)
+        self.assertEqual((items["2026-10-19/N1"]["issues"], items["2026-10-19/N1"]["prs"], items["2026-10-19/N1"]["skill"]), (["11"], ["14"], "doc-polish"))
+        self.assertEqual((items["2026-10-19/E1"]["decision"], items["2026-10-19/E1"]["decided"]), ("做", "2026-10-26"))
+        self.assertEqual(book["decisions_unparsed_lines"], [6])
+        self.assertIn("ledger_decisions_unparsed", book["gaps"])
+
+    def test_missing_inputs_are_gaps(self):
+        book, items = self.ledger(issues=None, prs=None, usage=self.tmp / "nope.jsonl")
+        self.assertEqual(book["gaps"], ["ledger_issues_missing", "ledger_prs_missing", "ledger_usage_missing"])
+        self.assertEqual(items["2026-10-19/N1"]["stage"], "做了没交")  # 分支是本机读的，没网也认得出
+        empty = se.build_ledger(self.root / "base", self.tmp / "not-a-repo", self.TODAY, None, None, self.root / "usage.jsonl")
+        self.assertIn("ledger_repo_unreadable", empty["gaps"])
+        self.assertEqual([i["stage"] for i in empty["items"] if i["decision"] == "做"], ["已批，状态未核对"] * 2)
+
+    def test_cli_writes_private_files_and_reports(self):
+        out = self.tmp / "ledger-out"
+        argv = ["ledger", "--base", str(self.root / "base"), "--repo", str(self.root / "repo"), "--issues", str(self.root / "issues.json"),
+                "--prs", str(self.root / "prs.json"), "--usage", str(self.root / "usage.jsonl"), "--today", self.TODAY]
+        code, stdout, _ = run_cli(argv + ["--out", str(out)])
+        self.assertEqual(code, 0)
+        self.assertIn("先推进的 1 条（2026-10-19/N1），该回量的 1 条（2026-10-19/E1）", stdout)
+        self.assertEqual(os.stat(str(out / "ledger.json")).st_mode & 0o777, 0o600)
+        text = (out / "ledger.md").read_text(encoding="utf-8")
+        self.assertIn("| 2026-10-19/N1 | 访谈纪要入库（interview-intake） | 做了没交 |", text)
+        self.assertIn("钩子记 0 次", text)
+        self.assertEqual(run_cli(argv + ["--out", str(self.root / "repo" / "x")])[0], 2)  # 不往 git 仓库里写
+        self.assertEqual(run_cli(argv[:-1] + ["不是日期"])[0], 2)
+
+    def test_decide_appends_a_row_the_ledger_reads(self):
+        base = self.copy_base()
+        (base / "decisions.md").unlink()
+        self.assertEqual(run_cli(["decide", "2026-10-19/N9", "做", "--base", str(base)])[0], 2)  # 没有这条提案
+        self.assertEqual(run_cli(["decide", "N1", "做", "--base", str(base)])[0], 2)
+        code, stdout, _ = run_cli(["decide", "2026-10-19/N1", "做", "--issue", "11", "--skill", "intake", "--note", "先做这条", "--date", "2026-10-26", "--base", str(base)])
+        self.assertEqual(code, 0)
+        self.assertIn("| 2026-10-26 | 2026-10-19 周 N1 访谈纪要入库 | 做 | my-skills#11；skill：intake；先做这条 |", stdout)
+        run_cli(["decide", "2026-10-19/N2", "关闭", "--base", str(base), "--date", "2026-11-01"])
+        self.assertEqual(os.stat(str(base / "decisions.md")).st_mode & 0o777, 0o600)
+        _, items = self.ledger(base=base)
+        self.assertEqual((items["2026-10-19/N1"]["decision"], items["2026-10-19/N1"]["issues"], items["2026-10-19/N1"]["skill"]), ("做", ["11"], "intake"))
+        self.assertEqual(items["2026-10-19/N1"]["stage"], "做了没交")
+        self.assertEqual(items["2026-10-19/N2"]["group"], "closed")
 
 
 if __name__ == "__main__":
