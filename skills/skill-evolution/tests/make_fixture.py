@@ -170,7 +170,7 @@ def build_ledger_case(root):
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "初始", when="2026-10-20T10:00:00+08:00")
-    (repo / "skills" / "doc-polish" / "SKILL.md").write_text("---\nname: doc-polish\ndescription: 润色文档\n---\n", encoding="utf-8")
+    (repo / "skills" / "doc-polish" / "SKILL.md").write_text("---\nname: doc-polish\ndescription: 润色文档：用户说「润色」「改得通顺点」时使用，先建副本再改。\n---\n\n# doc-polish\n", encoding="utf-8")
     _git(repo, "commit", "-qam", "doc-polish 1.1.0：说明里加润色的说法（#13） (#14)", when="2026-10-27T10:00:00+08:00")
     _git(repo, "checkout", "-q", "-b", "claude/11-interview-intake")
     (repo / "skills" / "interview-intake").mkdir()

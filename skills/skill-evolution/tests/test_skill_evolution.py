@@ -485,7 +485,9 @@ class RepeatsCase(Base):
         first, second = sorted((self.by_sid["same-1"], self.by_sid["same-2"]), key=lambda s: s["id"])
         self.assertIsNone(first["same_first_as"])
         self.assertEqual(second["same_first_as"], first["id"])
-        self.assertIn("（和 %s 的首条一字不差）" % first["id"], self.markdown)
+        self.assertIn("（和 %s 同一天、首条一字不差）" % first["id"], self.markdown)
+        # 隔天再说同一句不算重复：push-1、push-2、push-3 三天各发了同一句，是三次
+        self.assertEqual([self.by_sid["push-%d" % n]["same_first_as"] for n in (1, 2, 3)], [None, None, None])
 
     def test_single_message_template_is_folded(self):
         (group,) = self.result["templates"]

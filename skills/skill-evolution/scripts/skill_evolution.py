@@ -348,13 +348,15 @@ class Scan(object):
 
 
 def _mark_repeats(self, ordered):
-    """标出两种重复，免得把一件事数成几次：首条一字不差的；只发了一句、开头一样的一批（同一个派单模板）。"""
+    """标出两种重复，免得把一件事数成几次：同一天首条一字不差的（同一段话发进几个会话）；只发了一句、开头一样的一批
+    （同一个派单模板）。隔天再说同一句不标：那正是「每次都从头讲一遍」。"""
     seen, groups = {}, defaultdict(list)
     for item in ordered:
         key = self.retro.norm_text(item["first"]["text"])
-        item["same_first_as"] = seen.get(key) if len(key) > SHORT_FIRST else None
+        same_day = (item["start_local"][:5], key)
+        item["same_first_as"] = seen.get(same_day) if len(key) > SHORT_FIRST else None
         if len(key) > SHORT_FIRST:
-            seen.setdefault(key, item["id"])
+            seen.setdefault(same_day, item["id"])
         if item["user_messages"] <= 1 and not item["skills"] and len(key) >= TEMPLATE_PREFIX:
             groups[(item["source"], key[:TEMPLATE_PREFIX])].append(item)
     self.templates = []
@@ -378,7 +380,7 @@ def render(result, start_day, end_day):
     lines = ["# skill 进化 · 会话清单（%s 至 %s）" % (start_day.isoformat(), last.isoformat()), "",
              "片段已脱敏并截断，只当线索；要看前后几轮，用 session-retro 的 `context <文件> --line <行号>`（行号都是所在会话文件里的行号）。",
              "会话编号是 H01、H02……；`retro/signals.md` 里的 S1、S2……是另一套编号（重复的话的分组），不要混用。",
-             "数次数时：标了「和 Hxx 的首条一字不差」的和 Hxx 算同一次；折进「同一模板的单句会话」的一批算一个来源，多半是派单，不是常浩手做的流程。", "",
+             "数次数时：标了「和 Hxx 同一天、首条一字不差」的和 Hxx 算同一次（隔天再说同一句的不标，各算一次）；折进「同一模板的单句会话」的一批算一个来源，多半是派单，不是常浩手做的流程。", "",
              "- 有真人发话的会话 %d 个（Claude %d、Codex %d）；没有真人发话的 %d 个（派单、定时任务、应用代发）不列，它们的 skill 调用照算。"
              % (len(sessions), cov.get("sessions_claude", 0), cov.get("sessions_codex", 0), cov.get("sessions_without_human", 0)),
              "- 扫了 %d 个文件。缺口：%s" % (cov.get("files_scanned", 0), "、".join(
@@ -410,7 +412,7 @@ def render(result, start_day, end_day):
             lines.append(head)
             lines.append("  - %s：「%s」（%s:%d）%s" % ("起始请求（会话始于窗口前）" if item["began_before"] else "首条",
                                                    item["first"]["text"], item["file"], item["first"]["line"],
-                                                   "（和 %s 的首条一字不差）" % item["same_first_as"] if item.get("same_first_as") else ""))
+                                                   "（和 %s 同一天、首条一字不差）" % item["same_first_as"] if item.get("same_first_as") else ""))
             if item.get("first_reply"):
                 lines.append("  - AI 接着说：「%s」（行 %d）" % (item["first_reply"]["text"], item["first_reply"]["line"]))
             if item["later"]:
