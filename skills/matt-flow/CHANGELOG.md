@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本规则见 `templates/CHANGELOG.md`；每次升版本后重跑 evals。
 
+## 2.2.1 - 2026-12-12
+
+- 改措辞：交付时的改动列表改成附 agent-kit `change-review.mjs pr` 生成的改动清单；交接卡、LESSONS 落点改指 agent-kit 的现有出处。原来指向的全局规则第 3、5、7 节 2026-12-12 已删（agent-kit#272）。
+
 ## 2.2.0 - 2026-12-02
 
 在 2.1.1 之上，借鉴 poteto（Lauren Tan）pstack 的做法（my-skills#176，常浩 2026-12-01 回「规则全部按推荐」，评估报告「要你定的 · 二」第 23 条）。加了入口和步骤，旧用法照样能用，升次版本。
