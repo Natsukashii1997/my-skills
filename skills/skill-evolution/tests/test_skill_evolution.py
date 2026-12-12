@@ -489,6 +489,13 @@ class RepeatsCase(Base):
         # 隔天再说同一句不算重复：push-1、push-2、push-3 三天各发了同一句，是三次
         self.assertEqual([self.by_sid["push-%d" % n]["same_first_as"] for n in (1, 2, 3)], [None, None, None])
 
+    def test_long_session_lists_twenty_later_messages(self):
+        long = self.by_sid["long-1"]
+        self.assertEqual((len(long["later"]), long["later_more"]), (20, 3))
+        self.assertIn("中途第 20 件事", self.markdown)
+        self.assertNotIn("中途第 21 件事", self.markdown)
+        self.assertIn("（另有 3 条，用 context 看）", self.markdown)
+
     def test_single_message_template_is_folded(self):
         (group,) = self.result["templates"]
         self.assertEqual(sorted(group["ids"]), sorted(self.by_sid["tpl-%d" % n]["id"] for n in range(1, 5)))

@@ -34,7 +34,7 @@ SCHEMA_VERSION = 2
 HERE = Path(__file__).resolve()
 SKILLS_DIR = HERE.parents[2]  # my-skills/skills
 MAX_PROPOSALS = 7
-FIRST_LIMIT, LATER_LIMIT, LATER_MAX, FOOTPRINT_MAX = 240, 90, 6, 6
+FIRST_LIMIT, LATER_LIMIT, LATER_MAX, FOOTPRINT_MAX = 240, 90, 20, 6  # 长会话里中途才提的事也要进清单，后续列到 20 条
 # 首条不超过这么多字的（「都按推荐」「合并」），看不出会话在做什么：补一句 AI 紧接着的回话
 SHORT_FIRST, GIST_LIMIT = 12, 140
 # 只发了一句话、开头一样的会话凑够这么多个，多半是同一个派单模板：清单里折成一行

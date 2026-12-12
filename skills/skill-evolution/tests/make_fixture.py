@@ -192,11 +192,15 @@ def build_ledger_case(root):
 def build(root, with_zst=False, repeats=False):
     root = Path(root)
     extra = []
-    if repeats:  # 只给测试用：按钮回复开头的会话、首条一字不差的两个会话、同一模板的单句会话
+    if repeats:  # 只给测试用：按钮回复开头的会话、首条一字不差的两个会话、后续很多的长会话、同一模板的单句会话
         ask = "汇报一下销售侧边栏这条线的进度，卡在哪了"
         extra = [Claude("button-1", WORK + "/sidebar").say("2026-11-07T02:00:00.000Z", "都按推荐")
                  .tool("2026-11-07T02:01:00.000Z", "Bash", {"command": "git status"}),
                  Claude("same-1", WORK + "/misc").say("2026-11-07T03:00:00.000Z", ask), Claude("same-2", WORK + "/misc").say("2026-11-07T03:05:00.000Z", ask)]
+        long = Claude("long-1", WORK + "/misc").say("2026-11-07T05:00:00.000Z", "先看一下这个仓库的目录结构，讲讲每块是干什么的")
+        for n in range(1, 24):  # 长会话：后续 23 条，清单列前 20 条
+            long.say("2026-11-07T05:%02d:00.000Z" % n, "中途第 %d 件事：顺手把第 %d 个模块也看一下" % (n, n))
+        extra.append(long)
         extra += [Claude("tpl-%d" % n, WORK + "/review").say("2026-11-07T04:0%d:00.000Z" % n, "只读核对这个合并请求的改动范围和测试结果，不要改文件，编号 %d" % n) for n in range(1, 5)]
     sessions = extra + [
         push_session("push-1", WORK + "/sidebar", "2026-11-03"),
