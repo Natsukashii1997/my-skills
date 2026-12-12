@@ -568,21 +568,25 @@ def _block(text, head):
 
 
 def window_zone(folder, default):
-    """这一期复盘用的时区：它的 sessions.json 里记的；没记或读不了按默认。"""
+    """这一期复盘用的时区。清单读得到、只是没记时区的按默认；清单没有、读不了或不是清单的样子，返回 None：认不出这一期是哪个时区跑的。"""
     try:
-        return str(json.loads((Path(folder) / "sessions.json").read_text(encoding="utf-8"))["window"].get("timezone") or default)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return default
+        window = json.loads((Path(folder) / "sessions.json").read_text(encoding="utf-8"))["window"]
+        return str(window.get("timezone") or default) if isinstance(window, dict) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def read_proposals(base, zone="Asia/Shanghai"):
-    """历次提案里的每一条、历次的效果结论、撞了编号的窗口。同一个窗口重跑过的（-2、-3）只认最新一份。"""
-    runs = {}
+    """历次提案里的每一条、历次的效果结论、撞了编号的窗口、认不出时区的目录。同一个窗口重跑过的（-2、-3）只认最新一份。"""
+    runs, unknown = {}, []
     for entry in sorted(base.iterdir()) if base.is_dir() else []:
         found = OUT_DIR.match(entry.name)
         if not found or not (entry / "提案.md").is_file():
             continue
-        window, rank = (found.group(1), found.group(2), window_zone(entry, zone)), int(found.group(3) or 1)
+        where = window_zone(entry, zone)
+        if where is None:  # 清单读不了：这一期的提案照样进总账，但不当成哪个窗口的重跑，也不会被当前窗口豁免
+            unknown.append(entry.name)
+        window, rank = (found.group(1), found.group(2), where or "?" + entry.name), int(found.group(3) or 1)
         if window not in runs or rank > runs[window][0]:  # 同一个窗口（起止日、时区都一样）重跑过的只认最新一份
             runs[window] = (rank, entry)
     latest, conflicts = {}, []
@@ -590,7 +594,7 @@ def read_proposals(base, zone="Asia/Shanghai"):
         start, end, where = window
         if start in latest:
             conflicts.append("%s 与 %s" % (latest[start][1].name, runs[window][1].name))
-        latest[start] = (runs[window][0], runs[window][1], end, where)
+        latest[start] = (runs[window][0], runs[window][1], end, None if where.startswith("?") else where)
     items, verdicts = {}, defaultdict(list)
     for start in sorted(latest):
         _, entry, end, where = latest[start]
@@ -612,7 +616,7 @@ def read_proposals(base, zone="Asia/Shanghai"):
                 "decision": None, "decided": None, "issues": [], "prs": [], "notes": []}
         for found in VERDICT_LINE.finditer(text):
             verdicts[found.group(1)].append({"date": end, "verdict": found.group(2)})
-    return items, verdicts, conflicts
+    return items, verdicts, conflicts, unknown
 
 
 def normal_decision(text):
@@ -968,7 +972,7 @@ def plan_run(rows, find_new=False, verified=True, why="开着的任务单、合�
 
 def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=DEFAULT_USAGE, scan_dir=None, find_new=False, zone="Asia/Shanghai"):
     base = Path(base).expanduser()
-    items, verdicts, conflicts = read_proposals(base, zone)
+    items, verdicts, conflicts, unknown = read_proposals(base, zone)
     unparsed = read_decisions(base / "decisions.md", items)
     facts, open_issues, open_prs, prs = repo_facts(repo), load_open(issues_path), load_open(prs_path), load_listing(prs_path)
     usage = Usage(Path(usage_path).expanduser(), base, Path(scan_dir).expanduser() if scan_dir else None, zone)
@@ -977,6 +981,8 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
         gaps.append("ledger_decisions_unparsed")
     if conflicts:
         gaps.append("ledger_window_conflict")
+    if unknown:
+        gaps.append("ledger_window_unknown")
     if open_issues is None:
         gaps.append("ledger_issues_missing")
     if open_prs is None:
@@ -1001,11 +1007,13 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
     window = OUT_DIR.match(Path(scan_dir).name) if scan_dir else None
     why = ("开着的任务单、合并请求或本机仓库没读到" if not readable else
            "decisions.md 第 %s 行认不出来（可能是手写的决定）" % "、".join(str(n) for n in unparsed) if unparsed else
-           "历次提案目录里有编号相撞的窗口（%s），之前的提案认不全" % "；".join(conflicts))
-    plan = plan_run(rows, find_new, verified=readable and not unparsed and not conflicts, why=why,
-                    current=(window.group(1), window.group(2), window_zone(scan_dir, zone)) if window else None, conflicts=conflicts)
+           "历次提案目录里有编号相撞的窗口（%s），之前的提案认不全" % "；".join(conflicts) if conflicts else
+           "历次目录 %s 的 sessions.json 没有或读不了，认不出那一期是哪个时区跑的" % "、".join(unknown))
+    here = window_zone(scan_dir, zone) if window else None  # 这次的清单也读不了时，谁都不豁免
+    plan = plan_run(rows, find_new, verified=readable and not unparsed and not conflicts and not unknown, why=why,
+                    current=(window.group(1), window.group(2), here) if here else None, conflicts=conflicts)
     return dict(plan, schema=SCHEMA_VERSION, today=today, base=str(base), repo=str(repo), main=facts["main"] if facts else None,
-                gaps=gaps, decisions_unparsed_lines=unparsed, items=rows,
+                gaps=gaps, decisions_unparsed_lines=unparsed, window_unknown=unknown, items=rows,
                 push=[r["id"] for r in sorted(rows, key=lambda r: r["stage"] != "待批") if r["group"] == "push"],  # 等常浩回话的排最前
                 due=[r["id"] for r in rows if r["group"] == "due"])
 
@@ -1042,7 +1050,10 @@ def render_ledger(ledger):
              "每条提案走到哪一站。状态是现推的：提案和决定来自 `%s`，合没合看本机 my-skills 仓库 `%s` 的提交标题（没有 fetch），"
              "写没写看本机分支，用没用看调用记录。" % (short_home(ledger["base"]), ledger["main"] or "读不了"),
              "- 缺口：%s" % ("、".join(ledger["gaps"]) if ledger["gaps"] else "无"),
-             "- 这期出不出新提案：%s。" % _hold_text(ledger), ""]
+             "- 这期出不出新提案：%s。" % _hold_text(ledger)]
+    if ledger.get("window_unknown"):
+        lines.append("- 历次目录 %s 的 sessions.json 没有或读不了，认不出那一期是哪个时区跑的：它的提案不算这次窗口的重跑，这次也不自动接着做。" % "、".join(ledger["window_unknown"]))
+    lines.append("")
     by_id = dict((r["id"], r) for r in rows)
     lines += ["## 这次接着做的（%d 条，提案写完后照 SKILL.md 第 7 节做）" % len(ledger["resume"]), ""]
     lines += ["- %s %s：%s。任务单 %s%s%s" % (
@@ -1127,7 +1138,7 @@ def cmd_decide(args):
     if not ITEM_ID.match(args.item):
         sys.stderr.write("编号要写成「窗口开始日/编号」，如 2026-11-16/N1。\n")
         return 2
-    items, _, _ = read_proposals(base)
+    items = read_proposals(base)[0]
     if args.item not in items and not args.force:
         sys.stderr.write("历次提案里没有 %s。确认编号；确实要记，加 --force。\n" % args.item)
         return 2

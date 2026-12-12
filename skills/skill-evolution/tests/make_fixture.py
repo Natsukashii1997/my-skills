@@ -167,6 +167,8 @@ def build_ledger_case(root, hold=False):
     base, repo = root / "base", root / "repo"
     (base / "2026-10-19_2026-10-26").mkdir(parents=True, exist_ok=True)
     (base / "2026-10-19_2026-10-26" / "提案.md").write_text(OLD_PROPOSAL, encoding="utf-8")
+    (base / "2026-10-19_2026-10-26" / "sessions.json").write_text(json.dumps(  # 那一期的清单：总账靠它认这一期是哪个时区跑的
+        {"window": {"start": "2026-10-19", "end_exclusive": "2026-10-26", "timezone": "Asia/Shanghai"}, "usage": [], "gaps": []}) + "\n", encoding="utf-8")
     (base / "decisions.md").write_text(OLD_DECISIONS.replace("| 2026-10-26 | 2026-10-19 周 N2 竞品周扫 | 观察 | my-skills#12 |\n", "") if hold else OLD_DECISIONS, encoding="utf-8")
     (repo / "skills" / "doc-polish").mkdir(parents=True, exist_ok=True)
     (repo / "skills" / "doc-polish" / "SKILL.md").write_text("---\nname: doc-polish\n---\n", encoding="utf-8")

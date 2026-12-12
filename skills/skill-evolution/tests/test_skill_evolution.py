@@ -582,6 +582,16 @@ class LedgerCase(unittest.TestCase):
         folder = base / ("%s_%s" % (start, end))
         folder.mkdir()
         (folder / "提案.md").write_text(body, encoding="utf-8")
+        self.add_scan(folder)
+
+    @staticmethod
+    def add_scan(folder, zone="Asia/Shanghai"):
+        """那一期的会话清单（只有窗口）：总账靠它认这一期是哪个时区跑的。"""
+        folder.mkdir(parents=True, exist_ok=True)
+        window = {"start": folder.name[:10], "end_exclusive": folder.name[11:21]}
+        if zone:
+            window["timezone"] = zone
+        (folder / "sessions.json").write_text(json.dumps({"window": window, "usage": [], "gaps": []}), encoding="utf-8")
 
     def test_written_but_not_handed_in_is_pushed(self):
         book, items = self.ledger()
@@ -727,8 +737,9 @@ class LedgerCase(unittest.TestCase):
         def book(folders, current, decided=()):
             base = self.tmp / ("win-%d" % len(list(self.tmp.iterdir())))
             for name, title in folders:
-                (base / name).mkdir(parents=True)
+                self.add_scan(base / name)
                 (base / name / "提案.md").write_text(GOOD.replace("### N1 项目推进说明", "### N1 %s" % title), encoding="utf-8")
+            self.add_scan(base / current)
             for key in decided:
                 run_cli(["decide", key, "不做", "--date", "2026-11-03", "--base", str(base)])
             return se.build_ledger(base, self.root / "repo", "2026-11-17", self.root / "issues.json", self.root / "prs.json",
@@ -770,6 +781,32 @@ class LedgerCase(unittest.TestCase):
         clash = book([("2026-10-19_2026-10-26", "Asia/Shanghai", True), ("2026-10-19_2026-10-26-2", "America/Los_Angeles", True)], "2026-11-09_2026-11-16")
         self.assertEqual((clash["hold"], clash["resume"]), (True, []))
         self.assertIn("ledger_window_conflict", clash["gaps"])
+
+    def test_unreadable_scan_of_an_old_window_is_not_exempted(self):
+        """历史那一期的清单没有、读不了或坏了：认不出它是哪个时区跑的，不能被这次同起止日的窗口豁免，也不自动接。"""
+        def book(damage):
+            base = self.tmp / ("lost-%d" % len(list(self.tmp.iterdir())))
+            old = base / "2026-10-19_2026-10-26"
+            self.add_scan(old, "America/Los_Angeles")  # 当初是洛杉矶时间跑的，有没回话的提案
+            (old / "提案.md").write_text(GOOD, encoding="utf-8")
+            damage(old / "sessions.json")
+            self.add_scan(base / "2026-10-19_2026-10-26-2", "Asia/Shanghai")  # 这次用北京时间重跑同样的起止日
+            ledger = se.build_ledger(base, self.root / "repo", "2026-11-17", self.root / "issues.json", self.root / "prs.json",
+                                     self.root / "usage.jsonl", scan_dir=base / "2026-10-19_2026-10-26-2")
+            if (old / "sessions.json").exists():
+                (old / "sessions.json").chmod(0o600)
+            return ledger
+        ways = {"没有": lambda f: f.unlink(), "不是 JSON": lambda f: f.write_text("{坏了", encoding="utf-8"),
+                "没有 window": lambda f: f.write_text("{}", encoding="utf-8"), "window 不是对象": lambda f: f.write_text('{"window": "x"}', encoding="utf-8")}
+        if os.geteuid() != 0:
+            ways["没有读权限"] = lambda f: f.chmod(0)
+        for name, damage in ways.items():
+            ledger = book(damage)
+            self.assertEqual((ledger["unanswered"], ledger["hold"], ledger["resume"]), (["2026-10-19/E1", "2026-10-19/N1"], True, []), name)
+            self.assertIn("ledger_window_unknown", ledger["gaps"], name)
+            self.assertIn("2026-10-19_2026-10-26 的 sessions.json 没有或读不了", se.render_ledger(ledger), name)
+        fine = book(lambda f: f.write_text(json.dumps({"window": {"start": "2026-10-19", "end_exclusive": "2026-10-26"}, "usage": []}), encoding="utf-8"))
+        self.assertEqual((fine["unanswered"], fine["hold"], fine["gaps"]), ([], False, []))  # 清单读得到、只是没记时区：按默认的北京时间，算同一个窗口
 
     def test_mixed_scan_timezones_count_as_a_gap(self):
         """各期清单时区不一致时，按日期看是接上的，实际中间可能有空档：报成缺口，check 不让判「见效」「没机会」。"""
@@ -1022,8 +1059,11 @@ class LedgerCase(unittest.TestCase):
         again = se.build_ledger(*args, find_new=True)
         self.assertFalse(again["hold"])
         self.assertIn("用户说了这次照常找新候选", se.render_ledger(again))
+        self.add_scan(self.tmp / "2026-10-19_2026-10-26-2")
         rerun = se.build_ledger(*args, scan_dir=self.tmp / "2026-10-19_2026-10-26-2")  # 同一个窗口重跑：它自己上一版的提案不算没回话
         self.assertEqual((rerun["unanswered"], rerun["hold"]), ([], False))
+        blind = se.build_ledger(*args, scan_dir=self.tmp / "2026-10-19_2026-10-26-3")  # 这次的清单没有：认不出是不是同一个窗口，不豁免
+        self.assertEqual((blind["unanswered"], blind["hold"]), (["2026-10-19/N2"], True))
 
     def test_approved_but_only_recommended_to_watch_is_not_started(self):
         base = self.copy_base()
