@@ -438,21 +438,25 @@ class CheckCase(unittest.TestCase):
         self.assertEqual(se.check_proposal(wrong.replace("还没做，批了之后没人动", "做了没交，分支停了 13 天"), self.IDS, (), ledger), [])
 
     def test_verdicts_need_the_data_to_back_them(self):
-        def ledger(hook, scan, windows, gaps=()):
-            return {"push": [], "due": ["2026-10-19/E1"], "items": [
-                {"id": "2026-10-19/E1", "stage": "该回量", "usage": {"hook": hook, "scan": scan, "scan_windows": windows, "scan_gaps": list(gaps)}}]}
+        def ledger(hook, scan, windows, gaps=(), missing=()):
+            return {"push": [], "due": ["2026-10-19/E1"], "items": [{"id": "2026-10-19/E1", "stage": "该回量", "usage": {
+                "hook": hook, "scan": scan, "scan_windows": windows, "scan_gaps": list(gaps), "scan_missing": list(missing)}}]}
         def says(verdict, book):
             text = GOOD.replace("## 四、上线后的效果\n\n无", "## 四、上线后的效果\n\n- **2026-10-19/E1 doc-polish**：%s。H05。" % verdict)
             return se.check_proposal(text, self.IDS, (), book)
         self.assertTrue(any("却判了「见效」" in p for p in says("见效", ledger(0, 0, 1))))
         self.assertEqual(says("见效", ledger(0, 2, 1)), [])   # 斜杠命令调用的，钩子记不到
         self.assertEqual(says("没触发", ledger(0, 0, 1)), [])
-        for verdict in ("见效", "没触发", "没机会"):  # 两个口径都没有上线后的数据：只能判数据不足
-            self.assertTrue(any("只能判「数据不足」" in p for p in says(verdict, ledger(None, 0, 0))), verdict)
-        self.assertEqual(says("数据不足", ledger(None, 0, 0)), [])
-        self.assertEqual(says("没触发", ledger(0, 0, 0)), [])  # 钩子有数据就够判「该用没用」
-        self.assertTrue(any("却判了「没机会」" in p for p in says("没机会", ledger(0, 0, 1, ["codex_zst_unread"]))))  # 清单看不全，不能说没遇到
-        self.assertTrue(any("却判了「没机会」" in p for p in says("没机会", ledger(0, 0, 0))))
+        for hook in (None, 0, 3):  # 上线后没有完整一期的清单：钩子有没有数都一样，只能判数据不足或被纠正
+            for verdict in ("见效", "没触发", "没机会"):
+                self.assertTrue(any("还没有完整一期的会话清单" in p for p in says(verdict, ledger(hook, 0, 0))), (hook, verdict))
+            self.assertEqual(says("数据不足", ledger(hook, 0, 0)), [])
+            self.assertEqual(says("被纠正", ledger(hook, 0, 0)), [])
+        for holes in ({"gaps": ["codex_zst_unread"]}, {"missing": ["2026-10-27 至 2026-11-01"]}):  # 清单有缺口，或中间有几段没有清单
+            for verdict in ("见效", "没机会"):  # 看不全就说不了「没被纠正」「没遇到场景」
+                self.assertTrue(any("没看全" in p for p in says(verdict, ledger(1, 2, 1, **holes))), (holes, verdict))
+            self.assertEqual(says("没触发", ledger(0, 0, 1, **holes)), [])  # 看到了一次该用没用的机会，这是看到了的事
+            self.assertEqual(says("被纠正", ledger(1, 2, 1, **holes)), [])
         self.assertEqual(says("没机会", ledger(0, 0, 1)), [])
 
     def test_resumed_items_must_say_so(self):
@@ -686,6 +690,75 @@ class LedgerCase(unittest.TestCase):
         by_day = se.Usage(hook, base).since("doc-polish", "2026-10-27", "2026-11-10")  # 只知道日期：上线当天的都不算
         self.assertEqual(by_day["hook"], 1)
 
+    def test_ship_day_follows_the_scan_timezone(self):
+        """合并时刻和清单窗口换到同一个时区再比：UTC 的前一天晚上合并，按北京时间是第二天凌晨，那一期跨着上线日。"""
+        def used(shipped, zone, start="2026-10-27", end="2026-11-03", hook=()):
+            base = self.tmp / ("tz-%d" % len(list(self.tmp.iterdir())))
+            (base / ("%s_%s" % (start, end))).mkdir(parents=True)
+            window = {"start": start, "end_exclusive": end}
+            if zone:
+                window["timezone"] = zone
+            (base / ("%s_%s" % (start, end)) / "sessions.json").write_text(json.dumps(
+                {"window": window, "usage": [{"skill": "doc-polish", "calls": 5}]}), encoding="utf-8")
+            (base / "hook.jsonl").write_text("".join(json.dumps({"time": t, "skill": "doc-polish"}) + "\n" for t in hook), encoding="utf-8")
+            return se.Usage(base / "hook.jsonl", base).since("doc-polish", shipped, "2026-11-10")
+        late = used("2026-10-26T20:00:00+00:00", "Asia/Shanghai")  # 北京时间 10-27 04:00 合并：10-27 开始的一期含合并前的 4 小时
+        self.assertEqual((late["scan"], late["scan_windows"], late["scan_straddle"]), (0, 0, 5))
+        self.assertEqual(used("2026-10-26T20:00:00+00:00", None)["scan_straddle"], 5)  # 清单没记时区的，按默认的北京时间
+        early = used("2026-10-27T10:00:00+08:00", "America/Los_Angeles")  # 洛杉矶时间 10-26 19:00 合并：10-27 开始的一期整期在后
+        self.assertEqual((early["scan"], early["scan_windows"], early["scan_straddle"], early["scan_missing"]), (5, 1, None, ["2026-10-26 至 2026-10-26"]))
+        day_only = used("2026-10-27", "Asia/Shanghai")  # 只有日期的旧记录：上线当天开始的一期一律当跨上线日
+        self.assertEqual((day_only["scan_windows"], day_only["scan_straddle"]), (0, 5))
+        stamps = ("2026-10-26T19:00:00.000Z", "2026-10-26T21:00:00.000Z", "2026-11-10T15:00:00.000Z", "2026-11-10T17:00:00.000Z")
+        self.assertEqual(used("2026-10-26T20:00:00+00:00", "Asia/Shanghai", hook=stamps)["hook"], 2)  # 合并前 1 次不算；北京时间已到 11-11 的 1 次超出截止日
+        self.assertEqual(used("2026-10-27", "Asia/Shanghai", hook=stamps)["hook"], 1)  # 只有日期：北京时间 10-27 当天的两次都不算
+
+    def test_gaps_between_scans_are_reported(self):
+        base = self.tmp / "holes"
+        for start, end in (("2026-10-26", "2026-11-02"), ("2026-11-09", "2026-11-16")):
+            (base / ("%s_%s" % (start, end))).mkdir(parents=True)
+            (base / ("%s_%s" % (start, end)) / "sessions.json").write_text(json.dumps(
+                {"window": {"start": start, "end_exclusive": end}, "usage": [], "gaps": ["codex_zst_unread"] if start < "2026-11" else []}), encoding="utf-8")
+        used = se.Usage(self.tmp / "none.jsonl", base).since("doc-polish", "2026-10-27T10:00:00+08:00", "2026-11-20")
+        self.assertEqual((used["scan_missing"], used["scan_gaps"]), (["2026-11-02 至 2026-11-08"], ["codex_zst_unread"]))  # 跨上线日那期的缺口也算
+
+    def test_windows_are_told_apart_by_both_dates(self):
+        """窗口的身份是开始日加结束日：同一窗口重跑只认最新；同一天开始、结束日不同的不能互相顶替，也不能互相豁免。"""
+        def book(folders, current, decided=()):
+            base = self.tmp / ("win-%d" % len(list(self.tmp.iterdir())))
+            for name, title in folders:
+                (base / name).mkdir(parents=True)
+                (base / name / "提案.md").write_text(GOOD.replace("### N1 项目推进说明", "### N1 %s" % title), encoding="utf-8")
+            for key in decided:
+                run_cli(["decide", key, "不做", "--date", "2026-11-03", "--base", str(base)])
+            return se.build_ledger(base, self.root / "repo", "2026-11-17", self.root / "issues.json", self.root / "prs.json",
+                                   self.root / "usage.jsonl", scan_dir=base / current)
+        rerun = book([("2026-10-19_2026-10-26", "旧"), ("2026-10-19_2026-10-26-2", "新")], "2026-10-19_2026-10-26-3")
+        self.assertEqual((dict((i["id"], i["title"]) for i in rerun["items"])["2026-10-19/N1"][:1], rerun["hold"], rerun["gaps"]), ("新", False, []))
+        other_end = book([("2026-10-19_2026-11-02", "两周")], "2026-10-19_2026-10-26")  # 同一天开始、结束日不同：不是同一个窗口，不豁免
+        self.assertEqual((other_end["unanswered"], other_end["hold"]), (["2026-10-19/E1", "2026-10-19/N1"], True))
+        clash = book([("2026-10-19_2026-10-26", "一周"), ("2026-10-19_2026-11-02", "两周")], "2026-11-09_2026-11-16",
+                     decided=("2026-10-19/N1", "2026-10-19/E1"))  # 编号相撞：认到的那份都回过话了也照样停
+        self.assertEqual((clash["unanswered"], clash["hold"], clash["resume"]), ([], True, []))
+        self.assertIn("ledger_window_conflict", clash["gaps"])
+        self.assertIn("2026-10-19_2026-10-26 与 2026-10-19_2026-11-02", se.render_ledger(clash))
+        self.assertTrue(any("这期不出新提案" in p for p in se.check_ledger(GOOD, clash)))
+        two = book([("2026-10-19_2026-10-26", "甲"), ("2026-10-26_2026-11-02", "乙")], "2026-11-09_2026-11-16", decided=("2026-10-19/N1", "2026-10-19/E1"))
+        self.assertEqual(len(two["items"]), 4)  # 两个不同窗口的提案都进总账
+        self.assertEqual((two["unanswered"], two["hold"]), (["2026-10-26/E1", "2026-10-26/N1"], True))  # 其中一份没回话：停
+
+    def test_item_with_only_a_pull_request_number_is_not_resumed(self):
+        """决定里只记了合并请求号、没有任务单号，那个合并请求又关了没合：不自动接，单列请补任务单号。"""
+        base = self.copy_base()
+        text = (base / "decisions.md").read_text(encoding="utf-8").replace("| 做 | my-skills#11 |", "| 做 | PR #15 |")
+        (base / "decisions.md").write_text(text, encoding="utf-8")
+        prs = self.tmp / "prs-closed.json"
+        prs.write_text(json.dumps([{"number": 15, "title": "interview-intake", "state": "CLOSED", "headRefName": "claude/interview"}]))
+        book, items = self.ledger(base=base, prs=prs)
+        self.assertEqual((items["2026-10-19/N1"]["issues"], items["2026-10-19/N1"]["prs"]), ([], ["15"]))
+        self.assertEqual((items["2026-10-19/N1"]["stage"], book["resume"]), ("已批，没登记任务单", []))
+        self.assertIn("只记了合并请求 #15", items["2026-10-19/N1"]["evidence"])
+
     def test_adding_a_number_keeps_the_approval_date(self):
         """补登记任务单号、合并请求号不改批复日期；常浩又说了一次（不带号）才重新计。"""
         base = self.copy_base()
@@ -810,8 +883,8 @@ class LedgerCase(unittest.TestCase):
                                                          "usage": [{"skill": "doc-polish", "calls": 2}]}), encoding="utf-8")
         book, items = self.ledger(scan_dir=out)
         self.assertEqual((items["2026-10-19/E1"]["usage"]["scan"], items["2026-10-19/E1"]["usage"]["scan_windows"]), (2, 1))
-        self.assertEqual(items["2026-10-19/E1"]["usage"]["scan_from"], "2026-11-02")  # 10-27 上线，头一周没有清单
-        self.assertIn("周扫描记 2 次（上线后 1 期，最早一期从 2026-11-02 开始，上线到那天之间没有清单）", se.render_ledger(book))
+        self.assertEqual(items["2026-10-19/E1"]["usage"]["scan_missing"], ["2026-10-27 至 2026-11-01"])  # 10-27 上线，头一周没有清单
+        self.assertIn("周扫描记 2 次（上线后 1 期，这几段没有清单：2026-10-27 至 2026-11-01）", se.render_ledger(book))
 
     def test_watching_expires_but_unanswered_proposals_never_do(self):
         _, items = self.ledger()
@@ -968,7 +1041,7 @@ class LedgerCase(unittest.TestCase):
 
     def test_plan_picks_at_most_two_and_skips_what_is_moving(self):
         def row(key, stage, group, decided, **more):
-            return dict(more, id=key, stage=stage, group=group, decision="做", decided=decided, progress=decided)
+            return dict(more, id=key, stage=stage, group=group, decision="做", decided=decided, progress=decided, issues=[key])
         rows = [row("2026-10-05/N1", "已批未动", "push", "2026-10-06"), row("2026-10-12/E1", "做了没交", "push", "2026-10-20"),
                 row("2026-10-12/N2", "做了没交", "push", "2026-10-13"), row("2026-10-19/N1", "已批未动", "going", "2026-11-08"),
                 row("2026-10-19/E2", "待合并", "going", "2026-10-26"), row("2026-09-01/E1", "上线观察期", "going", "2026-09-02", shipped="2026-11-01"),
@@ -977,11 +1050,14 @@ class LedgerCase(unittest.TestCase):
         self.assertEqual(plan["resume"], ["2026-10-12/N2", "2026-10-12/E1"])  # 写完没交的先接，其中批得早的在前；刚批的、开着合并请求的不接
         self.assertEqual(len(plan["backlog"]), 5)  # 上线了的和只是观察的不算
         self.assertEqual(se.plan_run(rows, verified=False)["resume"], [])
+        no_issue = [dict(r, issues=[]) if r["id"] == "2026-10-12/N2" else r for r in rows]  # 不管判成哪一站，没有任务单号的不接
+        self.assertNotIn("2026-10-12/N2", se.plan_run(no_issue)["resume"])
         self.assertFalse(plan["hold"])  # 批了没上线的再多，也不拦新提案
-        waiting = rows + [dict(id="2026-10-26/E1", stage="待批", group="push", decision=None)]
+        waiting = rows + [dict(id="2026-10-26/E1", stage="待批", group="push", decision=None, proposed="2026-11-02")]
         self.assertEqual((se.plan_run(waiting)["hold"], se.plan_run(waiting)["unanswered"]), (True, ["2026-10-26/E1"]))
         self.assertFalse(se.plan_run(waiting, find_new=True)["hold"])
-        self.assertFalse(se.plan_run(waiting, current="2026-10-26")["hold"])
+        self.assertFalse(se.plan_run(waiting, current=("2026-10-26", "2026-11-02"))["hold"])
+        self.assertTrue(se.plan_run(waiting, current=("2026-10-26", "2026-11-09"))["hold"])  # 结束日不同就不是同一个窗口
 
     def test_decide_appends_a_row_the_ledger_reads(self):
         base = self.copy_base()

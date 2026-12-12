@@ -566,15 +566,20 @@ def _block(text, head):
 
 
 def read_proposals(base):
-    """历次提案里的每一条和历次的效果结论。同一个窗口重跑过的（-2、-3）只认最新一份。"""
-    latest = {}
+    """历次提案里的每一条、历次的效果结论、撞了编号的窗口。同一个窗口重跑过的（-2、-3）只认最新一份。"""
+    runs = {}
     for entry in sorted(base.iterdir()) if base.is_dir() else []:
         found = OUT_DIR.match(entry.name)
         if not found or not (entry / "提案.md").is_file():
             continue
-        rank = int(found.group(3) or 1)
-        if found.group(1) not in latest or rank > latest[found.group(1)][0]:
-            latest[found.group(1)] = (rank, entry, found.group(2))
+        window, rank = (found.group(1), found.group(2)), int(found.group(3) or 1)
+        if window not in runs or rank > runs[window][0]:  # 同一个窗口（起止日都一样）重跑过的只认最新一份
+            runs[window] = (rank, entry)
+    latest, conflicts = {}, []
+    for start, end in sorted(runs):  # 编号只带开始日：同一天开始、结束日不同的两个窗口编号会撞，只能认结束日晚的那份，并报出来
+        if start in latest:
+            conflicts.append("%s 与 %s" % (latest[start][1].name, runs[(start, end)][1].name))
+        latest[start] = (runs[(start, end)][0], runs[(start, end)][1], end)
     items, verdicts = {}, defaultdict(list)
     for start in sorted(latest):
         _, entry, end = latest[start]
@@ -596,7 +601,7 @@ def read_proposals(base):
                 "decision": None, "decided": None, "issues": [], "prs": [], "notes": []}
         for found in VERDICT_LINE.finditer(text):
             verdicts[found.group(1)].append({"date": end, "verdict": found.group(2)})
-    return items, verdicts
+    return items, verdicts, conflicts
 
 
 def normal_decision(text):
@@ -732,9 +737,11 @@ def prs_of(item, listing, state):
 
 
 class Usage(object):
-    """上线之后用了几次，两个口径分开数：钩子只记 Claude 里的 Skill 工具调用；周扫描还认斜杠命令和读 SKILL.md。"""
+    """上线之后用了几次，两个口径分开数：钩子只记 Claude 里的 Skill 工具调用；周扫描还认斜杠命令和读 SKILL.md。
+    钩子只能添调用数，证明不了「没调用」；没调用、没机会、没被纠正这类结论要靠周扫描的清单看全了才成立。"""
 
-    def __init__(self, hook_path, base, extra=None):
+    def __init__(self, hook_path, base, extra=None, zone="Asia/Shanghai"):
+        self.zone = zone
         self.hook = None
         try:
             self.hook = []
@@ -754,33 +761,44 @@ class Usage(object):
             try:
                 data = json.loads((entry / "sessions.json").read_text(encoding="utf-8"))
                 self.scans.append((data["window"]["start"], data["window"]["end_exclusive"],
-                                   dict((row["skill"], row["calls"]) for row in data.get("usage", [])), list(data.get("gaps") or ())))
+                                   dict((row["skill"], row["calls"]) for row in data.get("usage", [])), list(data.get("gaps") or ()),
+                                   str(data["window"].get("timezone") or zone)))
             except (OSError, ValueError, KeyError, TypeError):
                 continue
 
     def since(self, skill, shipped, until):
-        """shipped：合并的时刻（带时区的完整时间）或只有日期。只有日期时，上线当天的调用分不清前后，不算。"""
-        day, moment = shipped[:10], _moment(shipped) if len(shipped) > 10 else None
+        """shipped：合并的时刻（带时区的完整时间）或只有日期。日期一律换到同一个时区再比：清单的窗口用它自己记的时区，
+        钩子和 until 用 self.zone。只有日期时，上线当天的调用分不清前后，不算。"""
+        moment = _moment(shipped) if len(shipped) > 10 else None
 
         def after(stamp):
             when = _moment(stamp)
+            day = _local_day(when, self.zone) if when else stamp[:10]
             if when and moment:
-                return when >= moment and stamp[:10] <= until
-            return day < stamp[:10] <= until
+                return when >= moment and day <= until
+            return (_local_day(moment, self.zone) if moment else shipped[:10]) < day <= until
 
-        windows, straddle, gaps = {}, {}, set()
-        for start, end, calls, holes in self.scans:  # 同一个窗口重跑过的只算一份
+        windows, straddle, gaps, covered = {}, {}, set(), {}
+        for start, end, calls, holes, zone in self.scans:  # 同一个窗口重跑过的只算一份
+            day = _local_day(moment, zone) if moment else shipped[:10]  # 上线那天，按这份清单自己的时区算
             if end <= day or start > until:
                 continue
             if start > day:  # 整期都在上线之后
                 windows[start] = max(windows.get(start, 0), calls.get(skill, 0))
-                gaps.update(holes)
             else:  # 这一期跨着上线那天：清单只有整期的次数，分不清上线前后
                 straddle[start] = max(straddle.get(start, 0), calls.get(skill, 0))
+            gaps.update(holes)
+            covered[start] = (max(covered.get(start, (end, day))[0], end), day)
+        missing, cursor = [], None
+        for start in sorted(covered):  # 上线那天起到最后一期清单，中间哪几段没有清单
+            end, day = covered[start]
+            cursor = day if cursor is None else cursor
+            if start > cursor:
+                missing.append("%s 至 %s" % (cursor, _plus(start, -1)))
+            cursor = max(cursor, end)
         return {"hook": None if self.hook is None else sum(1 for stamp, name in self.hook if name == skill and after(stamp)),
-                "scan": sum(windows.values()), "scan_windows": len(windows), "scan_gaps": sorted(gaps),
-                "scan_straddle": sum(straddle.values()) if straddle else None,
-                "scan_from": min(windows) if windows and not straddle and min(windows) > _plus(day, 1) else None}  # 上线到这一天之间没有清单
+                "scan": sum(windows.values()), "scan_windows": len(windows), "scan_gaps": sorted(gaps), "scan_missing": missing,
+                "scan_straddle": sum(straddle.values()) if straddle else None}
 
 
 def _moment(text):
@@ -789,6 +807,13 @@ def _moment(text):
     except ValueError:
         return None
     return value if value.tzinfo else None
+
+
+def _local_day(moment, zone):
+    try:
+        return moment.astimezone(ZoneInfo(zone)).date().isoformat()
+    except (ZoneInfoNotFoundError, ValueError):
+        return moment.date().isoformat()
 
 
 def _days(later, earlier):
@@ -869,8 +894,9 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors, prs=N
                       "看它卡在审查、检查还是等常浩：开它的会话还在的，催它照工程流程返修、交合并；没人管了的请常浩回「推进 %s」" % item["id"])
         return at("待合并", "going", "合并请求 %s 开着" % names, "开它的会话照工程流程交合并")
     waited = _days(today, item["decided"])
-    if not item["issues"] and not item["prs"]:
-        return at(UNNUMBERED, "push", "批了 %d 天，决定里没记任务单号和合并请求号，总账认不出它做没做" % waited,
+    if not item["issues"]:  # 只记了合并请求号的也算：接着做要靠任务单里的交接，没有任务单就没有授权对象
+        return at(UNNUMBERED, "push", "批了 %d 天，决定里没记任务单号%s，总账认不出它做没做" % (
+            waited, "（只记了合并请求 %s，它现在不是开着也没合并）" % "、".join("#" + n for n in item["prs"]) if item["prs"] else "和合并请求号"),
                   "补记一行：decide %s 做 --issue <号>；已经上线的把合并请求号也记上（--pr <号>）" % item["id"])
     closed = [n for n in item["issues"] if open_issues is not None and n not in open_issues]
     if closed:  # 先于分支判：合并发生在 GitHub 上、本机主干没拉时，本机分支还在，不能当成「做了没交」再接一遍
@@ -897,13 +923,14 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors, prs=N
               "批了 %d 天（%s），没有分支也没有合并请求" % (waited, links), "照 references/after-approval.md 第 2 节开工", progress=item["decided"])
 
 
-def plan_run(rows, find_new=False, verified=True, why="开着的任务单、合并请求或本机仓库没读到", current=None):
-    """这次运行怎么排。之前的提案还有没回话的，这期不出新提案（find_new：用户明说照常找；current：这次复盘的窗口，
-    同一个窗口重跑时它自己上一版的提案不算）；卡住的已批条目里挑最多 RESUME_MAX 条这次接着做，接过 RESUME_TRIES 次还没有
+def plan_run(rows, find_new=False, verified=True, why="开着的任务单、合并请求或本机仓库没读到", current=None, conflicts=()):
+    """这次运行怎么排。之前的提案还有没回话的，这期不出新提案（find_new：用户明说照常找；current：这次复盘窗口的起止日，
+    同一个窗口重跑时它自己上一版的提案不算；conflicts：历次目录里编号相撞的窗口，有就认不全之前的提案，一律不出新的）；卡住的已批条目里挑最多 RESUME_MAX 条这次接着做，接过 RESUME_TRIES 次还没有
     新进展的不再自动接。verified：开着的任务单、合并请求和本机仓库都读到了；缺一样就认不准谁真的卡住，这次不自动接。"""
-    unanswered = [r["id"] for r in rows if r["stage"] == "待批" and r["id"].split("/")[0] != current]
+    unanswered = [r["id"] for r in rows if r["stage"] == "待批" and (r["id"].split("/")[0], r.get("proposed")) != tuple(current or ())]
     backlog = [r["id"] for r in rows if r.get("decision") == "做" and r["stage"] in BACKLOG_STAGES]
-    stuck = [r for r in rows if r["group"] == "push" and r["stage"] in RESUMABLE and r.get("decision") == "做" and not r.get("manual")]
+    stuck = [r for r in rows if r["group"] == "push" and r["stage"] in RESUMABLE and r.get("decision") == "做" and not r.get("manual")
+             and r.get("issues")]  # 再拦一道：没有任务单号的，不管上面判成哪一站都不接
     resume, spent, shared = [], [], []
     for row in sorted(stuck, key=lambda r: (RESUMABLE.index(r["stage"]), r.get("decided") or "", r["id"])):  # 离交付近的先接
         tries = [day for day in row.get("resumed") or () if day > (row.get("progress") or "")]  # 有了新提交或常浩又说了一次，重新数
@@ -918,21 +945,24 @@ def plan_run(rows, find_new=False, verified=True, why="开着的任务单、合�
             row["next"] = "任务单号和 %s 记重了，认不准是哪一条的，这次不自动接：请常浩看一眼 decisions.md，改对了再接" % twin
         elif len(resume) < RESUME_MAX and verified:
             resume.append(row["id"])
-    return {"backlog": backlog, "unanswered": unanswered, "hold": bool(unanswered) and not find_new, "find_new": bool(find_new),
+    return {"backlog": backlog, "unanswered": unanswered, "window_conflicts": list(conflicts),
+            "hold": bool(conflicts) or (bool(unanswered) and not find_new), "find_new": bool(find_new),
             "resume": resume, "resume_spent": spent,
             "resume_manual": [r["id"] for r in rows if r.get("manual")], "resume_shared": shared,
             "resume_off": None if verified or not stuck else "%s，认不准谁真的卡住，这次不自动接" % why}
 
 
-def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=DEFAULT_USAGE, scan_dir=None, find_new=False):
+def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=DEFAULT_USAGE, scan_dir=None, find_new=False, zone="Asia/Shanghai"):
     base = Path(base).expanduser()
-    items, verdicts = read_proposals(base)
+    items, verdicts, conflicts = read_proposals(base)
     unparsed = read_decisions(base / "decisions.md", items)
     facts, open_issues, open_prs, prs = repo_facts(repo), load_open(issues_path), load_open(prs_path), load_listing(prs_path)
-    usage = Usage(Path(usage_path).expanduser(), base, Path(scan_dir).expanduser() if scan_dir else None)
+    usage = Usage(Path(usage_path).expanduser(), base, Path(scan_dir).expanduser() if scan_dir else None, zone)
     gaps = []
     if unparsed:
         gaps.append("ledger_decisions_unparsed")
+    if conflicts:
+        gaps.append("ledger_window_conflict")
     if open_issues is None:
         gaps.append("ledger_issues_missing")
     if open_prs is None:
@@ -955,8 +985,11 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
         rows.append(item)
     readable = facts is not None and open_issues is not None and open_prs is not None
     window = OUT_DIR.match(Path(scan_dir).name) if scan_dir else None
-    plan = plan_run(rows, find_new, verified=readable and not unparsed, current=window.group(1) if window else None,
-                    why="开着的任务单、合并请求或本机仓库没读到" if not readable else "decisions.md 第 %s 行认不出来（可能是手写的决定）" % "、".join(str(n) for n in unparsed))
+    why = ("开着的任务单、合并请求或本机仓库没读到" if not readable else
+           "decisions.md 第 %s 行认不出来（可能是手写的决定）" % "、".join(str(n) for n in unparsed) if unparsed else
+           "历次提案目录里有编号相撞的窗口（%s），之前的提案认不全" % "；".join(conflicts))
+    plan = plan_run(rows, find_new, verified=readable and not unparsed and not conflicts, why=why,
+                    current=(window.group(1), window.group(2)) if window else None, conflicts=conflicts)
     return dict(plan, schema=SCHEMA_VERSION, today=today, base=str(base), repo=str(repo), main=facts["main"] if facts else None,
                 gaps=gaps, decisions_unparsed_lines=unparsed, items=rows,
                 push=[r["id"] for r in sorted(rows, key=lambda r: r["stage"] != "待批") if r["group"] == "push"],  # 等常浩回话的排最前
@@ -965,6 +998,8 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
 
 def _hold_text(ledger):
     waiting = ledger["unanswered"]
+    if ledger.get("window_conflicts"):
+        return "历次提案目录里有同一天开始、结束日不同的窗口（%s），编号相撞，总账只认得结束日晚的那份，之前的提案认不全：这期不出新提案，先请常浩把目录理清" % "；".join(ledger["window_conflicts"])
     if ledger["hold"]:
         return "有 %d 条提案还没回话（%s）：这期不出新提案，先请常浩逐条回话（同意、不同意都算）；总账和回量照做" % (len(waiting), "、".join(waiting))
     if waiting:
@@ -980,7 +1015,7 @@ def _usage_text(row):
     cross = "；跨着上线那天的一期记了 %d 次，分不清上线前后，不算" % used["scan_straddle"] if used.get("scan_straddle") is not None else ""
     if not used["scan_windows"]:
         return "%s；周扫描没有上线后完整一期的清单，这个口径没数据（不是 0 次）%s" % (hook, cross)
-    late = "，最早一期从 %s 开始，上线到那天之间没有清单" % used["scan_from"] if used.get("scan_from") else ""
+    late = "，这几段没有清单：%s" % "、".join(used["scan_missing"]) if used.get("scan_missing") else ""
     holes = "，清单有缺口：%s" % "、".join(used["scan_gaps"]) if used.get("scan_gaps") else ""
     return "%s；周扫描记 %d 次（上线后 %d 期%s%s）%s" % (hook, used["scan"], used["scan_windows"], late, holes, cross)
 
@@ -1052,7 +1087,7 @@ def cmd_ledger(args):
         sys.stderr.write("参数错误：%s\n" % error)
         return 2
     ledger = build_ledger(args.base, Path(args.repo).expanduser() if args.repo else default_repo(), today,
-                          args.issues, args.prs, args.usage or DEFAULT_USAGE, args.out, args.find_new)
+                          args.issues, args.prs, args.usage or DEFAULT_USAGE, args.out, args.find_new, args.timezone)
     text = render_ledger(ledger)
     if args.out:
         out = Path(args.out).expanduser()
@@ -1078,7 +1113,7 @@ def cmd_decide(args):
     if not ITEM_ID.match(args.item):
         sys.stderr.write("编号要写成「窗口开始日/编号」，如 2026-11-16/N1。\n")
         return 2
-    items, _ = read_proposals(base)
+    items, _, _ = read_proposals(base)
     if args.item not in items and not args.force:
         sys.stderr.write("历次提案里没有 %s。确认编号；确实要记，加 --force。\n" % args.item)
         return 2
@@ -1145,7 +1180,7 @@ def check_ledger(text, ledger):
             problems.append("总账里 %s 列在「这次接着做的」，提案「## %s」里它那一条要写明「%s」：提案交付后照 SKILL.md 第 7 节接着做，不用等常浩再说一次。" % (
                 key, SECTIONS[0], RESUME_MARK))
     if ledger.get("hold"):
-        waiting = "、".join(ledger.get("unanswered") or ())
+        waiting = "、".join(ledger.get("unanswered") or ()) or "历次目录里有编号相撞的窗口，认不全"
         for head in ITEM_HEAD.finditer(text):
             problems.append("第 %d 行 %s：之前的提案还有没回话的（%s），这期不出新提案（见 ledger.md 开头）。删掉这一条，第二、三节写「无」并说明原因；"
                             "等常浩回话的那几条写在第一节最前面。" % (text.count("\n", 0, head.start()) + 1, head.group(1) + head.group(2), waiting))
@@ -1156,16 +1191,21 @@ def check_ledger(text, ledger):
                 key, SECTIONS[3], key, "、".join("「%s」" % v for v in VERDICTS)))
             continue
         used = (rows.get(key) or {}).get("usage") or {}
-        blind = key in rows and used.get("hook") is None and not used.get("scan_windows")  # 两个口径都没有上线后的数据
-        if blind and judged[key] != "数据不足":
-            problems.append("总账里 %s 上线后两个口径都没有数据（钩子没读到，也没有上线后完整一期的清单），提案「## %s」只能判「数据不足」，写明缺什么。" % (
-                key, SECTIONS[3]))
+        seen = used.get("scan_windows")  # 上线后完整的清单有几期
+        holes = "；".join(part for part in (
+            "清单有缺口（%s）" % "、".join(used["scan_gaps"]) if used.get("scan_gaps") else "",
+            "这几段没有清单（%s）" % "、".join(used["scan_missing"]) if used.get("scan_missing") else "") if part)
+        if key not in rows or judged[key] in ("数据不足", "被纠正"):
+            continue  # 「被纠正」是看到了的事，清单不全也成立
+        if not seen:
+            problems.append("总账里 %s 上线后还没有完整一期的会话清单，提案「## %s」判了「%s」：钩子只记 Claude 里的 Skill 工具调用，单凭它证明不了没调用、没机会；"
+                            "判「数据不足」并写明缺什么（确有冲着它的纠正的判「被纠正」）。" % (key, SECTIONS[3], judged[key]))
         elif judged[key] == "见效" and not (used.get("hook") or used.get("scan")):
             problems.append("总账里 %s 上线后没有记到一次调用，提案「## %s」却判了「见效」：没用过的不能判见效，有机会没调用是「没触发」，没遇到场景是「没机会」。" % (
                 key, SECTIONS[3]))
-        elif judged[key] == "没机会" and (used.get("scan_gaps") or not used.get("scan_windows")):
-            problems.append("总账里 %s 上线后的会话清单%s，提案「## %s」却判了「没机会」：看不全的时候不能说没遇到场景，判「数据不足」并写明缺什么。" % (
-                key, "有缺口（%s）" % "、".join(used["scan_gaps"]) if used.get("scan_gaps") else "一期完整的都没有", SECTIONS[3]))
+        elif judged[key] in ("见效", "没机会") and holes:
+            problems.append("总账里 %s 上线后的会话没看全：%s。提案「## %s」却判了「%s」：看不全就说不了「没遇到场景」或「没被纠正」，判「数据不足」并写明缺什么。" % (
+                key, holes, SECTIONS[3], judged[key]))
     return problems
 
 
