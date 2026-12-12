@@ -551,7 +551,7 @@ DEFAULT_USAGE = Path.home() / "Library" / "Application Support" / "agent-kit" / 
 STALL_UNSTARTED, STALL_UNSHIPPED, WATCH_LIMIT = 7, 3, 28
 STALL_UNMERGED = 7  # 合并请求开了这么多天还没合，算卡住，排进先推进的
 REVIEW_AFTER, REVIEW_AGAIN_IDLE, REVIEW_AGAIN_NODATA, IDLE_STRIKES = 14, 28, 14, 2
-# 常浩 2026-12-13 定（my-skills#217）：之前的提案没逐条回话（同意、不同意都算），这期不出新提案；
+# 常浩 2026-12-12、12-13 定（my-skills#217，见 docs/DECIDED.md）：之前的提案没逐条回话（同意、不同意都算），这期不出新提案；
 # 批过卡住的每次自动接着做最多 RESUME_MAX 条，同一条连接 RESUME_TRIES 次没有新提交就不再自动接。
 RESUME_MAX, RESUME_TRIES = 2, 2
 RESUMABLE = ("做了没交", "已批未动")
