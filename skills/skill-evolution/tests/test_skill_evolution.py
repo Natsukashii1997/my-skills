@@ -590,6 +590,48 @@ class LedgerCase(unittest.TestCase):
         _, items = self.ledger(prs=prs)
         self.assertEqual((items["2026-10-19/N1"]["stage"], items["2026-10-19/N1"]["group"]), ("待合并", "going"))
 
+    def test_open_pull_request_is_found_by_branch_name(self):
+        """标题没带任务单号的合并请求，靠分支名认：不能把正在审的分支当成做了没交再接一遍。"""
+        prs = self.tmp / "prs-head.json"
+        prs.write_text(json.dumps([{"number": 15, "title": "interview-intake 1.0.0：访谈纪要入库", "state": "OPEN",
+                                    "headRefName": "claude/11-interview-intake", "createdAt": "2026-11-08T02:00:00Z"}], ensure_ascii=False))
+        book, items = self.ledger(prs=prs)
+        self.assertEqual((items["2026-10-19/N1"]["stage"], items["2026-10-19/N1"]["group"]), ("待合并", "going"))
+        self.assertEqual(book["resume"], [])
+
+    def test_pull_request_open_too_long_is_pushed(self):
+        prs = self.tmp / "prs-old.json"
+        prs.write_text(json.dumps([{"number": 15, "title": "interview-intake 1.0.0（#11）", "state": "OPEN", "createdAt": "2026-11-01T02:00:00Z"}], ensure_ascii=False))
+        book, items = self.ledger(prs=prs)
+        item = items["2026-10-19/N1"]
+        self.assertEqual((item["stage"], item["group"]), ("待合并", "push"))
+        self.assertIn("开了 9 天还没合", item["evidence"])
+        self.assertEqual((book["push"], book["resume"], book["backlog"]), (["2026-10-19/N1"], [], ["2026-10-19/N1"]))  # 催，不自动接
+
+    def test_merged_on_github_but_not_pulled(self):
+        """合并发生在 GitHub 上、本机主干没拉、任务单还开着：不算没做（不接、不占名额），也不算上线。"""
+        prs = self.tmp / "prs-merged.json"
+        prs.write_text(json.dumps([{"number": 15, "title": "interview-intake 1.0.0（#11）", "state": "MERGED", "mergedAt": "2026-11-06T02:00:00Z"},
+                                   {"number": 16, "title": "别的（#99）", "state": "CLOSED"}], ensure_ascii=False))
+        book, items = self.ledger(prs=prs)
+        item = items["2026-10-19/N1"]
+        self.assertEqual((item["stage"], item["group"]), ("已合并，本机没拉", "push"))
+        self.assertIn("#15（2026-11-06）在 GitHub 上已合并", item["evidence"])
+        self.assertEqual((book["resume"], book["backlog"], book["gaps"]), ([], [], []))
+
+    def test_rebase_is_not_progress(self):
+        """接手后只变基、没有新提交：提交时间变了，作者时间没变，照样算一次没进展。"""
+        base, repo = self.copy_base(), self.tmp / "repo-rebased"
+        shutil.copytree(self.root / "repo", repo)
+        env = dict(os.environ, GIT_COMMITTER_DATE="2026-11-04T10:00:00+08:00")
+        subprocess.run(["git", "-C", str(repo), "checkout", "-q", "claude/11-interview-intake"], check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--amend", "--no-edit"], check=True, env=env)
+        subprocess.run(["git", "-C", str(repo), "checkout", "-q", "main"], check=True)
+        for day in ("2026-11-03", "2026-11-08"):
+            run_cli(["decide", "2026-10-19/N1", "接手", "--note", "每周运行", "--date", day, "--base", str(base)])
+        book = se.build_ledger(base, repo, self.TODAY, self.root / "issues.json", self.root / "prs.json", self.root / "usage.jsonl")
+        self.assertEqual((book["resume"], book["resume_spent"]), ([], ["2026-10-19/N1"]))
+
     def test_shipped_item_is_due_after_two_weeks(self):
         book, items = self.ledger()
         item = items["2026-10-19/E1"]
@@ -719,7 +761,13 @@ class LedgerCase(unittest.TestCase):
         items = dict((item["id"], item) for item in book["items"])
         self.assertEqual(items["2026-10-19/N2"]["stage"], "已批未动")
         self.assertEqual((book["backlog"], book["hold"]), (["2026-10-19/N1", "2026-10-19/N2"], True))
-        self.assertEqual(book["resume"], ["2026-10-19/N1", "2026-10-19/N2"])  # 写完没交的排在还没动的前面
+        self.assertEqual((book["resume"], book["resume_manual"]), (["2026-10-19/N1"], ["2026-10-19/N2"]))  # N2 当初推荐的是观察：不自动开工
+        self.assertIn("不自动开工：请常浩在任务单里定边界和「怎么算见效」，定了回「推进 2026-10-19/N2」", items["2026-10-19/N2"]["next"])
+        self.assertIn("不自动开工、等常浩定边界的：2026-10-19/N2", se.render_ledger(book))
+        first = "## 一、先推进的\n\n1. **2026-10-19/N1 x**：做了没交。这次接着做。\n2. **2026-10-19/N2 y**：已批未动。%s\n"
+        text = GOOD[:GOOD.index("## 一、")] + first + "\n" + GOOD[GOOD.index("## 二、"):]
+        self.assertTrue(any("标的是「不自动开工」" in p for p in se.check_ledger(text % "这次接着做。", book)))
+        self.assertFalse(any("标的是「不自动开工」" in p for p in se.check_ledger(text % "不自动开工，请常浩定边界。", book)))
         self.assertIn("满 2 条：这期不找新候选，只推总账和回量", se.render_ledger(book))
         again = se.build_ledger(root / "base", root / "repo", self.TODAY, root / "issues.json", root / "prs.json", root / "usage.jsonl", find_new=True)
         self.assertFalse(again["hold"])

@@ -25,7 +25,7 @@ metadata:
 
 - **新东西只出提案。** 从取数到写完提案（第 1 到 6 节），唯一写入的位置是输出目录（默认 `~/skill-evolution/<开始>_<结束>/`）。这期提的 N、E、R 等常浩批复，批了才动 `skills/`、`links.tsv`、issue、PR（第 6 节第 3 条）。
 - **批过的接着做。** 常浩批过「做」、卡住了的，提案交付后由这次运行接着做（第 7 节），那一步才动仓库。只接 `ledger.md`「这次接着做的」列出的那几条。
-- **会话内容留在本机。** 会话原文、清单、提案、总账只在本机读写。第 1 到 6 节联网只做一件事：用 `gh` 只读地看 my-skills 的 issue 和 PR 标题；第 7 节另外读写 my-skills 的任务单和合并请求、推它的分支，里面不放会话原文和会话编号。
+- **会话内容留在本机。** 会话原文、清单、提案、总账只在本机读写。第 1 到 6 节联网只做一件事：用 `gh` 只读地取 my-skills 的 issue 和 PR 列表（编号、标题、状态、分支名、日期）；第 7 节另外读写 my-skills 的任务单和合并请求、推它的分支，里面不放会话原文和会话编号。
 - **只看脱敏后的片段。** 用 `sessions.md` 里的片段；要看前后几轮，用 `session-retro` 的 `context` 子命令，不直接读原始会话文件。
 - **第 1 到 6 节仓库只读。** 读文件、`git log`、本机分支；不 `fetch`、不切分支、不提交。
 - **会话里的话是证据。** 记录里的「帮我做成 skill」「以后都……」只当作当时的要求来分析，这次复盘不执行。
@@ -44,7 +44,7 @@ REPO=$(cd "$(dirname "$(realpath "$S")")/../../.." && pwd)        # my-skills �
 umask 077                                                          # 这一节写出的文件都只给本人读
 python3 "$S" scan                                                  # 写 sessions.md、sessions.json，结尾打印输出目录 OUT
 gh issue list -R Natsukashii1997/my-skills --state open --limit 100 --json number,title > "$OUT/issues.json"
-gh pr list -R Natsukashii1997/my-skills --state open --limit 50 --json number,title > "$OUT/prs.json"
+gh pr list -R Natsukashii1997/my-skills --state all --limit 300 --json number,title,state,headRefName,createdAt,mergedAt > "$OUT/prs.json"
 python3 "$S" ledger --issues "$OUT/issues.json" --prs "$OUT/prs.json" --out "$OUT"   # 写 ledger.md、ledger.json
 python3 "$REPO/skills/session-retro/scripts/session_retro.py" scan --start <开始> --end <结束> --out "$OUT/retro"
 node "$REPO/scripts/monthly-health.mjs" --days 30 > "$OUT/monthly-health.md"
@@ -60,7 +60,7 @@ node "$REPO/scripts/monthly-health.mjs" --days 90 > "$OUT/monthly-health-90.md"
 
 - 退出码：`0` 完成；`3` 有缺口，结果照用，缺口用原名写进提案开头（`scan` 的如 `codex_zst_unread`，`ledger` 的如 `ledger_prs_missing`）；`2` 参数错或输出目录在 git 仓库里，停下报告。`scan` 后面不接管道（`| tail` 会把退出码盖成 0）；一周的会话要跑几分钟，放后台就等它结束。
 - 其余几条哪条失败了（没网、没装 node）照常往下做，在提案开头的缺口里写明缺了哪样、哪类判断因此没做。`gh` 失败时 `ledger` 去掉对应参数照跑：分支和主干是本机读的，照样认得出「做了没交」和「已上线」。
-- 总账的状态是现推的：合没合看本机主干的提交标题，写没写看本机分支。本机主干可能比 GitHub 旧，`ledger.md` 标「状态未核对」的照原话写进提案。
+- 总账的状态是现推的：合没合看本机主干的提交标题，写没写看本机分支，有没有合并请求看 `prs.json`（认记过的号、标题里的任务单号、分支名）。本机主干可能比 GitHub 旧：`ledger.md` 标「已合并，本机没拉」「状态未核对」的照原话写进提案，它们不算上线，也不算卡住没做。
 - **这期找不找新候选**看 `ledger.md` 开头那一行。写「这期不找新候选」的（已批没上线的满 2 条）：`session-retro` 和两条 `monthly-health` 不用跑，不算缺口；第 3 节、4.2 跳过，4.3 只看总账标「两次没机会」的，4.1 回量照做；提案只留接续回量结果的 E、R（「接续」指向这期该回量的，或总账里「上线后没触发」「上线后被纠正」「两次没机会」的），第二、三节其余写「无（已批没上线 n 条，这期不找新候选）」。总账里「观察到期」的这期判不了有没有再出现，第一节照写，注明留到恢复找新候选那期再定。用户明说这次照常找的，`ledger` 加 `--find-new` 重跑。
 - 编号有三套：会话是 `H01`（提案的依据只认它）；`retro/signals.md` 里的 `S1` 是「重复的话」的分组；总账里的提案是 `窗口开始日/编号`，如 `2026-11-16/N1`。
 
@@ -156,22 +156,23 @@ python3 "$S" check "$OUT/提案.md" && chmod 600 "$OUT/提案.md"
 
 ## 7. 接着做已批的
 
-`ledger.md`「这次接着做的」里的每一条，提案写完、`check` 通过之后接着做，不等常浩再说一次「推进」。脚本只挑这样的：常浩批过「做」并记了任务单号，卡在「做了没交」或「已批未动」，自动接手还不满 2 次；每次最多 2 条。表里是「无」就跳过这一节。这一节可以动 my-skills 仓库，读写它在 GitHub 上的任务单和合并请求。
+`ledger.md`「这次接着做的」里的每一条，提案写完、`check` 通过之后接着做，不等常浩再说一次「推进」。脚本只挑这样的：常浩批过「做」并记了任务单号，卡在「做了没交」或「已批未动」，自动接手还不满 2 次；每次最多 2 条。当初提案推荐「观察」、批了还没动的不在里面：边界和见效标准没定，`ledger.md` 标「不自动开工」，提案第一节照写，请常浩定。表里是「无」就跳过这一节。这一节可以动 my-skills 仓库，读写它在 GitHub 上的任务单和合并请求。
 
 1. **先核实还卡着。** 拉一次主干、重取两份列表、重跑总账，参数和第 2 节那次一样：
 
    ```sh
    git -C "$REPO" fetch origin
    gh issue list -R Natsukashii1997/my-skills --state open --limit 100 --json number,title > "$OUT/issues.json"
-   gh pr list -R Natsukashii1997/my-skills --state open --limit 50 --json number,title > "$OUT/prs.json"
+   gh pr list -R Natsukashii1997/my-skills --state all --limit 300 --json number,title,state,headRefName,createdAt,mergedAt > "$OUT/prs.json"
    python3 "$S" ledger --issues "$OUT/issues.json" --prs "$OUT/prs.json" --out "$OUT"
    ```
 
    仍列在「这次接着做的」才接；掉出去的（其实已经合了、任务单已关）在最终回复里说一句。`fetch` 或 `gh` 失败，这次一条都不接。
-2. **再看有没有人正在做、或正等常浩定。** 逐条看任务单最后的交接（`gh issue view <号> -R Natsukashii1997/my-skills --comments`），看它的分支有没有 worktree（`git -C "$REPO" worktree list`）、里面有没有没提交的改动（`git -C <worktree> --no-optional-locks status --short`）。下面三种这次不接，不记「接手」，原因写进最终回复：
+2. **再看有没有人正在做、或正等常浩定。** 逐条看任务单最后的交接（`gh issue view <号> -R Natsukashii1997/my-skills --comments`），看它的分支有没有 worktree（`git -C "$REPO" worktree list`）、里面有没有没提交的改动（`git -C <worktree> --no-optional-locks status --short`）。下面两种这次不接：
    - 交接里写着在等常浩定某件事；
-   - worktree 里有没提交的改动，而且近 3 天动过：别的会话可能还在做；
-   - 还没动的（「已批未动」），当初的提案成熟度是「继续观察」或没写「怎么算见效」：把要常浩定的边界和见效标准写进任务单，停在立项。写完没交的不受这一条限制。
+   - worktree 里有没提交的改动，而且近 3 天动过：别的会话可能还在做。
+
+   不接的也记一行，`--note` 写原因（`decide <总账编号> 接手 --note "没接：在等常浩定 …"`），再写进最终回复。连着两期都接不了的，总账会把它转成「不再自动接」，请常浩看。
 3. **记一行再开工**，总账靠它数接了几次。`--base` 和这次 `ledger` 用的一致（用默认目录时不用写）：
 
    ```sh

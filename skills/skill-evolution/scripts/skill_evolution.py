@@ -545,6 +545,7 @@ BRANCH_OWNER = r"(?:^|/)(?:claude|codex|hermes)/%s-"
 DEFAULT_USAGE = Path.home() / "Library" / "Application Support" / "agent-kit" / "skill-usage.jsonl"
 # 各站停多久算卡住（天）
 STALL_UNSTARTED, STALL_UNSHIPPED, STALL_UNDECIDED, EXPIRE_UNDECIDED, WATCH_LIMIT = 7, 3, 7, 14, 28
+STALL_UNMERGED = 7  # 合并请求开了这么多天还没合，算卡住，排进先推进的
 REVIEW_AFTER, REVIEW_AGAIN_IDLE, REVIEW_AGAIN_NODATA, IDLE_STRIKES = 14, 28, 14, 2
 # 常浩 2026-12-13 定（my-skills#217）：已批没上线的满 BACKLOG_HOLD 条，这期不找新候选；卡住的每次自动接着做最多 RESUME_MAX 条，
 # 同一条连接 RESUME_TRIES 次没有新进展就不再自动接。
@@ -653,11 +654,12 @@ def repo_facts(repo):
     """只读本机仓库：主干的提交标题、各分支的最后提交时间。不 fetch，所以主干是本机上次拉到的样子。"""
     main = next((ref for ref in ("origin/main", "main", "HEAD") if git_lines(repo, "rev-parse", "--verify", "--quiet", ref)), None)
     log = git_lines(repo, "log", main, "--format=%cI%x09%s", "-n", "5000") if main else None
-    refs = git_lines(repo, "for-each-ref", "--format=%(refname:short)%09%(committerdate:iso-strict)", "refs/heads", "refs/remotes")
+    refs = git_lines(repo, "for-each-ref", "--format=%(refname:short)%09%(committerdate:iso-strict)%09%(authordate:iso-strict)", "refs/heads", "refs/remotes")
     if log is None or refs is None:
         return None
     return {"repo": str(repo), "main": main, "log": [tuple(line.split("\t", 1)) for line in log if "\t" in line],
-            "refs": [tuple(line.split("\t", 1)) for line in refs if "\t" in line]}
+            "refs": [tuple(line.split("\t")[:2]) for line in refs if "\t" in line],
+            "authored": dict((line.split("\t")[0], line.split("\t")[2]) for line in refs if line.count("\t") >= 2)}
 
 
 def merged_commit(facts, item):
@@ -679,15 +681,31 @@ def unmerged_branch(facts, item):
     return best
 
 
-def load_open(path):
-    """gh 列表存下来的 [{number, title}]；没给或读不了返回 None。"""
+def load_listing(path):
+    """gh 列表存下来的 [{number, title, …}]，按编号存整行；没给或读不了返回 None。"""
     if not path:
         return None
     try:
         rows = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
-        return dict((str(row["number"]), str(row.get("title") or "")) for row in rows)
+        return dict((str(row["number"]), row) for row in rows)
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def load_open(path):
+    """开着的那些：{编号: 标题}。行里没有 state 的（只取了开着的旧取法）都算开着。"""
+    rows = load_listing(path)
+    return None if rows is None else dict((n, str(row.get("title") or "")) for n, row in rows.items() if str(row.get("state") or "OPEN").upper() == "OPEN")
+
+
+def prs_of(item, listing, state):
+    """合并请求列表里属于这条提案的：记过的号、标题带任务单号、分支名带任务单号，三样认一样。"""
+    def mine(number, row):
+        if str(row.get("state") or "OPEN").upper() != state:
+            return False
+        return (number in item["prs"] or any(re.search(r"#%s(?!\d)" % i, str(row.get("title") or "")) for i in item["issues"])
+                or any(re.search(BRANCH_OWNER % i, str(row.get("headRefName") or "")) for i in item["issues"]))
+    return sorted((n for n, row in (listing or {}).items() if mine(n, row)), key=int)
 
 
 class Usage(object):
@@ -735,7 +753,7 @@ def _plus(day, days):
     return (date.fromisoformat(str(day)[:10]) + timedelta(days=days)).isoformat()
 
 
-def place(item, today, facts, open_issues, open_prs, verdicts, successors):
+def place(item, today, facts, open_issues, open_prs, verdicts, successors, prs=None):
     """这条提案现在在哪一站。返回 {stage, group, evidence, next, ...}；group 是 push（卡住，先推）、due（该回量）、
     going（在途，不用催）、closed。"""
     def at(stage, group, evidence, then, **more):
@@ -792,10 +810,20 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
         if today >= due:
             return at("该回量", "due", evidence + "；上次（%s）判%s" % (last["date"], last["verdict"]), "这期第四节再给一次结论", review_due=due, **more)
         return at("上线观察期", "going", evidence + "；上次（%s）判%s" % (last["date"], last["verdict"]), "%s 再回量" % due, review_due=due, **more)
-    if open_prs is not None:
-        mine = [n for n in sorted(open_prs) if n in item["prs"] or any(re.search(r"#%s(?!\d)" % i, open_prs[n]) for i in item["issues"])]
-        if mine:
-            return at("待合并", "going", "合并请求 %s 开着" % "、".join("#" + n for n in mine), "开它的会话照工程流程交合并")
+    landed = prs_of(item, prs, "MERGED")
+    if landed:  # GitHub 上合了、本机主干还没有：不是没做，也还不算上线（装着的还是旧版）
+        when = str(prs[landed[-1]].get("mergedAt") or "")[:10]
+        return at("已合并，本机没拉", "push", "合并请求 #%s%s在 GitHub 上已合并，本机主干上还没有这个提交" % (landed[-1], "（%s）" % when if when else " "),
+                  "到 my-skills 主目录拉主干、跑 link.sh，再跑一次 ledger；拉完才开始算上线和回量")
+    mine = prs_of(item, prs, "OPEN")
+    if mine:
+        opened = max(str(prs[n].get("createdAt") or "")[:10] for n in mine)
+        age = _days(today, opened) if opened else None
+        names = "、".join("#" + n for n in mine)
+        if age is not None and age >= STALL_UNMERGED:
+            return at("待合并", "push", "合并请求 %s 开了 %d 天还没合" % (names, age),
+                      "看它卡在审查、检查还是等常浩：开它的会话还在的，催它照工程流程返修、交合并；没人管了的请常浩回「推进 %s」" % item["id"])
+        return at("待合并", "going", "合并请求 %s 开着" % names, "开它的会话照工程流程交合并")
     waited = _days(today, item["decided"])
     if not item["issues"] and not item["prs"]:
         return at(UNNUMBERED, "push", "批了 %d 天，决定里没记任务单号和合并请求号，总账认不出它做没做" % waited,
@@ -810,7 +838,10 @@ def place(item, today, facts, open_issues, open_prs, verdicts, successors):
         return at("做了没交", "push" if idle_days >= STALL_UNSHIPPED else "going",
                   "分支 %s 比主干多 %d 个提交，最后一次提交 %s（%d 天前），没有开着的合并请求" % (branch[0], branch[2], branch[1][:10], idle_days),
                   "接着做完：先看任务单 %s 里的交接，变基到最新主干、跑测试和准入、开合并请求" % ("、".join("#" + n for n in item["issues"]) or "（没登记）"),
-                  branch=branch[0], progress=max(branch[1][:10], item["decided"]))
+                  branch=branch[0], progress=max((facts.get("authored") or {}).get(branch[0], branch[1])[:10], item["decided"]))  # 作者时间：变基不算新进展
+    if item["advice"].startswith("观察"):  # 提的时候推荐的是先观察：没到可立项，边界和见效标准没定，不能没人看着就开工
+        return at("已批未动", "push", "批了 %d 天（%s），没有分支也没有合并请求；当初的提案推荐的是「观察」" % (waited, links),
+                  "不自动开工：请常浩在任务单里定边界和「怎么算见效」，定了回「推进 %s」，不做了回「关闭 %s」" % (item["id"], item["id"]), manual=True)
     return at("已批未动", "push" if waited >= STALL_UNSTARTED else "going",
               "批了 %d 天（%s），没有分支也没有合并请求" % (waited, links), "照 references/after-approval.md 第 2 节开工", progress=item["decided"])
 
@@ -820,7 +851,7 @@ def plan_run(rows, find_new=False, verified=True):
     卡住的已批条目里挑最多 RESUME_MAX 条这次接着做，接过 RESUME_TRIES 次还没有新进展的不再自动接。
     verified：开着的任务单、合并请求和本机仓库都读到了；缺一样就认不准谁真的卡住，这次不自动接。"""
     backlog = [r["id"] for r in rows if r.get("decision") == "做" and r["stage"] in BACKLOG_STAGES]
-    stuck = [r for r in rows if r["group"] == "push" and r["stage"] in RESUMABLE and r.get("decision") == "做"]
+    stuck = [r for r in rows if r["group"] == "push" and r["stage"] in RESUMABLE and r.get("decision") == "做" and not r.get("manual")]
     resume, spent = [], []
     for row in sorted(stuck, key=lambda r: (RESUMABLE.index(r["stage"]), r.get("decided") or "", r["id"])):  # 离交付近的先接
         tries = [day for day in row.get("resumed") or () if day > (row.get("progress") or "")]  # 有了新提交或常浩又说了一次，重新数
@@ -832,6 +863,7 @@ def plan_run(rows, find_new=False, verified=True):
         elif len(resume) < RESUME_MAX and verified:
             resume.append(row["id"])
     return {"backlog": backlog, "hold": len(backlog) >= BACKLOG_HOLD and not find_new, "resume": resume, "resume_spent": spent,
+            "resume_manual": [r["id"] for r in rows if r.get("manual")],
             "resume_off": None if verified or not stuck else "开着的任务单、合并请求或本机仓库没读到，认不准谁真的卡住，这次不自动接"}
 
 
@@ -839,7 +871,7 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
     base = Path(base).expanduser()
     items, verdicts = read_proposals(base)
     unparsed = read_decisions(base / "decisions.md", items)
-    facts, open_issues, open_prs = repo_facts(repo), load_open(issues_path), load_open(prs_path)
+    facts, open_issues, open_prs, prs = repo_facts(repo), load_open(issues_path), load_open(prs_path), load_listing(prs_path)
     usage = Usage(Path(usage_path).expanduser(), base, Path(scan_dir).expanduser() if scan_dir else None)
     gaps = []
     if unparsed:
@@ -856,7 +888,7 @@ def build_ledger(base, repo, today, issues_path=None, prs_path=None, usage_path=
     rows = []
     for key in sorted(items):
         item = dict(items[key])
-        item.update(place(item, today, facts, open_issues, open_prs, verdicts, successors))
+        item.update(place(item, today, facts, open_issues, open_prs, verdicts, successors, prs))
         if item.get("shipped"):
             if facts and item["kind"] == "N":  # 新 skill 上线时可能改过名：合并提交标题开头就是 skill 名
                 lead = re.match(r"([A-Za-z0-9_\-]+)\s", merged_commit(facts, item)[1])
@@ -907,6 +939,8 @@ def render_ledger(ledger):
         "；之前自动接过 %d 次" % by_id[key]["resume_tries"] if by_id[key].get("resume_tries") else "") for key in ledger["resume"]] or ["无。"]
     if ledger["resume_spent"]:
         lines.append("- 不再自动接、要常浩看的：%s。" % "、".join(ledger["resume_spent"]))
+    if ledger["resume_manual"]:
+        lines.append("- 不自动开工、等常浩定边界的：%s。" % "、".join(ledger["resume_manual"]))
     if ledger["resume_off"]:
         lines.append("- %s。" % ledger["resume_off"])
     lines += ["", "## 先推进的（%d 条，逐条写进提案第一节）" % len(pick("push")), ""]
@@ -1038,6 +1072,8 @@ def check_ledger(text, ledger):
         if stage and stage not in own:
             problems.append("总账里 %s 在「%s」这一站，提案「## %s」里它那一条没写这个站名：照 ledger.md 写，别写成别的状态（写完没交的不是「还没做」）。" % (
                 key, stage, SECTIONS[0]))
+        if key in (ledger.get("resume_manual") or ()) and "不自动开工" not in own:
+            problems.append("总账里 %s 标的是「不自动开工」（当初推荐观察，边界和见效标准没定），提案「## %s」里它那一条要照写，并给常浩「推进」「关闭」两句。" % (key, SECTIONS[0]))
         if key in (ledger.get("resume") or ()) and RESUME_MARK not in own:
             problems.append("总账里 %s 列在「这次接着做的」，提案「## %s」里它那一条要写明「%s」：提案交付后照 SKILL.md 第 7 节接着做，不用等常浩再说一次。" % (
                 key, SECTIONS[0], RESUME_MARK))
