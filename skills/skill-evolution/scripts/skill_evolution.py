@@ -711,7 +711,8 @@ class Usage(object):
             if end > day and start <= until:
                 windows[start] = max(windows.get(start, 0), calls.get(skill, 0))
         return {"hook": None if self.hook is None else sum(1 for d, name in self.hook if name == skill and day <= d <= until),
-                "scan": sum(windows.values()), "scan_windows": len(windows)}
+                "scan": sum(windows.values()), "scan_windows": len(windows),
+                "scan_from": min(windows) if windows and min(windows) > day else None}  # 上线那天到这一天之间没有清单
 
 
 def _days(later, earlier):
@@ -839,7 +840,8 @@ def _usage_text(row):
     hook = "钩子没读到" if used["hook"] is None else "钩子记 %d 次" % used["hook"]
     if not used["scan_windows"]:
         return "%s；周扫描没有上线后的清单，这个口径没数据（不是 0 次）" % hook
-    return "%s；周扫描记 %d 次（上线后 %d 期）" % (hook, used["scan"], used["scan_windows"])
+    late = "，最早一期从 %s 开始，上线到那天之间没有清单" % used["scan_from"] if used.get("scan_from") else ""
+    return "%s；周扫描记 %d 次（上线后 %d 期%s）" % (hook, used["scan"], used["scan_windows"], late)
 
 
 def render_ledger(ledger):
@@ -957,17 +959,31 @@ def section_text(text, name):
 
 
 def check_ledger(text, ledger):
-    """总账里卡住的每一条都要在第一节露面，该回量的每一条都要在第四节有结论。"""
+    """总账里卡住的每一条都要在第一节露面、站名照总账写，该回量的每一条都要在第四节有结论，两个口径都是 0 次的不能判见效。"""
     problems = []
     first, fourth = section_text(text, SECTIONS[0]), section_text(text, SECTIONS[3])
-    for key in ledger.get("push") or ():
-        if key not in first:
+    rows = dict((row["id"], row) for row in ledger.get("items") or ())
+    pushed = list(ledger.get("push") or ())
+    for key in pushed:
+        at = first.find(key)
+        if at < 0:
             problems.append("总账里 %s 卡住了（见 ledger.md「先推进的」），提案「## %s」没写到它：写明它卡在哪一站、下一步谁做什么。" % (key, SECTIONS[0]))
-    judged = set(found.group(1) for found in VERDICT_LINE.finditer(fourth))
+            continue
+        ends = [first.find(other, at + len(key)) for other in pushed if other != key]  # 这一条写到下一条开头为止
+        own, stage = first[at: min([e for e in ends if e >= 0] or [len(first)])], (rows.get(key) or {}).get("stage")
+        if stage and stage not in own:
+            problems.append("总账里 %s 在「%s」这一站，提案「## %s」里它那一条没写这个站名：照 ledger.md 写，别写成别的状态（写完没交的不是「还没做」）。" % (
+                key, stage, SECTIONS[0]))
+    judged = dict((found.group(1), found.group(2)) for found in VERDICT_LINE.finditer(fourth))
     for key in ledger.get("due") or ():
         if key not in judged:
             problems.append("总账里 %s 该回量了，提案「## %s」没给结论：写一行「- **%s 名字**：结论。依据」，结论只能是%s之一。" % (
                 key, SECTIONS[3], key, "、".join("「%s」" % v for v in VERDICTS)))
+            continue
+        used = (rows.get(key) or {}).get("usage") or {}
+        if judged[key] == "见效" and used.get("hook") == 0 and used.get("scan") == 0 and used.get("scan_windows"):
+            problems.append("总账里 %s 上线后两个口径都是 0 次调用，提案「## %s」却判了「见效」：没用过的不能判见效，有机会没调用是「没触发」，没遇到场景是「没机会」。" % (
+                key, SECTIONS[3]))
     return problems
 
 

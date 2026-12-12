@@ -426,6 +426,27 @@ class CheckCase(unittest.TestCase):
         elsewhere = GOOD.replace("## 六、筛掉的\n\n无", "## 六、筛掉的\n\n- **2026-10-19/E1 doc-polish**：没触发。")  # 写错地方不算
         self.assertTrue(any("该回量了" in p for p in se.check_proposal(elsewhere, self.IDS, (), ledger)))
 
+    def test_pushed_items_need_their_stage_name(self):
+        """这次要治的毛病：写完没交被写成「还没做」，原来的 check 只看编号在不在。"""
+        ledger = {"push": ["2026-10-19/N1", "2026-10-19/N3"], "due": [], "items": [
+            {"id": "2026-10-19/N1", "stage": "做了没交"}, {"id": "2026-10-19/N3", "stage": "已批未动"}]}
+        wrong = GOOD.replace("## 一、先推进的\n\n无。", "## 一、先推进的\n\n1. **2026-10-19/N1 访谈入库**：还没做，批了之后没人动。\n"
+                             "2. **2026-10-19/N3 竞品日报**：已批未动，批了 9 天。")
+        problems = se.check_proposal(wrong, self.IDS, (), ledger)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("2026-10-19/N1 在「做了没交」这一站", problems[0])  # N3 那条的「已批未动」不能替 N1 顶数
+        self.assertEqual(se.check_proposal(wrong.replace("还没做，批了之后没人动", "做了没交，分支停了 13 天"), self.IDS, (), ledger), [])
+
+    def test_unused_item_cannot_be_judged_effective(self):
+        def ledger(hook, scan, windows):
+            return {"push": [], "due": ["2026-10-19/E1"], "items": [
+                {"id": "2026-10-19/E1", "stage": "该回量", "usage": {"hook": hook, "scan": scan, "scan_windows": windows}}]}
+        judged = GOOD.replace("## 四、上线后的效果\n\n无", "## 四、上线后的效果\n\n- **2026-10-19/E1 doc-polish**：见效。H05 用上了。")
+        self.assertTrue(any("却判了「见效」" in p for p in se.check_proposal(judged, self.IDS, (), ledger(0, 0, 1))))
+        self.assertEqual(se.check_proposal(judged, self.IDS, (), ledger(0, 2, 1)), [])   # 斜杠命令调用的，钩子记不到
+        self.assertEqual(se.check_proposal(judged, self.IDS, (), ledger(None, 0, 0)), [])  # 两个口径都没数据，脚本不替人判
+        self.assertEqual(se.check_proposal(judged.replace("见效。", "没触发。"), self.IDS, (), ledger(0, 0, 1)), [])
+
     def test_recommending_do_needs_effect_criterion(self):
         text = GOOD.replace("- **怎么算见效**：说「美化表格」算一次机会；预计每周一次；这类请求调用了它算见效。\n", "")
         self.assertTrue(any("E1：推荐「做」但缺「怎么算见效」" in p for p in self.problems(text)))
@@ -604,7 +625,8 @@ class LedgerCase(unittest.TestCase):
                                                          "usage": [{"skill": "doc-polish", "calls": 2}]}), encoding="utf-8")
         book, items = self.ledger(scan_dir=out)
         self.assertEqual((items["2026-10-19/E1"]["usage"]["scan"], items["2026-10-19/E1"]["usage"]["scan_windows"]), (2, 1))
-        self.assertIn("周扫描记 2 次（上线后 1 期）", se.render_ledger(book))
+        self.assertEqual(items["2026-10-19/E1"]["usage"]["scan_from"], "2026-11-02")  # 10-27 上线，头一周没有清单
+        self.assertIn("周扫描记 2 次（上线后 1 期，最早一期从 2026-11-02 开始，上线到那天之间没有清单）", se.render_ledger(book))
 
     def test_watching_and_undecided_expire(self):
         _, items = self.ledger()
