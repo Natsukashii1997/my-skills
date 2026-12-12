@@ -567,22 +567,37 @@ def _block(text, head):
     return text[head.end(): following.start() if following else len(text)]
 
 
-def window_zone(folder, default):
-    """这一期复盘用的时区。清单要对得上这个目录：window 里的起止日和目录名一致，是真日期，结束日晚于开始日；时区那一栏没写的按默认，写了的要是认得的时区。
-    清单没有、读不了、对不上，或时区写成空的、不认得的，返回 None：认不出这一期是哪个时区跑的。"""
+def read_scan(folder, default):
+    """一期的会话清单，核过才给：(开始日, 结束日, 时区, {skill: 调用数}, 缺口)。总账认窗口和数调用都走这一处，两边认的是同一份。
+    要求：window 里的起止日是真日期、结束日晚于开始日，目录名是「开始_结束」的要和目录名一致；时区那一栏没写的按默认，写了的要是认得的时区；
+    usage 每行有 skill 和不小于 0 的整数 calls。清单没有、读不了或对不上的返回 None。"""
     named = OUT_DIR.match(Path(folder).name)
     try:
-        window = json.loads((Path(folder) / "sessions.json").read_text(encoding="utf-8"))["window"]
-        if not named or not isinstance(window, dict) or (window["start"], window["end_exclusive"]) != named.group(1, 2):
+        data = json.loads((Path(folder) / "sessions.json").read_text(encoding="utf-8"))
+        window = data["window"]
+        start, end = window["start"], window["end_exclusive"]
+        if named and (start, end) != named.group(1, 2):
             return None
-        if date.fromisoformat(window["start"]) >= date.fromisoformat(window["end_exclusive"]):  # 不是真日期的在这里报错；结束日不晚于开始日的不算窗口
+        if (date.fromisoformat(start).isoformat(), date.fromisoformat(end).isoformat()) != (start, end) or start >= end:
+            return None  # 不是真日期的在上一行报错；结束日不晚于开始日的不算窗口
+        zone = window["timezone"] if "timezone" in window else default
+        ZoneInfo(zone)  # 空的、不是字符串的、不认得的都在这里报错
+        calls, holes = {}, data.get("gaps") or []
+        for row in data.get("usage") or []:
+            if not isinstance(row["skill"], str) or type(row["calls"]) is not int or row["calls"] < 0:
+                return None
+            calls[row["skill"]] = row["calls"]
+        if not isinstance(holes, list) or not all(isinstance(hole, str) for hole in holes):
             return None
-        if "timezone" not in window:
-            return default
-        ZoneInfo(window["timezone"])  # 空的、不是字符串的、不认得的都在这里报错
-        return window["timezone"]
-    except (OSError, ValueError, KeyError, TypeError, ZoneInfoNotFoundError):
+        return start, end, zone, calls, holes
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ZoneInfoNotFoundError):
         return None
+
+
+def window_zone(folder, default):
+    """这一期复盘用的时区。目录名要是「开始_结束」，清单要过得了 read_scan；过不了的返回 None：认不出这一期是哪个时区跑的。"""
+    scan = read_scan(folder, default) if OUT_DIR.match(Path(folder).name) else None
+    return scan[2] if scan else None
 
 
 def read_proposals(base, zone="Asia/Shanghai"):
@@ -777,18 +792,25 @@ class Usage(object):
                     continue
         except OSError:
             self.hook = None
-        self.scans = []
+        self.scans, self.unknown = [], []  # unknown：清单没有、读不了或对不上的目录，连同目录名里认得出的起止日
         folders = [entry for entry in sorted(base.iterdir()) if OUT_DIR.match(entry.name)] if base.is_dir() else []
         if extra is not None and Path(extra).resolve() not in [folder.resolve() for folder in folders]:
             folders.append(Path(extra))  # 这次的输出目录不在 base 下（--out 指到别处）时，它的清单也要算
         for entry in folders:
-            try:
-                data = json.loads((entry / "sessions.json").read_text(encoding="utf-8"))
-                self.scans.append((data["window"]["start"], data["window"]["end_exclusive"],
-                                   dict((row["skill"], row["calls"]) for row in data.get("usage", [])), list(data.get("gaps") or ()),
-                                   str(data["window"].get("timezone") or zone)))
-            except (OSError, ValueError, KeyError, TypeError):
+            scan = read_scan(entry, zone)
+            if scan:
+                start, end, where, calls, holes = scan
+                self.scans.append((start, end, calls, holes, where))
                 continue
+            named, span = OUT_DIR.match(entry.name), None
+            if not named and not (entry / "sessions.json").exists():
+                continue  # --out 指到一个不是「开始_结束」的目录、里面也没有清单：只是个输出位置，不是哪一期
+            try:
+                if named and date.fromisoformat(named.group(1)) < date.fromisoformat(named.group(2)):
+                    span = named.group(1, 2)
+            except ValueError:
+                pass
+            self.unknown.append((entry.name, span))
 
     def since(self, skill, shipped, until):
         """shipped：合并的时刻（带时区的完整时间）或只有日期。日期一律换到同一个时区再比：清单的窗口用它自己记的时区，
@@ -814,6 +836,12 @@ class Usage(object):
             gaps.update(holes)
             zones.add(zone)
             covered[start] = (max(covered.get(start, (end, day))[0], end), day)
+        spans = set((start, end) for start, end, _, _, _ in self.scans)
+        day = _local_day(moment, self.zone) if moment else shipped[:10]
+        lost = sorted(name for name, span in self.unknown  # 认不出的清单：日子认不出的、可能盖着上线之后的都算缺口；同样起止日另有一份好清单的不算
+                      if span is None or (span not in spans and span[1] >= day and span[0] <= _plus(until, 1)))
+        if lost:  # 那一期用了没用不知道：不支持「见效」「没机会」
+            gaps.add("scan_window_unknown")
         if len(zones) > 1:  # 各期的日期不是同一个时区的，按日期接起来会漏掉中间的空档：当缺口，不支持「见效」「没机会」
             gaps.add("scan_timezones_mixed")
         missing, cursor = [], None
@@ -825,7 +853,7 @@ class Usage(object):
             cursor = max(cursor, end)
         return {"hook": None if self.hook is None else sum(1 for stamp, name in self.hook if name == skill and after(stamp)),
                 "scan": sum(windows.values()), "scan_windows": len(windows), "scan_gaps": sorted(gaps), "scan_missing": missing,
-                "scan_straddle": sum(straddle.values()) if straddle else None}
+                "scan_straddle": sum(straddle.values()) if straddle else None, "scan_unknown": lost}
 
 
 def _moment(text):
@@ -1044,6 +1072,8 @@ def _usage_text(row):
         return "不知道对应哪个 skill，没法数"
     hook = "钩子没读到" if used["hook"] is None else "钩子记 %d 次" % used["hook"]
     cross = "；跨着上线那天的一期记了 %d 次，分不清上线前后，不算" % used["scan_straddle"] if used.get("scan_straddle") is not None else ""
+    if used.get("scan_unknown"):
+        cross += "；%s 的 sessions.json 没有、读不了或对不上，那一期用没用过不知道" % "、".join(used["scan_unknown"])
     if not used["scan_windows"]:
         return "%s；周扫描没有上线后完整一期的清单，这个口径没数据（不是 0 次）%s" % (hook, cross)
     late = "，这几段没有清单：%s" % "、".join(used["scan_missing"]) if used.get("scan_missing") else ""

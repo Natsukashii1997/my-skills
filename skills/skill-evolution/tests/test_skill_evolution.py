@@ -874,6 +874,83 @@ class LedgerCase(unittest.TestCase):
                 self.assertTrue(any("没看全" in p for p in se.check_proposal(text, CheckCase.IDS, (), book)), (zones, verdict))
         self.assertEqual(used(("Asia/Shanghai", "Asia/Shanghai"))["scan_gaps"], [])
 
+    def test_bad_scan_after_shipping_is_a_gap_not_a_crash(self):
+        """已上线的技能（样例里的 2026-10-19/E1，10-27 合并）回量时，上线之后某一期的清单没有、读不了或对不上：
+        总账照样出得来，那一期的次数不算进去，留缺口 scan_window_unknown，不能拿来判「见效」「没机会」。"""
+        def scan(folder, usage=3, **window):
+            folder.mkdir(parents=True, exist_ok=True)
+            fields = dict({"start": folder.name[:10], "end_exclusive": folder.name[11:21], "timezone": "Asia/Shanghai"}, **window)
+            rows = usage if isinstance(usage, list) else [{"skill": "doc-polish", "calls": usage}]
+            (folder / "sessions.json").write_text(json.dumps(
+                {"window": dict((k, v) for k, v in fields.items() if v != "去掉"), "usage": rows, "gaps": []}), encoding="utf-8")
+
+        def book(damage, today="2026-11-17"):
+            base = self.copy_base()
+            scan(base / "2026-10-27_2026-11-03", 0)  # 跨着上线那天的一期
+            scan(base / "2026-11-03_2026-11-10")  # 上线后第一期：好的，记了 3 次
+            damage(base)
+            ledger, items = self.ledger(today=today, base=base)  # 不能在这里报错退出
+            return ledger, items["2026-10-19/E1"]
+
+        def verdict(ledger, word):
+            text = GOOD.replace("## 四、上线后的效果\n\n无", "## 四、上线后的效果\n\n- **2026-10-19/E1 doc-polish**：%s。H05。" % word)
+            return [p for p in se.check_proposal(text, CheckCase.IDS, (), ledger) if "2026-10-19/E1" in p and "「## 四" in p]
+
+        second = "2026-11-10_2026-11-17"
+        ledger, item = book(lambda base: scan(base / second, 2))  # 两期都好：照常数、照常判
+        self.assertEqual((item["stage"], item["shipped"]), ("该回量", "2026-10-27"))
+        self.assertEqual([item["usage"][k] for k in ("scan", "scan_windows", "scan_gaps", "scan_unknown")], [5, 2, [], []])
+        self.assertEqual(verdict(ledger, "见效"), [])
+        ledger, item = book(lambda base: scan(base / second, 2, timezone="去掉"))  # 没有时区那一栏的旧清单：按默认时区，照常数
+        self.assertEqual([item["usage"][k] for k in ("scan", "scan_windows", "scan_gaps")], [5, 2, []])
+
+        bad = {
+            "时区不认得": lambda base: scan(base / second, 9, timezone="Mars/Olympus"),
+            "时区是空的": lambda base: scan(base / second, 9, timezone=""),
+            "window 缺结束日": lambda base: scan(base / second, 9, end_exclusive="去掉"),
+            "起止日和目录名对不上": lambda base: scan(base / second, 9, start="2026-11-11"),
+            "调用数不是整数": lambda base: scan(base / second, [{"skill": "doc-polish", "calls": "9"}]),
+            "调用数是负的": lambda base: scan(base / second, -9),
+            "usage 缺 skill": lambda base: scan(base / second, [{"calls": 9}]),
+            "清单不是 JSON": lambda base: (scan(base / second, 9), (base / second / "sessions.json").write_text("{坏了", encoding="utf-8")),
+            "目录在、清单没有": lambda base: (base / second).mkdir(),
+            "目录名是不存在的日期": lambda base: scan(base / "2026-11-31_2026-12-05", 9),
+            "目录名的月份不存在": lambda base: scan(base / "2026-13-01_2026-13-08", 9),
+            "目录名起止颠倒": lambda base: scan(base / "2026-11-17_2026-11-10", 9),
+        }
+        for name, damage in bad.items():
+            ledger, item = book(damage)
+            used = item["usage"]
+            self.assertEqual((used["scan"], used["scan_windows"]), (3, 1), name)  # 坏的那一期的 9 次没算进去
+            self.assertIn("scan_window_unknown", used["scan_gaps"], name)
+            self.assertEqual(len(used["scan_unknown"]), 1, name)
+            self.assertIn("那一期用没用过不知道", se.render_ledger(ledger), name)
+            for word in ("见效", "没机会"):
+                self.assertTrue(any("没看全" in p for p in verdict(ledger, word)), (name, word))
+            self.assertEqual(verdict(ledger, "数据不足"), [], name)
+
+        # 坏清单整期在上线之前：和这条的回量无关，不留缺口
+        ledger, item = book(lambda base: (scan(base / second, 2), scan(base / "2026-10-05_2026-10-12", 9, timezone="Mars/Olympus")))
+        self.assertEqual([item["usage"][k] for k in ("scan", "scan_windows", "scan_gaps", "scan_unknown")], [5, 2, [], []])
+        # 坏的那一期重跑过、同样起止日有一份好清单：按好的那份数，不留缺口
+        ledger, item = book(lambda base: ((base / second).mkdir(), scan(base / (second + "-2"), 2)))
+        self.assertEqual([item["usage"][k] for k in ("scan", "scan_windows", "scan_gaps", "scan_unknown")], [5, 2, [], []])
+        # --out 指到别处的输出目录：没有清单的只是个输出位置，不留缺口；有清单但坏了的照样留
+        def elsewhere(prepare):
+            base, out = self.copy_base(), Path(tempfile.mkdtemp(prefix="out-", dir=str(self.tmp)))
+            for name in ("2026-10-27_2026-11-03", "2026-11-03_2026-11-10"):
+                scan(base / name, 3 if name > "2026-11" else 0)
+            prepare(out)
+            return self.ledger(today="2026-11-17", base=base, scan_dir=out)[1]["2026-10-19/E1"]["usage"]
+        self.assertEqual((elsewhere(lambda out: None)["scan_gaps"], elsewhere(lambda out: None)["scan_unknown"]), ([], []))
+        broken = elsewhere(lambda out: (out / "sessions.json").write_text("{坏了", encoding="utf-8"))
+        self.assertEqual((broken["scan_gaps"], len(broken["scan_unknown"]), broken["scan"]), (["scan_window_unknown"], 1, 3))
+        # ChatGPT 举的原路径：2 月 30 日的目录在上线之后，直接用 Usage 数
+        lost = self.tmp / "feb"
+        scan(lost / "2026-02-30_2026-03-06", 9)
+        used = se.Usage(self.tmp / "none.jsonl", lost).since("doc-polish", "2026-02-01T10:00:00+08:00", "2026-03-10")
+        self.assertEqual((used["scan"], used["scan_windows"], used["scan_gaps"], used["scan_unknown"]), (0, 0, ["scan_window_unknown"], ["2026-02-30_2026-03-06"]))
+
     def test_issue_numbers_of_other_repos_do_not_count(self):
         """决定里写的别的仓库的号（agent-kit#287）恰好和 my-skills 一张开着的任务单重号：不算这一条的任务单，不自动接。"""
         base = self.copy_base()
