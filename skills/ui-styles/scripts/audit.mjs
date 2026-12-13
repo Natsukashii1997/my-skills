@@ -35,7 +35,7 @@ if (!input) {
 }
 
 const src = readFileSync(input, 'utf8');
-const { preview, profile, script, cleanup } = createAuditWorkspace();
+const { anchor, preview, profile, script, browserPreview, cleanup } = createAuditWorkspace();
 let browserRunning = false;
 process.once('exit', () => {
   if (!browserRunning) cleanup();
@@ -88,8 +88,8 @@ function checkJsSyntax(html) {
     const code = m[1].trim();
     if (!code) continue;
     const tmpJs = script(idx);
-    writeFileSync(tmpJs, code);
-    const r = spawnSync(process.execPath, ['--check', tmpJs], { encoding: 'utf8' });
+    writeFileSync(tmpJs, code, { flag: 'wx' });
+    const r = spawnSync(process.execPath, ['--check', basename(tmpJs)], { cwd: anchor, encoding: 'utf8' });
     if (r.status !== 0) errs.push(`内联脚本 #${idx} 语法错误: ${(r.stderr || '').trim().split('\n').slice(0, 3).join(' | ')}`);
   }
   return errs;
@@ -149,13 +149,15 @@ const { warnings: staticWarnings, isDual } = checkStaticLint(src);
 const pageHtml = /^\s*<!doctype/i.test(src)
   ? src
   : '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + src + '</body></html>';
-writeFileSync(preview, pageHtml);
+writeFileSync(preview, pageHtml, { flag: 'wx' });
 if (outDir && !noShots) mkdirSync(outDir, { recursive: true });
 
+// 相对路径由子进程在已固定身份的工作目录中解析。
+mkdirSync(profile);
 const chrome = spawn(CHROME, [
   '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
-  `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'
-], { stdio: 'ignore' });
+  '--user-data-dir=./profile', '--remote-debugging-port=0', 'about:blank'
+], { cwd: anchor, stdio: 'ignore' });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 browserRunning = Boolean(chrome.pid);
@@ -368,7 +370,13 @@ let hasFatal = htmlErrors.length > 0 || jsErrors.length > 0;
 
 for (const run of runs) {
   consoleErrors = [];
-  const url = 'file://' + resolve(preview) + (run.hash ? '#' + run.hash : '');
+  const filePath = browserPreview();
+  if (!filePath) {
+    console.error('临时预览路径已变，停止审计');
+    await stopChrome();
+    process.exit(3);
+  }
+  const url = 'file://' + resolve(filePath) + (run.hash ? '#' + run.hash : '');
   await send('Emulation.setDeviceMetricsOverride', { width: run.w, height: 900, deviceScaleFactor: 1, mobile: run.w < 768 });
   await send('Page.navigate', { url });
   await sleep(500);
