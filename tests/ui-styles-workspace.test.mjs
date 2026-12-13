@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { createAuditWorkspace } from '../skills/ui-styles/scripts/audit-workspace.mjs';
 
 test('每次审计只清理自己的临时页面、脚本和浏览器目录', t => {
@@ -95,4 +96,36 @@ test('清理已经开始后有人复用原名，仍保留新目录和新内容',
   a.cleanup();
   assert.ok(switched);
   assert.equal(fs.readFileSync(path.join(dir, 'keep'), 'utf8'), '另一个任务');
+});
+
+test('回收时其他任务接管中转目录的名字，保留新目录和文件', t => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'owned-test-'));
+  const oldTmp = process.env.TMPDIR;
+  process.env.TMPDIR = parent;
+  t.after(() => {
+    if (oldTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = oldTmp;
+    fs.rmSync(parent, { recursive: true, force: true });
+  });
+  const a = createAuditWorkspace();
+  fs.writeFileSync(a.preview, '样本', { flag: 'wx' });
+  const moved = path.join(parent, 'original');
+  const replacement = path.join(parent, 'replacement');
+  fs.mkdirSync(replacement);
+  fs.writeFileSync(path.join(replacement, 'keep'), '独立样本');
+  let reused;
+  const inspect = fs.lstatSync;
+  t.mock.method(fs, 'lstatSync', (file, ...args) => {
+    const result = inspect(file, ...args);
+    if (!reused && path.basename(file) === 'workspace') {
+      reused = path.dirname(file);
+      fs.renameSync(reused, moved);
+      fs.renameSync(replacement, reused);
+    }
+    return result;
+  });
+  a.cleanup();
+  fs.lstatSync.mock.restore();
+  assert.equal(fs.readFileSync(path.join(reused ?? replacement, 'keep'), 'utf8'), '独立样本');
+  assert.equal(fs.existsSync(a.root), false);
 });
