@@ -2,7 +2,7 @@
 name: skill-governance-audit
 description: "Read-only checks of Codex Skill packages or installed roots for naming, triggers, invocation policy, protected roles, dependencies and capability risks. Use for admission or compliance reviews. Never install, rewrite, disable or delete."
 metadata:
-  version: "0.3.1"
+  version: "0.4.0"
   governance:
     network: none
     external-writes: none
