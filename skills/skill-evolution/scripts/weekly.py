@@ -103,7 +103,7 @@ def history(base, baseline=None, notes=None, blockers=None):
         if folder.name in inaccessible:
             continue
         try:
-            if not RUN.fullmatch(folder.name) and not folder.is_dir():
+            if not RUN.fullmatch(folder.name):
                 continue
             if "提案.md" not in os.listdir(folder):
                 continue
@@ -144,7 +144,8 @@ def history(base, baseline=None, notes=None, blockers=None):
             continue
         row = rows[ref]
         try:
-            valid = len(cols) == 4 and date.fromisoformat(cols[0]) >= date.fromisoformat(match[1])
+            valid = (len(cols)==4 and re.fullmatch(DAY,cols[0])
+                     and date.fromisoformat(cols[0]) >= date.fromisoformat(match[1]))
         except ValueError:
             valid = False
         if not valid:
@@ -169,12 +170,14 @@ def history(base, baseline=None, notes=None, blockers=None):
         binding = old.get("verified_rows",{}).get(digest(line.encode()),{}) if legacy else {}
         bound = binding.get("item")==ref and binding.get("revision")==row["revision"]
         row["link"] = "内容相符" if pins else "旧稿快照"
-        if day < latest.get(ref,""):
+        when = date.fromisoformat(day)
+        prior_day = latest.get(ref)
+        if prior_day and when < prior_day:
             notes.append(warning + "，日期倒序")
             row.update(link="日期倒序",reply="待核")
             prior = None
             continue
-        latest[ref] = day
+        latest[ref] = when
         if legacy and action.startswith("改动确认回") and note.startswith("和上一行同一个 PR"):
             if not (bound and prior and prior["reply"]=="做" and row["reply"]=="做"
                     and prior is not row and binding.get("shared_with")==prior["item"]
@@ -196,7 +199,13 @@ def history(base, baseline=None, notes=None, blockers=None):
                 row.update(link="回复待核", reply="待核")
                 prior = None
                 continue
-            row["reply"] = reply[1].replace("继续观察", "观察")
+            choice = reply[1].replace("继续观察", "观察")
+            if prior_day == when and row["reply"] not in ("待核",choice):
+                notes.append(warning+"，同日决定冲突")
+                row.update(link="同日冲突",reply="待核")
+                prior = None
+                continue
+            row["reply"] = choice
         for field, pattern in (("issue", r"my-skills#([1-9]\d*)"), ("pr", r"PR #([1-9]\d*)")):
             nums = {int(s) for s in re.findall(pattern, note)}
             if row[field]:
@@ -219,6 +228,7 @@ def status(repo, snapshot, rows):
     titles = git("log", "--format=%s", main)
     heads = git("for-each-ref", "--format=%(refname:short)", "refs/heads")
     meta = read(snapshot) if snapshot else {}
+    need(isinstance(meta,dict), "状态快照应为对象")
     issues = {int(i["number"]): i["state"].lower() for i in meta.get("issues", [])}
     need(len(issues) == len(meta.get("issues", [])), "任务单状态重复")
     for row in rows.values():
@@ -239,7 +249,12 @@ def status(repo, snapshot, rows):
         else:
             fact = "交付情况未知"
         row.update(fact=fact, ahead=ahead, open_pr=opened, issue_state=issues.get(n, "未知"))
-    return (meta.get("source") or "所给状态快照缺少来源，仅作线索") if snapshot else "未提供远端快照，以本机为限"
+    if not snapshot:
+        return "未提供远端快照，以本机为限"
+    source = meta.get("source")
+    if not isinstance(source,str) or not source.strip() or not source.isprintable():
+        return "所给状态快照缺少有效来源，仅作线索"
+    return f"快照自述来源 {source.strip()}，仅作线索"
 
 
 def ledger(args):
@@ -247,7 +262,7 @@ def ledger(args):
     rows, _ = history(args.base, args.baseline, notes, blockers)
     try:
         source = status(args.repo, args.snapshot, rows)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
         source = "主干、分支或状态快照不可读，交付情况未知"
         notes.append(source)
         for row in rows.values():
@@ -264,15 +279,20 @@ def ledger(args):
                 boundary="只报记录，未核本人授权、真实启用或净收益。快照缺项不代表没有。", items=items)
 
 
-def cited(body):
+def cited(body, *, legacy=False):
     lines = re.findall(r"^- \*\*依据\*\*：(.*)$", body, re.M)
     need(len(lines) == 1, "依据行须唯一")
-    # 日期可以出现在事实说明中。若与会话号连用，或含旧案定位，须走独立的沿用行。
-    item = rf"(?<![A-Za-z0-9]){ITEM}(?![A-Za-z0-9])"
-    anchor = rf"(?:{DAY}|#\d+|上周|旧案|旧周)"
-    linked = rf"{anchor}(?:[\W_]|当周|周|的|会话|编号)*H\d+|H\d+[\W_]*{anchor}"
-    need(not re.search(item + "|" + linked, lines[0]), "跨周会话须单列沿用，依据只写本周会话")
-    return set(H.findall(lines[0]))
+    # 只有机器可解析的本周编号进入计数。旧观察项只认开头连续的编号列。
+    labels = r"H\d{2,}(?:、H\d{2,})*"
+    value = lines[0].strip()
+    if legacy:
+        prefix = re.fullmatch(f"({labels})(?:\\s+(.+))?", value)
+        need(prefix and not H.search(prefix[2] or ""), "旧依据编号不明确")
+        value = prefix[1]
+    need(re.fullmatch(labels,value), "依据只列本周编号，用顿号隔开。说明写事实，跨周另写沿用")
+    ids = value.split("、")
+    need(len(ids)==len(set(ids)), "依据编号重复")
+    return set(ids)
 
 
 def task(data, key):
@@ -338,6 +358,8 @@ def review(draft, base, baseline=None, find_new=False, *, book=None, revise=None
     key, title, body, rev = entries[0]
     ref = start + "/" + key
     need(ref not in rows, "编号已用，勿重投")
+    need(not any(a!=start and start<b and a<end for a,b in windows.items()),
+         "本期与已交周重叠，不能通过移动日期重复新增")
     same = [row for item,row in rows.items() if item.startswith(start+"/")]
     if same or revise:
         need(revise and same, "同周已交，只能零新增或明确修订")
@@ -353,7 +375,7 @@ def review(draft, base, baseline=None, find_new=False, *, book=None, revise=None
         need(m and m[1] not in fields and m[2].strip() not in ("", "无", "待填"), "每个字段一行，不得重复或留空")
         fields[m[1]] = m[2]
     required = {"依据","损失","最小改法","不用技能","验证","推荐"}
-    need(required <= fields.keys() <= required | {"沿用"}, "字段不齐或未知")
+    need(required <= fields.keys() <= required | {"沿用","事实"}, "字段不齐或未知")
     ids = cited(body)
     need(ids and ids == set(H.findall("\n".join([title]+[v for k,v in fields.items() if k!="沿用"]))), "依据须列本周所有会话")
     tasks = [task(data, h) for h in ids]
@@ -362,7 +384,7 @@ def review(draft, base, baseline=None, find_new=False, *, book=None, revise=None
         need(key[0] == "N" and m and m[1] in rows, "跨周须指向旧候选")
         old = rows[m[1]]
         _, old_end, old_data = window(old["folder"])
-        need(old["reply"] == "观察" and old["issue"] == (int(m[2]) if m[2] else None) and m[3] in cited(old["body"])
+        need(old["reply"] == "观察" and old["issue"] == (int(m[2]) if m[2] else None) and m[3] in cited(old["body"],legacy=True)
              and old_end <= start, "旧案、单号、依据或时间不符")
         tasks.append(task(old_data, m[3]))
     need(fields["推荐"] in ("做","观察","不做"), "推荐值错误")

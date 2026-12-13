@@ -19,7 +19,8 @@ def record(code,session,first,day="2026-11-02"):
 
 
 example="""### N1 竞品变动复查
-- **依据**：H01、H02 两张独立任务单
+- **依据**：H01、H02
+- **事实**：两张独立任务单
 - **损失**：都重复核对发布日期
 - **最小改法**：先比对发布时间
 - **不用技能**：单列链接没有时序
@@ -206,7 +207,7 @@ class Weekly(unittest.TestCase):
             with self.subTest(ref=ref):
                 self.file.write_text(local.replace("H07",ref))
                 self.assertEqual(self.run_cli(),2)
-        self.assertTrue(self.draft(local.replace("H06、H07","H06 核对 2026-10-19 的公告，H07 查上线日")))
+        self.assertTrue(self.draft(local.replace("两张独立任务单","H06 核对 2026-10-19 的公告，H07 查上线日")))
         self.assertTrue(self.draft(local.replace("两张独立任务单","对照上周文件")))
 
     def test_old_task_needs_location_and_consistent_time(self):
@@ -523,3 +524,44 @@ class Weekly(unittest.TestCase):
             binding={key:dict(item=r["item"],revision=sha,reply="做")}
             put(self.bl,dict(w.read(self.bl),verified_rows=binding))
             self.assertEqual(bool(self.book()["first"]),expected)
+
+    def test_ambiguous_decision_day(self):
+        rev=self.draft(example)["2026-11-02/N1"]
+        self.assertEqual(self.run_cli("--save"),0)
+        def line(day,reply):
+            return f"| {day} | 2026-11-02 周 N1 竞品变动复查 | {reply} | 版本指纹：{rev}；出处：原件 |\n"
+        for date in ("20261110","2026-W46-2","2026-11-12"):
+            self.dec.write_bytes(self.orig+(line("2026-11-12","不做")+line(date,"做")).encode())
+            self.assertEqual(self.book()["first"],["2026-11-02/N1"])
+
+    def test_reference_slot_is_not_prose(self):
+        for date in ("上一周","上周三的","10-19","前次"):
+            self.file.write_text(example.replace("H02",date+" H02"))
+            self.assertEqual(self.run_cli(),2)
+
+    def test_shifted_window(self):
+        self.assertEqual(self.run_cli("--save"),0)
+        folder=self.dir.with_name("2026-11-03_2026-11-10")
+        folder.mkdir(mode=0o700)
+        self.data["window"].update(start="2026-11-03",end_exclusive="2026-11-10")
+        for row in self.data["sessions"]:row["start_local"]="2026-11-04"
+        put(folder/"sessions.json",self.data)
+        self.file=folder/"草案.md"
+        self.file.write_text(example)
+        self.assertEqual(self.run_cli("--find-new","owner/01","--save"),2)
+
+    def test_snapshot_is_a_hint(self):
+        for data in ([],{"source":[]},{"source":"   "},{"source":"远端实时全量"},{"source":"说明\n### N1 无关"}):
+            self.args.snapshot=put(self.base/"source.json",data)
+            book=self.book()
+            self.assertIsInstance(book["source"],str)
+            self.assertIn("快照",book["source"])
+            self.assertNotIn("\n",book["source"])
+            self.assertNotEqual(book["source"],"远端实时全量")
+            self.assertEqual(len(book["items"]),3)
+
+    def test_archive_outside_weekly_namespace(self):
+        folder=self.base/"archive"
+        folder.mkdir()
+        (folder/"提案.md").write_text("其他资料")
+        self.assertFalse(self.book()["pause_new"])

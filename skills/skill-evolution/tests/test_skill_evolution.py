@@ -185,6 +185,45 @@ class ZstGapCase(Base):
 
 
 class UnreadableDirCase(Base):
+    def test_own_root_required_even_with_default_skill_search(self):
+        own = self.root / "own"
+        original = Path.iterdir
+        def listed(path):
+            if path == own and own.exists():
+                raise PermissionError("synthetic denied")
+            return original(path)
+        with unittest.mock.patch.dict(os.environ, HOME=str(self.tmp)), \
+                unittest.mock.patch.object(se, "SKILLS_DIR", self.root / "skills"), \
+                unittest.mock.patch.object(Path, "iterdir", listed):
+            for gap in ("roots_missing", "dirs_unreadable"):
+                with self.subTest(gap=gap):
+                    if gap == "dirs_unreadable":
+                        own.mkdir()
+                    out = self.tmp / ("out-own-" + gap)
+                    args = self.argv(out)
+                    pos = args.index("--skills-root")
+                    del args[pos:pos+2]
+                    args[args.index("--own-skills-root") + 1] = str(own)
+                    code, _, err = run_cli(args)
+                    self.assertEqual(code, 3, err)
+                    result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+                    self.assertEqual(result["gaps"], [gap])
+                    self.assertEqual(result["coverage"][gap], [se.load_retro().short_path(own)])
+
+    def test_own_skill_root_does_not_extend_search_and_missing_path_is_counted_once(self):
+        own = self.root / "other-skills"
+        out = self.tmp / "out-both-missing"
+        code, _, err = run_cli(self.argv(out, "--own-skills-root", str(own), "--skills-root", str(own)))
+        self.assertEqual(code, 3, err)
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["coverage"]["roots_missing"], [se.load_retro().short_path(own)])
+        (own / "not-installed").mkdir(parents=True)
+        (own / "not-installed" / "SKILL.md").touch()
+        out = self.tmp / "out-only-own"
+        code, _, err = run_cli(self.argv(out, "--own-skills-root", str(own)))
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("not-installed", (out / "sessions.json").read_text(encoding="utf-8"))
+
     def test_missing_explicit_skill_root_is_a_gap_even_with_another_valid_root(self):
         out = self.tmp / "out-missing-skills"
         missing = self.root / "missing-skills"
@@ -208,7 +247,7 @@ class UnreadableDirCase(Base):
         self.assertEqual(code, 3, err)
         result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
         self.assertIn("dirs_unreadable", result["gaps"])
-        self.assertIn(se.load_retro().short_path(root), result["coverage"]["dirs_unreadable"])
+        self.assertEqual(result["coverage"]["dirs_unreadable"], [se.load_retro().short_path(root)])
 
     def test_unreadable_session_dir_is_a_gap(self):
         # my-skills#190：和 session-retro 共用目录遍历，列不出的目录要进缺口列表，不能静默当成完整

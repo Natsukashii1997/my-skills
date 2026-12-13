@@ -124,20 +124,25 @@ def created_at(skill_md):
         return None
 
 
-def known_skills(roots, own_root, retro, coverage, required):
+def known_skills(roots, args, retro, coverage):
     """已装的 skill：名字 -> 自建 skill 的 SKILL.md 真实路径（不是自建的为 None）。自建 = 真实路径在 own_root 下，默认 my-skills/skills。"""
-    own_root = str(Path(own_root).expanduser().resolve())
+    own_dir = Path(args.own_skills_root or SKILLS_DIR).expanduser().absolute()
+    own_root = str(own_dir.resolve())
+    locations = {Path(root).expanduser().absolute(): True for root in roots}
+    if args.own_skills_root:
+        locations.setdefault(own_dir, False)  # 单独指定的归属目录只核可读性，不扩大已装技能范围
     found = {}
-    for root in roots:
-        root = Path(root).expanduser()
+    for root, search in locations.items():
         try:
             entries = sorted(root.iterdir())
         except (FileNotFoundError, NotADirectoryError):
-            if required:  # 默认搜索路径中的其他宿主可以没装，显式指定的目录必须可用
+            if args.skills_root or (args.own_skills_root and root == own_dir):
                 coverage["roots_missing"].append(retro.short_path(root))
             continue
         except OSError:
             coverage.setdefault("dirs_unreadable", []).append(retro.short_path(root))
+            continue
+        if not search:
             continue
         for entry in entries:
             if not (entry / "SKILL.md").is_file():
@@ -204,7 +209,7 @@ class Scan(object):
         self.retro, self.args, self.start, self.end, self.zone = retro, args, start, end, zone
         self.coverage = Counter()
         self.coverage["roots_missing"] = []
-        self.known = known_skills(roots, args.own_skills_root or SKILLS_DIR, retro, self.coverage, bool(args.skills_root))
+        self.known = known_skills(roots, args, retro, self.coverage)
         self.sessions = []
         self.usage = defaultdict(lambda: {"calls": 0, "sessions": set(), "projects": Counter(), "how": Counter(), "after": []})
         self.seen_uids = set()
