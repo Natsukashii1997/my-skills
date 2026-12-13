@@ -565,3 +565,74 @@ class Weekly(unittest.TestCase):
         folder.mkdir()
         (folder/"提案.md").write_text("其他资料")
         self.assertFalse(self.book()["pause_new"])
+
+    def bind_row(self,raw,line,item,reply,**extra):
+        self.reset_legacy(raw.encode())
+        data=w.read(self.bl)
+        row=next(i for i in self.book()["items"] if i["item"]==item)
+        entry=dict(item=item,revision=row["revision"],**extra)
+        if reply is not None:
+            entry["reply"]=reply
+        put(self.bl,dict(data,verified_rows={w.digest(line.encode()):entry}))
+
+    def test_migration_cannot_change_negative_reply(self):
+        raw=self.orig.decode().replace("观察","不做")
+        line=next(l for l in raw.splitlines() if "#12" in l)
+        for reply in ["做","观察",None,"不做"]:
+            self.bind_row(raw,line,"2026-10-19/N2",reply)
+            row=next(i for i in self.book()["items"] if i["item"].endswith("/N2"))
+            self.assertEqual(row["reply"],"不做" if reply=="不做" else "待核")
+            self.assertNotIn(row["item"],self.book()["verify_delivery"])
+            self.file.write_text(example.replace("、H02","")+"\n- **沿用**：2026-10-19/N2 #12 H27")
+            self.assertEqual(self.run_cli("--find-new","test/qa"),2)
+
+    def test_shared_requires_same_reply(self):
+        line="| 2026-10-26 | 2026-10-19 周 N1 访谈纪要入库 | 改动确认回「都按推荐」 | 和上一行同一个 PR |"
+        raw=self.orig.decode().replace("观察","做")+line+"\n"
+        for reply in [None,"不做","观察","做"]:
+            self.bind_row(raw,line,"2026-10-19/N1",reply,pr=14,shared_with="2026-10-19/E1")
+            book=self.book()
+            row=next(i for i in book["items"] if i["item"].endswith("/N1"))
+            self.assertEqual(row["pr"],14 if reply=="做" else None)
+            self.assertEqual(row["reply"],"做" if reply=="做" else "待核")
+            self.assertEqual(self.run_cli(),0 if reply=="做" else 2)
+
+    def test_reject_path_in_local_slot(self):
+        old="2026-10-19_2026-10-26/sessions.json:H02"
+        for value in ("H01、"+old,old+"、H01"):
+            self.file.write_text(example.replace("H01、H02",value))
+            self.assertEqual(self.run_cli("--save"),2)
+
+    def test_legacy_cited_prefix_only(self):
+        for value in ("H06 核对公告，H07 查上线日","H06（第32行）","H06，H07"):
+            self.assertEqual(w.cited("- **依据**："+value,legacy=True),{"H06"})
+        self.assertEqual(w.cited("- **依据**：H06、H07（两次）",legacy=True),{"H06","H07"})
+
+    def test_path_alias_is_not_a_second_location(self):
+        import os
+        logs=self.base.parent/"logs"
+        logs.mkdir()
+        a=logs/"a.jsonl"
+        a.write_text("one\n")
+        os.link(a,logs/"hard.jsonl")
+        (logs/"sym.jsonl").symlink_to(a)
+        self.data["sessions"][0]["file"]=str(a)
+        for suffix in ("./a.jsonl","../logs/a.jsonl","hard.jsonl","sym.jsonl"):
+            self.data["sessions"][1]["file"]=str(logs)+"/"+suffix
+            put(self.sessions,self.data)
+            self.assertEqual(self.run_cli(),2)
+
+    def test_zero_delivery_closes_window(self):
+        self.data["gaps"]=["roots_missing"]
+        put(self.sessions,self.data)
+        self.file.write_text("本周无新增")
+        self.assertEqual(self.run_cli("--save"),0)
+        retry=self.dir.with_name(self.dir.name+"-2")
+        retry.mkdir(mode=0o700)
+        put(retry/"sessions.json",dict(self.data,gaps=[]))
+        self.file=retry/"草案.md"
+        self.file.write_text(example)
+        self.assertEqual(self.run_cli("--save"),2)
+        self.assertEqual(self.run_cli("--save","--find-new","local/book"),2)
+        self.file.write_text("本周无新增")
+        self.assertEqual(self.run_cli("--save"),0)

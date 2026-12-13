@@ -75,6 +75,18 @@ def window(folder, legacy_notes=None):
     return start, end, data
 
 
+def recorded_action(action, bound):
+    # 只从决定原文取动作。绑定仅复核原文，不能用自己的值覆盖原文。
+    plain = {"做":"做","不做":"不做","观察":"观察","继续观察":"观察","关闭":"关闭"}
+    if action in plain:
+        return plain[action]
+    if bound and re.fullmatch(
+            r"做(?:（待核细节）|（待改动确认：[A-Za-z0-9_.-]+ [0-9.]+ 是 \d\d-\d\d 定稿的）"
+            r"|（\d\d-\d\d 改动确认回「都按推荐」）|；\d\d-\d\d 改动确认回「链给 Claude」)",action):
+        return "做"
+    return None
+
+
 def history(base, baseline=None, notes=None, blockers=None):
     notes = [] if notes is None else notes
     blockers = [] if blockers is None else blockers
@@ -167,8 +179,18 @@ def history(base, baseline=None, notes=None, blockers=None):
             prior = None
             continue
         # 旧档个别简称和共用提交须由迁移方逐行核实，普通摘要不能消解矛盾。
-        binding = old.get("verified_rows",{}).get(digest(line.encode()),{}) if legacy else {}
-        bound = binding.get("item")==ref and binding.get("revision")==row["revision"]
+        mappings = old.get("verified_rows",{}) if legacy else {}
+        key = digest(line.encode())
+        binding = mappings.get(key)
+        bound = (isinstance(binding,dict) and binding.get("item")==ref
+                 and binding.get("revision")==row["revision"])
+        shared = legacy and action=="改动确认回「都按推荐」" and note.startswith("和上一行同一个 PR")
+        choice = "做" if shared else recorded_action(action,bound)
+        if key in mappings and (not bound or not choice or binding.get("reply")!=choice):
+            notes.append(warning+"，迁移绑定缺项或与原决定不一致")
+            row.update(link="绑定不符",reply="待核")
+            prior = None
+            continue
         row["link"] = "内容相符" if pins else "旧稿快照"
         when = date.fromisoformat(day)
         prior_day = latest.get(ref)
@@ -178,7 +200,7 @@ def history(base, baseline=None, notes=None, blockers=None):
             prior = None
             continue
         latest[ref] = when
-        if legacy and action.startswith("改动确认回") and note.startswith("和上一行同一个 PR"):
+        if shared:
             if not (bound and prior and prior["reply"]=="做" and row["reply"]=="做"
                     and prior is not row and binding.get("shared_with")==prior["item"]
                     and prior["pr"] and binding.get("pr")==prior["pr"]
@@ -192,14 +214,12 @@ def history(base, baseline=None, notes=None, blockers=None):
             title = label.removeprefix(f"{match[1]} 周 {match[2]}").strip()
             short = re.sub(r"（暂定名 [^）]+）$", "", row["title"])
             approved_label = title in (row["title"],short) or bound
-            reply = re.fullmatch(r"(做|继续观察|观察|不做|关闭)", binding.get("reply","") if bound else action)
-            if (not approved_label or not reply or (row["reply"] == "待核" and not (pins and "补核原件" in note))
+            if (not approved_label or not choice or (row["reply"] == "待核" and not (pins and "补核原件" in note))
                     or (not legacy and not re.search(r"出处：[^；\s]+", note))):
                 notes.append(warning)
                 row.update(link="回复待核", reply="待核")
                 prior = None
                 continue
-            choice = reply[1].replace("继续观察", "观察")
             if prior_day == when and row["reply"] not in ("待核",choice):
                 notes.append(warning+"，同日决定冲突")
                 row.update(link="同日冲突",reply="待核")
@@ -286,13 +306,24 @@ def cited(body, *, legacy=False):
     labels = r"H\d{2,}(?:、H\d{2,})*"
     value = lines[0].strip()
     if legacy:
-        prefix = re.fullmatch(f"({labels})(?:\\s+(.+))?", value)
-        need(prefix and not H.search(prefix[2] or ""), "旧依据编号不明确")
+        prefix = re.match(rf"({labels})(?![0-9a-zA-Z])",value)
+        need(prefix,"旧依据编号不明确")
         value = prefix[1]
     need(re.fullmatch(labels,value), "依据只列本周编号，用顿号隔开。说明写事实，跨周另写沿用")
     ids = value.split("、")
     need(len(ids)==len(set(ids)), "依据编号重复")
     return set(ids)
+
+
+def location(file, line):
+    # 不读会话正文。已有文件按设备和 inode 合并，其余路径至少去掉别名段。
+    path = Path(file).expanduser() if file.startswith("~/") else Path(file)
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return (str(path.resolve()),line)
+    need(path.is_file(), "会话定位不是文件")
+    return (info.st_dev,info.st_ino,line)
 
 
 def task(data, key):
@@ -331,7 +362,7 @@ def task(data, key):
         a = date.fromisoformat(s["start_local"])
         b = date.fromisoformat(s.get("end_local", s["start_local"]))
     need(date.fromisoformat(w["start"]) <= a <= b < date.fromisoformat(w["end_exclusive"]), error)
-    return sid, " ".join(first["text"].split()), bool(s.get("template") or s.get("same_first_as")), (file,first["line"])
+    return sid, " ".join(first["text"].split()), bool(s.get("template") or s.get("same_first_as")), location(file,first["line"])
 
 
 def review(draft, base, baseline=None, find_new=False, *, book=None, revise=None):
@@ -361,7 +392,7 @@ def review(draft, base, baseline=None, find_new=False, *, book=None, revise=None
     need(not any(a!=start and start<b and a<end for a,b in windows.items()),
          "本期与已交周重叠，不能通过移动日期重复新增")
     same = [row for item,row in rows.items() if item.startswith(start+"/")]
-    if same or revise:
+    if start in windows or revise:
         need(revise and same, "同周已交，只能零新增或明确修订")
         last = max(same,key=lambda r:int(r["item"].split("/")[1][1:]))
         need(revise == last["item"]+"@"+last["revision"] and last["reply"] in ("不做","观察")
@@ -387,6 +418,7 @@ def review(draft, base, baseline=None, find_new=False, *, book=None, revise=None
         need(old["reply"] == "观察" and old["issue"] == (int(m[2]) if m[2] else None) and m[3] in cited(old["body"],legacy=True)
              and old_end <= start, "旧案、单号、依据或时间不符")
         tasks.append(task(old_data, m[3]))
+    need(len({t[3] for t in tasks})==len(tasks), "同一文件同一行不能重复计证")
     need(fields["推荐"] in ("做","观察","不做"), "推荐值错误")
     if key[0] == "N" and fields["推荐"] == "做":
         need(any(a[0]!=b[0] and a[1]!=b[1] and a[3]!=b[3] for a in tasks for b in tasks
