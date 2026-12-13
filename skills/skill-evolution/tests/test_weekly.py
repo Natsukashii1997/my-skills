@@ -14,8 +14,8 @@ def put(file,data):
     return file
 
 
-def record(code,session,first):
-    return dict(id=code,session_id=session,first={"text":first},start_local="2026-11-02")
+def record(code,session,first,day="2026-11-02"):
+    return dict(id=code,session_id=session,file=session+".jsonl",first={"line":1,"text":first},start_local=day)
 
 
 example="""### N1 竞品变动复查
@@ -131,7 +131,7 @@ class Weekly(unittest.TestCase):
     def test_pin(self):
         rev=self.draft(example)["2026-11-02/N1"]
         self.assertEqual(self.run_cli("--save"),0)
-        self.dec.write_bytes(self.orig+("| 2026-11-11 | 2026-11-02 周 N1 竞品复查 | 不做 | 版本指纹："+rev+"；出处：合成定位 |\n").encode())
+        self.dec.write_bytes(self.orig+("| 2026-11-11 | 2026-11-02 周 N1 竞品变动复查 | 不做 | 版本指纹："+rev+"；出处：合成定位 |\n").encode())
         self.assertFalse(self.book()["pause_new"])
         self.dec.write_text(self.dec.read_text().replace(rev,'0'*64))
         book=self.book()
@@ -161,6 +161,7 @@ class Weekly(unittest.TestCase):
         nxt=self.base/"2026-11-09_2026-11-16"
         nxt.mkdir(mode=0o700)
         self.data["window"].update(start="2026-11-09",end_exclusive="2026-11-16")
+        self.data["sessions"]=[record("H01","c","问丙","2026-11-09"),record("H02","d","问丁","2026-11-09")]
         put(nxt/"sessions.json",self.data)
         self.file=nxt/"草案.md"
         self.file.write_text(example.replace("N1","E1"))
@@ -179,7 +180,7 @@ class Weekly(unittest.TestCase):
         self.assertEqual(len(self.draft(example)),1)
 
     def test_duplicates(self):
-        for change in ({"template":1},{"same_first_as":"H01"},{"session_id":"a"},{"first":{"text":"问甲"}}):
+        for change in ({"template":1},{"same_first_as":"H01"},{"session_id":"a"},{"first":{"line":1,"text":"问甲"}}):
             self.data["sessions"][1]=dict(record("H02","b","问乙"),**change)
             put(self.sessions,self.data)
             self.reject()
@@ -189,10 +190,66 @@ class Weekly(unittest.TestCase):
         self.reject(example.replace("H02","H33"))
         self.reject(example.replace("H02","H01"))
 
+    def test_cross_week_ids_do_not_count_as_local(self):
+        # SE221-P1-06 真实扫描中同号的 H07 也不能顶替旧案的依据。
+        root=mf.build(self.base.parent/"logs")
+        out=self.base/(self.dir.name+"-2")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(se.main(["scan","--start","2026-11-02","--end","2026-11-09",
+                    "--claude-root",str(root/"claude"),"--codex-root",str(root/"codex"),
+                    "--skills-root",str(root/"skills"),"--own-skills-root",str(root/"skills"),"--out",str(out)]),0)
+        self.file=out/"草案.md"
+        local=example.replace("H01、H02","H06、H07")
+        self.assertTrue(self.draft(local))
+        for ref in ("2026-10-19/N2 #12 H07","2026-10-19 H07","N2 #12 H07","旧案 N2 的 H07",
+                    "H07（2026-10-19/N2）","上周 H07","2026-10-19/N2 #12，H07","2026-10-19 当周 H07"):
+            with self.subTest(ref=ref):
+                self.file.write_text(local.replace("H07",ref))
+                self.assertEqual(self.run_cli(),2)
+        self.assertTrue(self.draft(local.replace("H06、H07","H06 核对 2026-10-19 的公告，H07 查上线日")))
+        self.assertTrue(self.draft(local.replace("两张独立任务单","对照上周文件")))
+
+    def test_old_task_needs_location_and_consistent_time(self):
+        # SE221-P1-07 旧稿能报进度，不代表其中每条证据都可回查。
+        path=self.prev/"sessions.json"
+        data=w.read(path)
+        row=data["sessions"][0]
+        cross=example.replace("、H02","")+"\n- **沿用**：2026-10-19/N2 #12 H27"
+        self.assertTrue(self.draft(cross))
+        for change in (dict(session_id=" "),dict(file=" "),dict(first={"text":"旧任务"}),
+                       dict(first={"line":True,"text":"旧任务"}),dict(first={"line":0,"text":"旧任务"}),
+                       dict(start="2026-11-03T00:00:00Z",end="2026-11-03T00:01:00Z",
+                            start_local="11-03 08:00",end_local="08:01"),
+                       dict(end="2026-10-25T16:00:00Z",end_local="10-26 00:00"),
+                       dict(start="2026-10-18T16:02:00Z",start_local="10-19 00:02"),
+                       dict(start_local="11-03 00:00"),dict(end_local="00:04"),dict(start="无效")):
+            with self.subTest(change=change):
+                data["sessions"]=[dict(row,**change)]
+                put(path,data)
+                self.reject(cross)
+        data["sessions"]=[dict(id="H27",session_id=" ",first={"text":"旧任务"})]
+        put(path,data)
+        self.file.write_text(cross)
+        self.assertEqual(self.run_cli("--save"),2)
+        self.assertEqual(len(self.book()["items"]),3)
+        self.file.write_text("本周无新增")
+        self.assertEqual(self.run_cli("--save"),0)
+
+    def test_local_task_time_and_location(self):
+        row=self.data["sessions"][1]
+        for change in (dict(start_local="2026-11-09"),dict(file=""),dict(start_local=None),
+                       dict(session_id=" a "),dict(file="a.jsonl")):
+            with self.subTest(change=change):
+                self.data["sessions"][1]=dict(row,**change)
+                put(self.sessions,self.data)
+                self.reject()
+        self.data["sessions"][1]=dict(row,start="2026-11-02T15:59:59Z",end="2026-11-02T16:00:00Z",
+                                     start_local="11-02 23:59",end_local="11-03 00:00")
+        put(self.sessions,self.data)
+        self.assertTrue(self.draft(example))
+
     def test_previous_observation(self):
         prior=w.read(self.prev/"sessions.json")
-        prior["sessions"]=[record("H27","c","早期案例")]
-        put(self.prev/"sessions.json",prior)
         ok=example.replace("、H02","")+"\n- **沿用**：2026-10-19/N2 #12 H27"
         self.assertEqual(len(self.draft(ok)),1)
         for a,b in [("H27","H28"),("#12","#11"),("N2","N1")]:
@@ -233,9 +290,6 @@ class Weekly(unittest.TestCase):
         self.assertEqual(len(self.book()["first"]),2)
 
     def test_previous_observation_no_issue(self):
-        prior=w.read(self.prev/"sessions.json")
-        prior["sessions"]=[record("H27","c","真实历史任务")]
-        put(self.prev/"sessions.json",prior)
         raw=self.orig.replace(b"my-skills#12",b"")
         self.dec.write_bytes(raw)
         put(self.bl,dict(w.read(self.bl),sha256=w.digest(raw),prefix_bytes=len(raw)))
@@ -244,7 +298,7 @@ class Weekly(unittest.TestCase):
         self.reject(ok.replace("N2 H27","N2 #12 H27"))
 
     def test_repeat_is_valid_evidence_of_a_bug(self):
-        self.data["sessions"][1].update(same_first_as="H01",first={"text":"问甲"})
+        self.data["sessions"][1].update(same_first_as="H01",first={"line":1,"text":"问甲"})
         put(self.sessions,self.data)
         self.assertTrue(self.draft(example.replace("N1","E1")))
         self.reject()
@@ -349,3 +403,123 @@ class Weekly(unittest.TestCase):
         self.assertEqual(book["verify_delivery"],["2026-10-19/N1"])
         self.assertNotIn("resume",book)
         self.assertEqual(self.dec.read_bytes(),self.orig)
+
+    def test_two_in_flight(self):
+        self.reset_legacy(self.orig.replace("观察".encode(),"做".encode()))
+        self.args.snapshot=put(self.base/"status.json",dict(prs=[
+            dict(number=41,headRefName="codex/11-a",state="OPEN"),
+            dict(number=42,headRefName="claude/12-b",state="OPEN")]))
+        self.assertTrue(self.book()["pause_new"])
+        self.assertIn("来源",self.book()["source"])
+        self.assertEqual(len(self.book()["in_flight"]),2)
+        self.assertEqual(self.run_cli("--snapshot",str(self.args.snapshot)),2)
+        self.assertEqual(self.run_cli("--save"),2)
+        self.assertEqual(self.run_cli("--find-new","local/qa","--save"),0)
+        self.assertIn("在途",(self.dir/"提案.md").read_text())
+
+    def test_legacy_contradictions(self):
+        for needle,repl in [("访谈纪要入库","采购汇总"),("| 做 |","| 做；更正为不做 |"),("| 做 |","| 做（后改为不做） |")]:
+            self.reset_legacy(self.orig.decode().replace(needle,repl,1).encode())
+            self.assertEqual(self.book()["first"],["2026-10-19/N1"])
+            self.assertEqual(self.run_cli(),2)
+
+    def test_late_earlier_reply(self):
+        rev=self.draft(example)["2026-11-02/N1"]
+        self.assertEqual(self.run_cli("--save"),0)
+        def row(day,reply):
+            return f"| 2026-11-{day} | 2026-11-02 周 N1 竞品变动复查 | {reply} | 版本指纹：{rev}；出处：本机定位 |\n"
+        self.dec.write_bytes(self.orig+(row(12,"不做")+row(10,"做")).encode())
+        self.assertEqual(self.book()["first"],["2026-11-02/N1"])
+        self.assertNotIn("2026-11-02/N1",self.book()["verify_delivery"])
+
+    def test_shared_pr_cannot_replace_an_existing_pr(self):
+        line="| 2026-10-26 | 2026-10-19 周 N1 访谈纪要入库 | 改动确认回「都按推荐」 | 和上一行同一个 PR |"
+        self.reset_legacy((self.orig.decode().replace("my-skills#11","my-skills#11；PR #15")+line+"\n").encode())
+        row=next(i for i in self.book()["items"] if i["item"].endswith("/N1"))
+        self.assertEqual((row["pr"],row["reply"]),(15,"待核"))
+        self.assertNotIn("合入",row["fact"])
+
+    def test_unreadable_old_week(self):
+        future=self.base/"2026-10-26_2026-11-02"
+        future.mkdir()
+        (future/"提案.md").write_text(example)
+        put(future/"sessions.json",dict(window=dict(start="2026-10-26",end_exclusive="2026-11-02",timezone="Asia/Shanghai")))
+        from unittest.mock import patch
+        import os
+        old=os.listdir
+        def partial(path):
+            if Path(path)==future:raise PermissionError()
+            return old(path)
+        if os.getuid()!=0:
+            future.chmod(0)
+            self.addCleanup(future.chmod,0o700)
+        with patch("weekly.os.listdir",side_effect=partial):
+            self.assertTrue(self.book()["pause_new"])
+            self.assertEqual(len(self.book()["items"]),3)
+            self.assertEqual(self.run_cli("--find-new","local/override"),2)
+            self.file.write_text("本周无新增")
+            self.assertEqual(self.run_cli("--save"),0)
+
+    def test_tail_newline(self):
+        self.reset_legacy(self.orig.rstrip(b"\n"))
+        self.dec.write_bytes(self.orig+b"\n")
+        self.assertFalse(self.book()["pause_new"])
+
+    def test_parallel_and_second_item(self):
+        import subprocess, shutil
+        other=self.dir.with_name(self.dir.name+"-2")
+        shutil.copytree(self.dir,other)
+        (other/"草案.md").write_text(example.replace("竞品变动复查","替代流程"))
+        def runner(folder):
+            return subprocess.Popen([sys.executable,"-B",se.__file__,"check",folder/"草案.md",
+                      "--base",self.base,"--repo",self.args.repo,"--baseline",self.bl,"--save"],
+                      stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        procs=[runner(f) for f in (self.dir,other)]
+        self.assertEqual(sorted(p.wait(timeout=30) for p in procs),[0,2])
+        item=next(i for i in self.book()["items"] if i["item"]=="2026-11-02/N1")
+        self.file=next(f/"草案.md" for f in (self.dir,other) if not (f/"提案.md").exists())
+        self.dec.write_bytes(self.orig+(f'| 2026-11-13 | 2026-11-02 周 N1 {item["title"]} | 不做 | 版本指纹：{item["revision"]}；出处：原件 |\n').encode())
+        self.assertFalse(self.book()["pause_new"])
+        self.file.write_text(example.replace("N1","N2"))
+        self.assertEqual(self.run_cli("--save"),2)
+        self.assertEqual(self.run_cli("--save","--find-new","reply/01"),2)
+        self.file.write_text("本周无新增")
+        self.assertEqual(self.run_cli("--save"),0)
+
+    def test_mixed_in_flight_and_two_branches(self):
+        import subprocess
+        self.reset_legacy(self.orig.replace("观察".encode(),"做".encode()))
+        self.args.snapshot=put(self.base/"open.json",dict(prs=[dict(number=123,headRefName="claude/12-b",state="OPEN")]))
+        self.assertEqual(self.run_cli("--snapshot",str(self.args.snapshot)),2)
+        self.args.snapshot=None
+        subprocess.run(["git","-C",self.args.repo,"branch","codex/12-b","claude/11-interview-intake"],check=True)
+        self.assertTrue(self.book()["pause_new"])
+        self.assertEqual(self.run_cli(),2)
+
+    def test_explicit_revision(self):
+        import shutil
+        rev=self.draft(example)["2026-11-02/N1"]
+        self.assertEqual(self.run_cli("--save"),0)
+        self.dec.write_bytes(self.orig+(f'| 2026-11-12 | 2026-11-02 周 N1 竞品变动复查 | 观察 | 版本指纹：{rev}；出处：原件 |\n').encode())
+        other=self.dir.with_name(self.dir.name+"-2")
+        shutil.copytree(self.dir,other,ignore=shutil.ignore_patterns("提案.md"))
+        self.file=other/"草案.md"
+        prev="2026-11-02/N1@"+rev
+        self.file.write_text(example.replace("N1","N2").replace("竞品变动复查","其他任务"))
+        self.assertEqual(self.run_cli("--revise",prev),2)
+        self.file.write_text(example.replace("N1","N2").replace("发布时间","首次发布时间"))
+        self.assertEqual(self.run_cli("--revise",prev,"--save"),0)
+        self.assertEqual(self.book()["first"],["2026-11-02/N2"])
+
+    def test_vetted_migration_is_bound_to_row_and_revision(self):
+        raw=self.orig.decode().replace("访谈纪要入库","访谈入库").replace("做 | my-skills#11","做（待核细节） | my-skills#11")
+        line=next(x for x in raw.splitlines() if "#11" in x)
+        self.reset_legacy(raw.encode())
+        book=self.book()
+        self.assertEqual(book["first"],["2026-10-19/N1"])
+        r=book["items"][0]
+        key=w.digest(line.encode())
+        for sha,expected in [("0"*64,True),(r["revision"],False)]:
+            binding={key:dict(item=r["item"],revision=sha,reply="做")}
+            put(self.bl,dict(w.read(self.bl),verified_rows=binding))
+            self.assertEqual(bool(self.book()["first"]),expected)

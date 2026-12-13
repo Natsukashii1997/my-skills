@@ -2,6 +2,7 @@
 from datetime import date
 from pathlib import Path
 import hashlib
+import fcntl
 import os
 import tempfile
 import json
@@ -82,30 +83,47 @@ def history(base, baseline=None, notes=None, blockers=None):
     if baseline is None and (base / "历史快照.json").exists():
         baseline = base / "历史快照.json"
     old = {"original":{}}
+    inaccessible = set()
     if baseline is not None:
         old = read(baseline)
         size = old["prefix_bytes"]
         need(type(size) is int and 0 <= size <= len(raw), "旧决定长度不符")
         need(digest(raw[:size]) == old["sha256"], "旧决定原件有变化，先核原件")
         for folder, sha in old["original"].items():
-            need(RUN.fullmatch(folder) and digest((base/folder/"提案.md").read_bytes()) == sha,
-                 "历史快照不符，不能继承旧决定")
+            need(RUN.fullmatch(folder), "历史目录名不合规")
+            try:
+                need(digest((base/folder/"提案.md").read_bytes()) == sha, "历史快照不符，不能继承旧决定")
+            except OSError:
+                inaccessible.add(folder)
+                blockers.append(folder + " 历史原件不可读")
     else:
         size = 0
     rows, windows = {}, {}
-    for file in sorted(base.glob("*/提案.md")):
-        folder = file.parent
-        start, end, _ = window(folder, notes if folder.name in old["original"] else None)
+    for folder in sorted(base.iterdir()):
+        if folder.name in inaccessible:
+            continue
+        try:
+            if not RUN.fullmatch(folder.name) and not folder.is_dir():
+                continue
+            if "提案.md" not in os.listdir(folder):
+                continue
+            start, end, _ = window(folder, notes if folder.name in old["original"] else None)
+            text = (folder/"提案.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            blockers.append(folder.name+" 旧周不可读，暂停新增")
+            continue
         need(windows.setdefault(start, end) == end, "同起日窗口冲突")
-        for key, title, body, rev in blocks(file.read_text(encoding="utf-8")):
+        for key, title, body, rev in blocks(text):
             ref = start + "/" + key
             row = rows.setdefault(ref, dict(item=ref, title=title, revision=rev, body=body,
                                             folder=folder, issue=None, pr=None, reply="待答", link="无"))
             need(row["revision"] == rev, ref + " 同号换题，先核原稿")
     offset = 0
     prior = None
+    latest = {}
     for number, line in enumerate(raw.splitlines(keepends=True), 1):
         offset += len(line)
+        content_end = offset - (len(line)-len(line.rstrip(b"\r\n")))
         line = line.decode().strip()
         warning = f"决定第 {number} 行待核"
         if not line.startswith("|"):
@@ -136,7 +154,7 @@ def history(base, baseline=None, notes=None, blockers=None):
             continue
         day, label, action, note = cols
         pins = PIN.findall(note)
-        legacy = offset <= size and row["folder"].name in old["original"]
+        legacy = content_end <= size and row["folder"].name in old["original"]
         if "版本指纹" in note:
             if pins != [row["revision"]] or note.count("版本指纹") != 1:
                 notes.append(warning + "，版本指纹不符")
@@ -147,18 +165,32 @@ def history(base, baseline=None, notes=None, blockers=None):
             row.update(link="缺原件", reply="待核")
             prior = None
             continue
+        # 旧档个别简称和共用提交须由迁移方逐行核实，普通摘要不能消解矛盾。
+        binding = old.get("verified_rows",{}).get(digest(line.encode()),{}) if legacy else {}
+        bound = binding.get("item")==ref and binding.get("revision")==row["revision"]
         row["link"] = "内容相符" if pins else "旧稿快照"
+        if day < latest.get(ref,""):
+            notes.append(warning + "，日期倒序")
+            row.update(link="日期倒序",reply="待核")
+            prior = None
+            continue
+        latest[ref] = day
         if legacy and action.startswith("改动确认回") and note.startswith("和上一行同一个 PR"):
-            if row["reply"] != "做" or not prior or not prior["pr"]:
+            if not (bound and prior and prior["reply"]=="做" and row["reply"]=="做"
+                    and prior is not row and binding.get("shared_with")==prior["item"]
+                    and prior["pr"] and binding.get("pr")==prior["pr"]
+                    and row["pr"] in (None,prior["pr"])):
                 notes.append(warning)
                 row.update(link="关联缺失", reply="待核")
                 prior = None
                 continue
             row["pr"] = prior["pr"]
         else:
-            reply = re.fullmatch(r"(做|继续观察|观察|不做|关闭)(?:[（；].*)?" if legacy else
-                                 r"(做|继续观察|观察|不做|关闭)", action)
-            if (not reply or (row["reply"] == "待核" and not (pins and "补核原件" in note))
+            title = label.removeprefix(f"{match[1]} 周 {match[2]}").strip()
+            short = re.sub(r"（暂定名 [^）]+）$", "", row["title"])
+            approved_label = title in (row["title"],short) or bound
+            reply = re.fullmatch(r"(做|继续观察|观察|不做|关闭)", binding.get("reply","") if bound else action)
+            if (not approved_label or not reply or (row["reply"] == "待核" and not (pins and "补核原件" in note))
                     or (not legacy and not re.search(r"出处：[^；\s]+", note))):
                 notes.append(warning)
                 row.update(link="回复待核", reply="待核")
@@ -207,7 +239,7 @@ def status(repo, snapshot, rows):
         else:
             fact = "交付情况未知"
         row.update(fact=fact, ahead=ahead, open_pr=opened, issue_state=issues.get(n, "未知"))
-    return meta.get("source", "未提供远端快照，以本机为限")
+    return (meta.get("source") or "所给状态快照缺少来源，仅作线索") if snapshot else "未提供远端快照，以本机为限"
 
 
 def ledger(args):
@@ -225,25 +257,64 @@ def ledger(args):
     items.sort(key=lambda r: r["item"] not in todo)
     verify = [r["item"] for r in items if r["reply"]=="做"
               and r["fact"] in ("分支有提交，交付待核","交付情况未知")]
-    return dict(source=source, first=todo, pause_new=bool(todo or blockers),
+    active = [r["item"] for r in items if r["reply"]=="做"
+              and (r["fact"]!="主干有对应合入记录" or r["open_pr"])]
+    return dict(source=source, first=todo, in_flight=active, pause_new=bool(todo or blockers or len(active)>=2),
                 warnings=notes+blockers, unassigned=blockers, verify_delivery=verify,
                 boundary="只报记录，未核本人授权、真实启用或净收益。快照缺项不代表没有。", items=items)
 
 
 def cited(body):
-    evidence = re.search(r"^- \*\*依据\*\*：(.*)$", body, re.M)
-    return set(H.findall(evidence[1])) if evidence else set()
+    lines = re.findall(r"^- \*\*依据\*\*：(.*)$", body, re.M)
+    need(len(lines) == 1, "依据行须唯一")
+    # 日期可以出现在事实说明中。若与会话号连用，或含旧案定位，须走独立的沿用行。
+    item = rf"(?<![A-Za-z0-9]){ITEM}(?![A-Za-z0-9])"
+    anchor = rf"(?:{DAY}|#\d+|上周|旧案|旧周)"
+    linked = rf"{anchor}(?:[\W_]|当周|周|的|会话|编号)*H\d+|H\d+[\W_]*{anchor}"
+    need(not re.search(item + "|" + linked, lines[0]), "跨周会话须单列沿用，依据只写本周会话")
+    return set(H.findall(lines[0]))
 
 
 def task(data, key):
-    rows = [s for s in data["sessions"] if s["id"] == key]
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    rows = [s for s in data.get("sessions", []) if s.get("id") == key]
     need(len(rows) == 1, "找不到唯一会话 " + key)
     s = rows[0]
-    need(s["session_id"], "会话身份缺失")
-    return s["session_id"], " ".join(s["first"]["text"].split()), bool(s.get("template") or s.get("same_first_as"))
+    sid, file, first = s.get("session_id"), s.get("file"), s.get("first")
+    need(isinstance(sid, str) and re.fullmatch(r"\S+", sid), "会话身份缺失 " + key)
+    need(isinstance(file, str) and file.strip() and file.isprintable() and Path(file).name not in ("", "..")
+         and isinstance(first, dict) and type(first.get("line")) is int and first["line"] > 0
+         and isinstance(first.get("text"), str) and first["text"].strip(), "会话缺少可回查的首问 " + key)
+
+    w = data["window"]
+    error = "会话时间或窗口不符 " + key
+    if "start" in s or "end" in s:
+        zone = ZoneInfo(w["timezone"])
+        def stamp(name):
+            raw = s.get(name)
+            need(isinstance(raw, str), error)
+            value = datetime.fromisoformat(raw.removesuffix("Z") + ("+00:00" if raw.endswith("Z") else ""))
+            need(value.tzinfo is not None, error)
+            return value.astimezone(zone)
+        start, end = stamp("start"), stamp("end")
+        need(start <= end, error)
+        a, b = start.date(), end.date()
+        for name, value, fmt in (("start_local",start,"%m-%d %H:%M"),
+                                 ("end_local",end,"%H:%M" if a == b else "%m-%d %H:%M")):
+            if name in s:
+                need(s[name] in (value.strftime(fmt), value.date().isoformat()), error)
+    else:
+        # 旧清单只有本地日期时按其原有精度核对，不从目录补造记录日期。
+        need(isinstance(s.get("start_local"), str) and isinstance(s.get("end_local", ""), str), error)
+        a = date.fromisoformat(s["start_local"])
+        b = date.fromisoformat(s.get("end_local", s["start_local"]))
+    need(date.fromisoformat(w["start"]) <= a <= b < date.fromisoformat(w["end_exclusive"]), error)
+    return sid, " ".join(first["text"].split()), bool(s.get("template") or s.get("same_first_as")), (file,first["line"])
 
 
-def review(draft, base, baseline=None, find_new=False):
+def review(draft, base, baseline=None, find_new=False, *, book=None, revise=None):
     blockers=[]
     rows, windows = history(base, baseline, blockers=blockers)
     need(draft.parent.parent.resolve() == base.resolve() and draft.name == "草案.md", "请在本期目录检查草案.md")
@@ -252,6 +323,7 @@ def review(draft, base, baseline=None, find_new=False):
     text = draft.read_text(encoding="utf-8").strip()
     entries = list(blocks(text))
     if text == "本周无新增":
+        need(not revise, "零新增不带修订")
         return {}
     need(len(entries) == 1 and text.startswith("### ") and not re.search(r"^#", text.split("\n",1)[1], re.M),
          "本次最多一项，或只写本周无新增")
@@ -259,10 +331,21 @@ def review(draft, base, baseline=None, find_new=False):
     if find_new is not False and find_new is not None:
         need(isinstance(find_new,str) and re.fullmatch(r"[A-Za-z0-9_./-]{3,100}",find_new), "例外需给出本机答复定位")
     need(find_new or not any(r["reply"] in ("待答","待核") for r in rows.values()), "旧提案待答或待核")
+    if book is not None:
+        need(not book["unassigned"],"历史有缺口，不能新增")
+        need(find_new or not book["pause_new"],"旧案暂停或在途满两项")
     need(not data["gaps"], "取数有缺口，只报已知事实")
     key, title, body, rev = entries[0]
     ref = start + "/" + key
     need(ref not in rows, "编号已用，勿重投")
+    same = [row for item,row in rows.items() if item.startswith(start+"/")]
+    if same or revise:
+        need(revise and same, "同周已交，只能零新增或明确修订")
+        last = max(same,key=lambda r:int(r["item"].split("/")[1][1:]))
+        need(revise == last["item"]+"@"+last["revision"] and last["reply"] in ("不做","观察")
+             and title == last["title"] and key[0]==last["item"].split("/")[1][0]
+             and int(key[1:]) > int(last["item"].split("/")[1][1:]) and body.strip()!=last["body"].strip(),
+             "修订须指向同周上版观察或不做的原题、原指纹，递增编号且正文有变化")
     need(not re.search("样本改善|已经见效|已见效|净收益为正", text), "不可自报效果")
     fields = {}
     for line in body.splitlines():
@@ -271,19 +354,20 @@ def review(draft, base, baseline=None, find_new=False):
         fields[m[1]] = m[2]
     required = {"依据","损失","最小改法","不用技能","验证","推荐"}
     need(required <= fields.keys() <= required | {"沿用"}, "字段不齐或未知")
-    ids = {h for h in H.findall(fields["依据"])}
+    ids = cited(body)
     need(ids and ids == set(H.findall("\n".join([title]+[v for k,v in fields.items() if k!="沿用"]))), "依据须列本周所有会话")
     tasks = [task(data, h) for h in ids]
     if "沿用" in fields:
         m = re.fullmatch(f"({DAY}/N[1-9]\\d*)(?: #([1-9]\\d*))? (H\\d{{2,}})", fields["沿用"])
         need(key[0] == "N" and m and m[1] in rows, "跨周须指向旧候选")
         old = rows[m[1]]
+        _, old_end, old_data = window(old["folder"])
         need(old["reply"] == "观察" and old["issue"] == (int(m[2]) if m[2] else None) and m[3] in cited(old["body"])
-             and window(old["folder"])[1] <= start, "旧案、单号、依据或时间不符")
-        tasks.append(task(read(old["folder"]/"sessions.json"), m[3]))
+             and old_end <= start, "旧案、单号、依据或时间不符")
+        tasks.append(task(old_data, m[3]))
     need(fields["推荐"] in ("做","观察","不做"), "推荐值错误")
     if key[0] == "N" and fields["推荐"] == "做":
-        need(any(a[0]!=b[0] and a[1]!=b[1] for a in tasks for b in tasks
+        need(any(a[0]!=b[0] and a[1]!=b[1] and a[3]!=b[3] for a in tasks for b in tasks
                  if a[1] and b[1] and not a[2] and not b[2]), "新建至少两件独立任务，不能只靠重复首问或模板")
     return {ref:rev}
 
@@ -298,6 +382,8 @@ def report(args, revisions, draft):
     if data.get("created_unknown"):
         lines.insert(4, "另有 %d 项未查到建档时间，不能推断当时可用。"%len(data["created_unknown"]))
     lines.extend("- 核对提示 " + note for note in book["warnings"])
+    if len(book["in_flight"]) >= 2:
+        lines.append("- 已批待核上线已满两项，在途 " + "、".join(book["in_flight"]))
     if book["verify_delivery"]:
         lines.append("- 先核交付（不代表已授权接手） " + "、".join(book["verify_delivery"]))
     for row in book["items"]:
@@ -311,7 +397,9 @@ def report(args, revisions, draft):
         lines.append("- %s 线索 %s，后续纠正线索 %d"%(entry["skill"],entry["calls"],len(entry["after_corrections"])))
     lines += ["", "## 本周建议", ""]
     if book["pause_new"]:
-        lines.append("旧案待答或待核。" + ("本次例外定位另列。" if args.find_new and revisions else "暂停新增。"))
+        lines.append("旧案待答、待核或在途已满。" + ("本次例外定位另列。" if args.find_new and revisions else "暂停新增。"))
+    if revisions and args.revise:
+        lines.append("同周修订自 " + args.revise + "，新稿须另行确认。")
     if revisions and args.find_new:
         lines.append("本机例外定位（仅供回查，不能证明授权） " + args.find_new)
     if revisions:
@@ -333,19 +421,29 @@ def save(folder, text):
         os.link(tmp.name, folder/"提案.md")
 
 
+def checked(args):
+    return review(args.draft,args.base,args.baseline,args.find_new,book=ledger(args),revise=args.revise)
+
+
 def run(args):
     if args.command == "ledger":
         result = ledger(args)
+    elif not args.save:
+        result = checked(args)
     else:
-        draft = args.draft.read_text(encoding="utf-8")
-        result = review(args.draft, args.base, args.baseline, args.find_new)
-        if args.save:
+        # 全部重跑目录共用一个根目录锁，进程退出自动释放，不写历史根。
+        fd = os.open(args.base, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            draft = args.draft.read_text(encoding="utf-8")
+            result = checked(args)
             text = report(args, result, draft)
             need(draft == args.draft.read_text(encoding="utf-8") and
                  result == {args.draft.parent.name[:10]+"/"+k:r for k,_,_,r in blocks(text)}, "草案有变")
-            need(review(args.draft, args.base, args.baseline, args.find_new) == result,
-                 "交稿前草案或原件有变")
+            need(checked(args) == result and report(args,result,draft)==text, "交稿前草案或原件有变")
             save(args.draft.parent, text)
+        finally:
+            os.close(fd)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
@@ -360,5 +458,6 @@ def commands(sub):
         if name == "check":
             cmd.add_argument("--save", action="store_true", help="只在本期私有目录独占生成提案.md")
             cmd.add_argument("draft", type=Path)
+            cmd.add_argument("--revise", metavar="周起日/编号@指纹", help="同周上次观察或不做的原题修订，定时任务禁用")
             cmd.add_argument("--find-new", metavar="本人答复定位", help="只用于本人明确要求这次照常找，定时任务禁用")
         cmd.set_defaults(func=run)

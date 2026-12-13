@@ -185,6 +185,31 @@ class ZstGapCase(Base):
 
 
 class UnreadableDirCase(Base):
+    def test_missing_explicit_skill_root_is_a_gap_even_with_another_valid_root(self):
+        out = self.tmp / "out-missing-skills"
+        missing = self.root / "missing-skills"
+        code, _, err = run_cli(self.argv(out, "--skills-root", str(missing)))
+        self.assertEqual(code, 3, err)
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertIn("roots_missing", result["gaps"])
+        self.assertIn(se.load_retro().short_path(missing), result["coverage"]["roots_missing"])
+        self.assertEqual(result["usage"], self.result["usage"])
+
+    def test_unreadable_explicit_skill_root_is_a_gap(self):
+        out = self.tmp / "out-unreadable-skills"
+        root = self.root / "skills"
+        original = Path.iterdir
+        def listed(path):
+            if path == root:
+                raise PermissionError("synthetic denied")
+            return original(path)
+        with unittest.mock.patch.object(Path, "iterdir", listed):
+            code, _, err = run_cli(self.argv(out))
+        self.assertEqual(code, 3, err)
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertIn("dirs_unreadable", result["gaps"])
+        self.assertIn(se.load_retro().short_path(root), result["coverage"]["dirs_unreadable"])
+
     def test_unreadable_session_dir_is_a_gap(self):
         # my-skills#190：和 session-retro 共用目录遍历，列不出的目录要进缺口列表，不能静默当成完整
         retro = se.load_retro()
@@ -282,6 +307,14 @@ class BuiltAfterWindowCase(unittest.TestCase):
 
 
 class WindowCase(unittest.TestCase):
+    def test_plain_python_does_not_cache_weekly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for script in ("skill_evolution.py", "weekly.py"):
+                shutil.copy(HERE.parent / "scripts" / script, tmp)
+            subprocess.run([sys.executable, "-E", "-S", "skill_evolution.py", "--help"],
+                           cwd=tmp, check=True, capture_output=True)
+            self.assertFalse((Path(tmp) / "__pycache__").exists())
+
     def test_last_week_is_previous_monday_to_sunday(self):
         self.assertEqual(se.last_week(date(2026, 11, 30)), (date(2026, 11, 23), date(2026, 11, 30)))  # 周一跑
         self.assertEqual(se.last_week(date(2026, 11, 28)), (date(2026, 11, 16), date(2026, 11, 23)))  # 周六跑
@@ -337,6 +370,17 @@ class RepeatsCase(Base):
         self.assertEqual(button["first_reply"]["text"], "好的，我来做。")
         self.assertIn("AI 接着说：「好的，我来做。」", self.markdown)
         self.assertIsNone(self.by_sid["push-1"]["first_reply"])  # 首条说得清的不补
+
+    def test_short_first_does_not_quote_a_reply_at_next_monday_midnight(self):
+        out = self.tmp / "out-midnight"
+        session = make_fixture.Claude("midnight", "/work/midnight")
+        session.say("2026-11-08T23:59:00+08:00", "都按推荐")
+        session.tool("2026-11-09T00:00:00+08:00", "Read", {}).write(self.root)
+        code, _, err = run_cli(self.argv(out))
+        self.assertEqual(code, 0, err)
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        row = next(s for s in result["sessions"] if s["session_id"] == "midnight")
+        self.assertIsNone(row["first_reply"])
 
     def test_identical_first_messages_are_marked(self):
         first, second = sorted((self.by_sid["same-1"], self.by_sid["same-2"]), key=lambda s: s["id"])

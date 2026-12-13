@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """复用 session-retro 取数。历史与提案检查在 weekly.py。"""
 import argparse
-import weekly
 import importlib.util
 import json
 import os
@@ -12,7 +11,8 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # 加载 session-retro 的脚本时不在仓库里留 __pycache__：仓库只读
+sys.dont_write_bytecode = True  # 加载 weekly 和 session-retro 前禁用仓库内的字节码缓存
+import weekly
 
 try:
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -124,15 +124,22 @@ def created_at(skill_md):
         return None
 
 
-def known_skills(roots, own_root=SKILLS_DIR):
+def known_skills(roots, own_root, retro, coverage, required):
     """已装的 skill：名字 -> 自建 skill 的 SKILL.md 真实路径（不是自建的为 None）。自建 = 真实路径在 own_root 下，默认 my-skills/skills。"""
     own_root = str(Path(own_root).expanduser().resolve())
     found = {}
     for root in roots:
         root = Path(root).expanduser()
-        if not root.is_dir():
+        try:
+            entries = sorted(root.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            if required:  # 默认搜索路径中的其他宿主可以没装，显式指定的目录必须可用
+                coverage["roots_missing"].append(retro.short_path(root))
             continue
-        for entry in sorted(root.iterdir()):
+        except OSError:
+            coverage.setdefault("dirs_unreadable", []).append(retro.short_path(root))
+            continue
+        for entry in entries:
             if not (entry / "SKILL.md").is_file():
                 continue
             real = str(entry.resolve())
@@ -193,10 +200,11 @@ def skill_calls(retro, source, path, known, opener=None, include=None):
 # ---------------------------------------------------------------- 扫描
 
 class Scan(object):
-    def __init__(self, retro, args, start, end, zone, known):
-        self.retro, self.args, self.start, self.end, self.zone, self.known = retro, args, start, end, zone, known
+    def __init__(self, retro, args, start, end, zone, roots):
+        self.retro, self.args, self.start, self.end, self.zone = retro, args, start, end, zone
         self.coverage = Counter()
         self.coverage["roots_missing"] = []
+        self.known = known_skills(roots, args.own_skills_root or SKILLS_DIR, retro, self.coverage, bool(args.skills_root))
         self.sessions = []
         self.usage = defaultdict(lambda: {"calls": 0, "sessions": set(), "projects": Counter(), "how": Counter(), "after": []})
         self.seen_uids = set()
@@ -296,7 +304,7 @@ class Scan(object):
             "skills": [c["name"] for c in calls],
             "skill_calls": [{"name": c["name"], "line": c["line"], "how": c["how"]} for c in calls],
             "first": {"line": first.line, "text": retro.clip(retro.redact(first.text), FIRST_LIMIT)},
-            "first_reply": {"line": reply.line, "text": retro.clip(retro.redact(reply.text), GIST_LIMIT)} if reply else None,
+            "first_reply": {"line": reply.line, "text": retro.clip(retro.redact(reply.text), GIST_LIMIT)} if reply and self.in_window(reply.ts) else None,
             "later": [{"line": e.line, "text": retro.clip(retro.redact(e.text), LATER_LIMIT)} for e in users if e is not first][:LATER_MAX],
             "later_more": max(0, len([e for e in users if e is not first]) - LATER_MAX),
             "footprint": footprint.most_common(FOOTPRINT_MAX),
@@ -475,7 +483,7 @@ def cmd_scan(args):
     if repo:
         sys.stderr.write("拒绝写入：%s 在 git 仓库 %s 里，结果可能被误提交。换一个目录。\n" % (out, repo))
         return 2
-    scan = Scan(retro, args, start, end, zone, known_skills(roots, args.own_skills_root or SKILLS_DIR))
+    scan = Scan(retro, args, start, end, zone, roots)
     result = scan.run()
     result["scope"] = "filtered" if partial else ("default-excluding-session" if args.exclude_session else "default")
     result["footprint_scope"]="basename"
