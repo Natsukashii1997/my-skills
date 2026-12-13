@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import io
 import json
 import os
@@ -1900,6 +1901,25 @@ def _destructive_source_matches(
     )
 
 
+def _pinned_workspace_cleanup(path: Path, text: str, match: DestructiveSourceMatch) -> bool | None:
+    """Recognize just the reviewed module. Changed copies cannot use a looser heuristic.
+
+    The exact source in tests/fixtures/audit-workspace.mjs owns a unique directory,
+    holds its no-follow descriptor, checks both identities and deletes only through
+    the macOS volume file ID. Re-review the complete source before changing its digest.
+    None delegates unrelated modules to the existing checks.
+    """
+    if path.parts[-3:] != ("ui-styles", "scripts", "audit-workspace.mjs"):
+        return None
+    return (
+        match.runtime == "node"
+        and match.method == "rmSync"
+        and _simple_call_argument(text, match.call_end) == "anchor"
+        and hashlib.sha256(text.encode("utf-8")).hexdigest()
+        == "48bf5e57b4f17e256ba9d148745a6dcf9edf324e76f55f3f41a4bcb4a8ad78af"
+    )
+
+
 def _first_risk_signals(sources: dict[Path, str]) -> dict[str, tuple[Path, int]]:
     signals: dict[str, tuple[Path, int]] = {}
     for category, patterns in RISK_SIGNAL_PATTERNS.items():
@@ -1916,8 +1936,9 @@ def _first_risk_signals(sources: dict[Path, str]) -> dict[str, tuple[Path, int]]
                         )
                     ):
                         continue
-                    if (
-                        match.runtime == "node"
+                    pinned = _pinned_workspace_cleanup(path, text, match)
+                    if pinned or (
+                        pinned is None and match.runtime == "node"
                         and _node_owned_mkdtemp_cleanup_is_proven(path, text, match)
                     ):
                         continue
@@ -2102,7 +2123,8 @@ def check_installed_destructive_risk(record: SkillRecord) -> list[Diagnostic]:
         for match in _destructive_source_matches(
             path, text, include_domain_actions=False
         ):
-            if _is_strict_local_cleanup(path, text, match):
+            pinned = _pinned_workspace_cleanup(path, text, match)
+            if pinned or (pinned is None and _is_strict_local_cleanup(path, text, match)):
                 continue
             candidates.append(
                 (str(path), match.start, path, _line_number(text, match.start))
