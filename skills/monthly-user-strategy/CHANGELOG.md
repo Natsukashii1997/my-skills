@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本的规则见 `templates/CHANGELOG.md`；规则摘录跟随 niuma-home `docs/策略规则/` 的版本号，规则升版本时先核对 references 再升本 skill。
 
+## 1.2.1 - 2026-12-13
+
+精简选用简介，明确适用场景与排除条件。补充选用盲测，见 [evals.md](evals.md)（#219）。
+
 ## 1.2.0 - 2026-11-09
 
 背景卡证据的适用范围改读结构化字段，和 niuma-home 服务端（niuma-home#40，PR #43，规则 07 bizcard-v1.1）口径对齐，对应 my-skills#78。
