@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条一致。升版本规则见仓库 `templates/CHANGELOG.md`。
 
+## 1.2.1 - 2026-12-13
+
+精简选用简介，明确适用场景与排除条件。补充选用盲测，见 [evals.md](evals.md)（#219）。
+
 ## 1.2.0 - 2026-12-09
 
 - **收口合并至 `ui-styles` v4.0.0**：常浩确认将 `report-page` 收口至 `ui-styles`，消除两个技能之间的路由冲突。本技能的动态场景结构、专业书面表达规范、双体系可视化选型与双主题长报告能力已完整吸收并升级至 `ui-styles`（`dual-narrative` 默认风格 + `references/editorial-and-viz.md` + `references/craft-patterns.md` + `scripts/audit.mjs`）；`SKILL.md` 改为薄路由直接转发至 `ui-styles`，原有 `assets/` 与 `scripts/` 保留以维持既有回归测试兼容。
