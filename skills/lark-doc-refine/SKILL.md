@@ -1,8 +1,8 @@
 ---
 name: lark-doc-refine
-description: "精修已有飞书 Docx 或 Wiki 文档：保留原意与事实，优化语言、全文结构和飞书原生排版，交付优化副本。适用于‘优化这篇文档’‘大厂级文档优化’‘只润色’或‘只美化’；纯审查、从零撰写及表格内部数据处理使用对应能力；从零写群通知、汇报、进度同步用 business-notice。"
+description: "精修已有飞书 Docx／Wiki 的语言、结构或排版，保留原意与事实，交副本。排除纯审查、从零起草和表内数据。新通知走 business-notice。"
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   governance:
     network: required
     external-writes: required
