@@ -134,12 +134,27 @@ class Weekly(unittest.TestCase):
         self.dec.write_bytes(self.orig+("| 2026-11-11 | 2026-11-02 周 N1 竞品复查 | 不做 | 版本指纹："+rev+"；出处：合成定位 |\n").encode())
         self.assertFalse(self.book()["pause_new"])
         self.dec.write_text(self.dec.read_text().replace(rev,'0'*64))
-        with self.assertRaisesRegex(ValueError,"指纹"):self.book()
+        book=self.book()
+        self.assertEqual(book["first"],["2026-11-02/N1"])
+        self.assertTrue(book["pause_new"])
+        self.assertEqual(book["items"][0]["link"],"指纹不符")
+        self.assertEqual(book["verify_delivery"],["2026-10-19/N1"])
+
+    def test_mistyped_pin_only_holds_affected_item(self):
+        self.dec.write_bytes(self.orig+("| 2026-11-12 | 2026-10-19 周 N2 标题 | 做 | 版本指纹："+"A"*64+"；出处：本机 |\n").encode())
+        self.assertEqual(self.book()["first"],["2026-10-19/N2"])
+        self.assertEqual(self.run_cli(),2)
+        self.file.write_text("本周无新增")
+        self.assertEqual(self.run_cli("--save"),0)
+        text=(self.dir/"提案.md").read_text()
+        self.assertIn("待核",text)
+        self.assertIn("2026-10-19/N1",text)
+        self.assertNotIn("A"*64,text)
 
     def test_no_reuse(self):
         self.assertEqual(self.run_cli("--save"),0)
         self.assertEqual(self.run_cli("--save"),2)
-        self.assertEqual(self.run_cli("--save","--find-new"),2)
+        self.assertEqual(self.run_cli("--save","--find-new","local/qa-1"),2)
 
     def test_hold_override_does_not_decide(self):
         self.assertEqual(self.run_cli("--save"),0)
@@ -150,7 +165,8 @@ class Weekly(unittest.TestCase):
         self.file=nxt/"草案.md"
         self.file.write_text(example.replace("N1","E1"))
         self.assertEqual(self.run_cli(),2)
-        self.assertEqual(self.run_cli("--find-new"),0)
+        self.assertEqual(self.run_cli("--find-new","local/qa-1","--save"),0)
+        self.assertIn("local/qa-1",(nxt/"提案.md").read_text())
         self.assertTrue(self.book()["pause_new"])
 
     def test_gap(self):
