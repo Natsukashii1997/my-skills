@@ -13,8 +13,8 @@
 //  8. SVG 图标撑爆检测（≤32px viewBox 被撑超 80px）+ SVG 文字溢出视口检测 + 0 高容器检测
 //  9. 自动截图输出（供最终肉眼逐片审图）
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createAuditWorkspace } from './audit-workspace.mjs';
 import { basename, join, resolve } from 'node:path';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -35,8 +35,12 @@ if (!input) {
 }
 
 const src = readFileSync(input, 'utf8');
-const work = mkdtempSync(join(tmpdir(), 'ui-audit-'));
-const cleanup = () => { try { rmSync(work, { recursive: true, force: true }); } catch {} };
+const { anchor, preview, profile, script, browserPreview, cleanup } = createAuditWorkspace();
+let browserRunning = false;
+process.once('exit', () => {
+  if (!browserRunning) cleanup();
+  else console.error('浏览器尚未确认退出，保留临时配置', profile);
+});
 
 // ---------- 1. Static HTML tag balance ----------
 function checkHtmlBalance(html) {
@@ -83,9 +87,9 @@ function checkJsSyntax(html) {
     idx++;
     const code = m[1].trim();
     if (!code) continue;
-    const tmpJs = join(work, `script-${idx}.js`);
-    writeFileSync(tmpJs, code);
-    const r = spawnSync(process.execPath, ['--check', tmpJs], { encoding: 'utf8' });
+    const tmpJs = script(idx);
+    writeFileSync(tmpJs, code, { flag: 'wx' });
+    const r = spawnSync(process.execPath, ['--check', basename(tmpJs)], { cwd: anchor, encoding: 'utf8' });
     if (r.status !== 0) errs.push(`内联脚本 #${idx} 语法错误: ${(r.stderr || '').trim().split('\n').slice(0, 3).join(' | ')}`);
   }
   return errs;
@@ -145,18 +149,34 @@ const { warnings: staticWarnings, isDual } = checkStaticLint(src);
 const pageHtml = /^\s*<!doctype/i.test(src)
   ? src
   : '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + src + '</body></html>';
-const preview = join(work, 'preview.html');
-writeFileSync(preview, pageHtml);
+writeFileSync(preview, pageHtml, { flag: 'wx' });
 if (outDir && !noShots) mkdirSync(outDir, { recursive: true });
 
-const profile = join(work, 'profile');
+// 相对路径由子进程在已固定身份的工作目录中解析。
+mkdirSync(profile);
 const chrome = spawn(CHROME, [
   '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
-  `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'
-], { stdio: 'ignore' });
+  '--user-data-dir=./profile', '--remote-debugging-port=0', 'about:blank'
+], { cwd: anchor, stdio: 'ignore' });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const killTimer = setTimeout(() => { console.error('超时：120 秒内未完成审计'); chrome.kill('SIGKILL'); cleanup(); process.exit(3); }, 120000);
+browserRunning = Boolean(chrome.pid);
+const closed = new Promise(resolveExit => chrome.once('close', () => {
+  browserRunning = false;
+  resolveExit();
+}));
+async function stopChrome(signal = 'SIGTERM') {
+  if (!browserRunning) return;
+  chrome.kill(signal);
+  let timer;
+  await Promise.race([closed, new Promise(r => { timer = setTimeout(r, 5000); })]);
+  clearTimeout(timer);
+}
+const killTimer = setTimeout(async () => {
+  console.error('超时：120 秒内未完成审计');
+  await stopChrome('SIGKILL');
+  process.exit(3);
+}, 120000);
 
 let wsUrl;
 for (let i = 0; i < 150 && !wsUrl; i++) {
@@ -167,7 +187,7 @@ for (let i = 0; i < 150 && !wsUrl; i++) {
     wsUrl = list.find((t) => t.type === 'page')?.webSocketDebuggerUrl;
   } catch {}
 }
-if (!wsUrl) { console.error('无法连接无头 Chrome'); chrome.kill(); cleanup(); process.exit(3); }
+if (!wsUrl) { console.error('无法连接无头 Chrome'); await stopChrome(); process.exit(3); }
 
 const ws = new WebSocket(wsUrl);
 await new Promise((r) => ws.addEventListener('open', r, { once: true }));
@@ -350,7 +370,13 @@ let hasFatal = htmlErrors.length > 0 || jsErrors.length > 0;
 
 for (const run of runs) {
   consoleErrors = [];
-  const url = 'file://' + resolve(preview) + (run.hash ? '#' + run.hash : '');
+  const filePath = browserPreview();
+  if (!filePath) {
+    console.error('临时预览路径已变，停止审计');
+    await stopChrome();
+    process.exit(3);
+  }
+  const url = 'file://' + resolve(filePath) + (run.hash ? '#' + run.hash : '');
   await send('Emulation.setDeviceMetricsOverride', { width: run.w, height: 900, deviceScaleFactor: 1, mobile: run.w < 768 });
   await send('Page.navigate', { url });
   await sleep(500);
@@ -406,8 +432,7 @@ for (const run of runs) {
 
 clearTimeout(killTimer);
 ws.close();
-chrome.kill();
-cleanup();
+await stopChrome();
 
 const report = {
   file: input,
