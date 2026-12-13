@@ -645,14 +645,16 @@ class Weekly(unittest.TestCase):
             old=w.read(self.bl)
             old["original"][self.prev.name]=w.digest(self.letter.read_bytes())
             put(self.bl,old)
-        for tail in [" 一次。","（第 32 行）"," 核对 2026-10-19 的公告，H07 查上线日",
+        for tail in [" 一次。","（第 32 行）","（第 32、33 行）"," 共 3 处"," 共3次"," 核对 2026-10-19 的公告，H07 查上线日",
                      "（2026-10-19_2026-10-26/sessions.json:H27）"]:
-            set_old("H27"+tail)
-            self.assertTrue(self.draft(draft))
+            with self.subTest(tail=tail):
+                set_old("H27"+tail)
+                self.assertTrue(self.draft(draft))
         self.file.write_text(draft)
         for qualifier in ["2026-10-12/N3 #9","2026-10-12_2026-10-19/sessions.json:H27",
                           "2026-10-19_2026-10-27/sessions.json:H27","N3 #9","上周","2026年10月12日",
-                          "20261012","10/12","第 32 行，来自 2026-10-12","2026-10-26"]:
+                          "十月十二日 N 三号","上一期","前一期","旧稿","上轮","某个往期","N三","H27（旧稿）",
+                          "2026-10-19_2026-10-26/sessions.json:H99","20261012","10/12","第 32 行，来自 2026-10-12","2026-10-26"]:
             with self.subTest(qualifier=qualifier):
                 set_old(f"H27（{qualifier}）")
                 self.assertEqual(self.run_cli(),2)

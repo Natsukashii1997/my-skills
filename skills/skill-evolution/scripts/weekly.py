@@ -299,21 +299,25 @@ def ledger(args):
                 boundary="只报记录，未核本人授权、真实启用或净收益。快照缺项不代表没有。", items=items)
 
 
-def check_old_context(tail, period):
-    # 先检查完整限定再取编号。只接纳同一周的日期和明确的行号，
-    # 未能消解的数字、相对周和案号保留在历史中，不用来凑第二次任务。
-    error = "旧依据含其他周或不明确的定位"
+def check_old_context(tail, period, ids):
+    # 旧依据只认确定的定位和少量无歧义备注。不靠穷举「上一期」等说法猜周次。
+    error = "旧依据含其他周或不明确的定位，请去掉沿用并重新判断"
     def interval(m):
-        need(period and m.groups()==(period["start"],period["end_exclusive"]),error)
+        need(period and m.group(1,2)==(period["start"],period["end_exclusive"]),error)
+        need(not m[3] or m[3] in ids,error)
         return " "
     def day(m):
         need(period and period["start"]<=m[0]<period["end_exclusive"],error)
         date.fromisoformat(m[0])
         return " "
-    text = re.sub(rf"(?<!\d)({DAY})_({DAY})(?!\d)",interval,tail)
+    text = re.sub(rf"(?<!\d)({DAY})_({DAY})(?:/sessions\.json:(H\d{{2,}}))?(?!\d)",interval,tail)
     text = re.sub(rf"(?<!\d){DAY}(?!\d)",day,text)
-    text = re.sub(r"第\s*[1-9]\d*\s*行|(?<![A-Za-z0-9])H\d{2,}(?![A-Za-z0-9])"," ",text)
-    need(not re.search(r"\d|周|星期|上期|旧案|前次|上次|上月|上旬|此前一期",text),error)
+    text = re.sub(r"第\s*[1-9]\d*(?:\s*、\s*[1-9]\d*)*\s*行"," ",text)
+    text = re.sub(r"(?:共|总计)?\s*(?:[1-9]\d*|[一二两三四五六七八九十百]+)\s*[次处条]"," ",text)
+    # 逗号后的编号和工作说明只兼容展示，永远不扩充开头的编号列。
+    text = re.sub(r"([,，])\s*H\d{2,}(?![a-zA-Z0-9])",r"\1",text)
+    text = re.sub(r"(?:核对|查看|核实|查|检查|确认)\s*(?:的)?(?:公告|上线日|发布时间|结果|通知|记录)"," ",text)
+    need(re.fullmatch(r"[\s，,。；;、()（）.]*",text),error)
 
 
 def cited(body, *, legacy=False, period=None):
@@ -325,7 +329,7 @@ def cited(body, *, legacy=False, period=None):
     if legacy:
         prefix = re.match(rf"({labels})(?![0-9a-zA-Z])",value)
         need(prefix,"旧依据编号不明确")
-        check_old_context(value[prefix.end():],period)
+        check_old_context(value[prefix.end():],period,prefix[1].split("、"))
         value = prefix[1]
     need(re.fullmatch(labels,value), "依据只列本周编号，用顿号隔开。说明写事实，跨周另写沿用")
     ids = value.split("、")
