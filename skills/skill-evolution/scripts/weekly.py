@@ -299,7 +299,24 @@ def ledger(args):
                 boundary="只报记录，未核本人授权、真实启用或净收益。快照缺项不代表没有。", items=items)
 
 
-def cited(body, *, legacy=False):
+def check_old_context(tail, period):
+    # 先检查完整限定再取编号。只接纳同一周的日期和明确的行号，
+    # 未能消解的数字、相对周和案号保留在历史中，不用来凑第二次任务。
+    error = "旧依据含其他周或不明确的定位"
+    def interval(m):
+        need(period and m.groups()==(period["start"],period["end_exclusive"]),error)
+        return " "
+    def day(m):
+        need(period and period["start"]<=m[0]<period["end_exclusive"],error)
+        date.fromisoformat(m[0])
+        return " "
+    text = re.sub(rf"(?<!\d)({DAY})_({DAY})(?!\d)",interval,tail)
+    text = re.sub(rf"(?<!\d){DAY}(?!\d)",day,text)
+    text = re.sub(r"第\s*[1-9]\d*\s*行|(?<![A-Za-z0-9])H\d{2,}(?![A-Za-z0-9])"," ",text)
+    need(not re.search(r"\d|周|星期|上期|旧案|前次|上次|上月|上旬|此前一期",text),error)
+
+
+def cited(body, *, legacy=False, period=None):
     lines = re.findall(r"^- \*\*依据\*\*：(.*)$", body, re.M)
     need(len(lines) == 1, "依据行须唯一")
     # 只有机器可解析的本周编号进入计数。旧观察项只认开头连续的编号列。
@@ -308,6 +325,7 @@ def cited(body, *, legacy=False):
     if legacy:
         prefix = re.match(rf"({labels})(?![0-9a-zA-Z])",value)
         need(prefix,"旧依据编号不明确")
+        check_old_context(value[prefix.end():],period)
         value = prefix[1]
     need(re.fullmatch(labels,value), "依据只列本周编号，用顿号隔开。说明写事实，跨周另写沿用")
     ids = value.split("、")
@@ -316,14 +334,17 @@ def cited(body, *, legacy=False):
 
 
 def location(file, line):
-    # 不读会话正文。已有文件按设备和 inode 合并，其余路径至少去掉别名段。
+    # 始终保留规范路径。文件仍存在时再取设备与 inode，不读会话正文。
     path = Path(file).expanduser() if file.startswith("~/") else Path(file)
+    actual = path.resolve()
+    keys = {("path",str(actual),line)}
     try:
-        info = path.stat()
+        info = actual.stat()
     except FileNotFoundError:
-        return (str(path.resolve()),line)
-    need(path.is_file(), "会话定位不是文件")
-    return (info.st_dev,info.st_ino,line)
+        return keys
+    need(actual.is_file(), "会话定位不是文件")
+    keys.add(("file",info.st_dev,info.st_ino,line))
+    return keys
 
 
 def task(data, key):
@@ -415,13 +436,16 @@ def review(draft, base, baseline=None, find_new=False, *, book=None, revise=None
         need(key[0] == "N" and m and m[1] in rows, "跨周须指向旧候选")
         old = rows[m[1]]
         _, old_end, old_data = window(old["folder"])
-        need(old["reply"] == "观察" and old["issue"] == (int(m[2]) if m[2] else None) and m[3] in cited(old["body"],legacy=True)
+        need(old["reply"] == "观察" and old["issue"] == (int(m[2]) if m[2] else None) and m[3] in cited(old["body"],legacy=True,period=old_data["window"])
              and old_end <= start, "旧案、单号、依据或时间不符")
         tasks.append(task(old_data, m[3]))
-    need(len({t[3] for t in tasks})==len(tasks), "同一文件同一行不能重复计证")
+    seen = set()
+    for task_row in tasks:
+        need(seen.isdisjoint(task_row[3]), "同一文件同一行不能重复计证")
+        seen.update(task_row[3])
     need(fields["推荐"] in ("做","观察","不做"), "推荐值错误")
     if key[0] == "N" and fields["推荐"] == "做":
-        need(any(a[0]!=b[0] and a[1]!=b[1] and a[3]!=b[3] for a in tasks for b in tasks
+        need(any(a[0]!=b[0] and a[1]!=b[1] for a in tasks for b in tasks
                  if a[1] and b[1] and not a[2] and not b[2]), "新建至少两件独立任务，不能只靠重复首问或模板")
     return {ref:rev}
 

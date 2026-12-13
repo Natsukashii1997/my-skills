@@ -636,3 +636,45 @@ class Weekly(unittest.TestCase):
         self.assertEqual(self.run_cli("--save","--find-new","local/book"),2)
         self.file.write_text("本周无新增")
         self.assertEqual(self.run_cli("--save"),0)
+
+    def test_legacy_qualifier_is_checked_before_extracting_prefix(self):
+        draft=example.replace("、H02","")+"\n- **沿用**：2026-10-19/N2 #12 H27"
+        original=self.letter.read_text()
+        def set_old(value):
+            self.letter.write_text(original.replace("H27 一次。",value))
+            old=w.read(self.bl)
+            old["original"][self.prev.name]=w.digest(self.letter.read_bytes())
+            put(self.bl,old)
+        for tail in [" 一次。","（第 32 行）"," 核对 2026-10-19 的公告，H07 查上线日",
+                     "（2026-10-19_2026-10-26/sessions.json:H27）"]:
+            set_old("H27"+tail)
+            self.assertTrue(self.draft(draft))
+        self.file.write_text(draft)
+        for qualifier in ["2026-10-12/N3 #9","2026-10-12_2026-10-19/sessions.json:H27",
+                          "2026-10-19_2026-10-27/sessions.json:H27","N3 #9","上周","2026年10月12日",
+                          "20261012","10/12","第 32 行，来自 2026-10-12","2026-10-26"]:
+            with self.subTest(qualifier=qualifier):
+                set_old(f"H27（{qualifier}）")
+                self.assertEqual(self.run_cli(),2)
+        self.assertEqual(self.run_cli("--save"),2)
+        self.assertFalse((self.dir/"提案.md").exists())
+
+    def test_mixed_location_uses_path_and_file_identity(self):
+        import os
+        logs=self.base.parent/"logs"
+        logs.mkdir()
+        p=logs/"a.jsonl"
+        p.write_text("one\ntwo\n")
+        os.link(p,logs/"hard.jsonl")
+        self.data["sessions"][0]["file"]=str(p)
+        for path in ("temp/../a.jsonl","temp/../hard.jsonl","temp/../absent/a.jsonl"):
+            self.data["sessions"][1]["file"]=str(logs)+"/"+path
+            if "absent" in path:
+                self.data["sessions"][0]["file"]=str(logs/"absent/a.jsonl")
+            put(self.sessions,self.data)
+            with self.subTest(path=path):
+                self.assertEqual(self.run_cli(),2)
+        self.data["sessions"][0]["file"]=str(p)
+        self.data["sessions"][1].update(file=str(p),first={"line":2,"text":"第二次"})
+        put(self.sessions,self.data)
+        self.assertEqual(self.run_cli(),0)
