@@ -14,7 +14,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -125,8 +125,9 @@ class ScanCase(Base):
         self.assertNotIn("美化", make_fixture.SKILLS["excel-aura"])
 
     def test_unused_own_skills(self):
-        self.assertEqual(self.result["unused_own"], ["excel-aura", "idle-skill"])
-        self.assertEqual(self.result["built_after_window"], [])  # 样例目录不在 git 里，查不到建立时间就都算窗口前已有
+        self.assertEqual(self.result["unused_own"], [])
+        self.assertEqual(self.result["created_unknown"], ["excel-aura", "idle-skill"])
+        self.assertEqual(self.result["built_after_window"], [])  # 查不到时间必须单列
         self.assertIn("`excel-aura`、`idle-skill`", self.markdown)
 
     def test_output_is_private(self):
@@ -184,6 +185,70 @@ class ZstGapCase(Base):
 
 
 class UnreadableDirCase(Base):
+    def test_own_root_required_even_with_default_skill_search(self):
+        own = self.root / "own"
+        original = Path.iterdir
+        def listed(path):
+            if path == own and own.exists():
+                raise PermissionError("synthetic denied")
+            return original(path)
+        with unittest.mock.patch.dict(os.environ, HOME=str(self.tmp)), \
+                unittest.mock.patch.object(se, "SKILLS_DIR", self.root / "skills"), \
+                unittest.mock.patch.object(Path, "iterdir", listed):
+            for gap in ("roots_missing", "dirs_unreadable"):
+                with self.subTest(gap=gap):
+                    if gap == "dirs_unreadable":
+                        own.mkdir()
+                    out = self.tmp / ("out-own-" + gap)
+                    args = self.argv(out)
+                    pos = args.index("--skills-root")
+                    del args[pos:pos+2]
+                    args[args.index("--own-skills-root") + 1] = str(own)
+                    code, _, err = run_cli(args)
+                    self.assertEqual(code, 3, err)
+                    result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+                    self.assertEqual(result["gaps"], [gap])
+                    self.assertEqual(result["coverage"][gap], [se.load_retro().short_path(own)])
+
+    def test_own_skill_root_does_not_extend_search_and_missing_path_is_counted_once(self):
+        own = self.root / "other-skills"
+        out = self.tmp / "out-both-missing"
+        code, _, err = run_cli(self.argv(out, "--own-skills-root", str(own), "--skills-root", str(own)))
+        self.assertEqual(code, 3, err)
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["coverage"]["roots_missing"], [se.load_retro().short_path(own)])
+        (own / "not-installed").mkdir(parents=True)
+        (own / "not-installed" / "SKILL.md").touch()
+        out = self.tmp / "out-only-own"
+        code, _, err = run_cli(self.argv(out, "--own-skills-root", str(own)))
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("not-installed", (out / "sessions.json").read_text(encoding="utf-8"))
+
+    def test_missing_explicit_skill_root_is_a_gap_even_with_another_valid_root(self):
+        out = self.tmp / "out-missing-skills"
+        missing = self.root / "missing-skills"
+        code, _, err = run_cli(self.argv(out, "--skills-root", str(missing)))
+        self.assertEqual(code, 3, err)
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertIn("roots_missing", result["gaps"])
+        self.assertIn(se.load_retro().short_path(missing), result["coverage"]["roots_missing"])
+        self.assertEqual(result["usage"], self.result["usage"])
+
+    def test_unreadable_explicit_skill_root_is_a_gap(self):
+        out = self.tmp / "out-unreadable-skills"
+        root = self.root / "skills"
+        original = Path.iterdir
+        def listed(path):
+            if path == root:
+                raise PermissionError("synthetic denied")
+            return original(path)
+        with unittest.mock.patch.object(Path, "iterdir", listed):
+            code, _, err = run_cli(self.argv(out))
+        self.assertEqual(code, 3, err)
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        self.assertIn("dirs_unreadable", result["gaps"])
+        self.assertEqual(result["coverage"]["dirs_unreadable"], [se.load_retro().short_path(root)])
+
     def test_unreadable_session_dir_is_a_gap(self):
         # my-skills#190：和 session-retro 共用目录遍历，列不出的目录要进缺口列表，不能静默当成完整
         retro = se.load_retro()
@@ -281,6 +346,14 @@ class BuiltAfterWindowCase(unittest.TestCase):
 
 
 class WindowCase(unittest.TestCase):
+    def test_plain_python_does_not_cache_weekly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for script in ("skill_evolution.py", "weekly.py"):
+                shutil.copy(HERE.parent / "scripts" / script, tmp)
+            subprocess.run([sys.executable, "-E", "-S", "skill_evolution.py", "--help"],
+                           cwd=tmp, check=True, capture_output=True)
+            self.assertFalse((Path(tmp) / "__pycache__").exists())
+
     def test_last_week_is_previous_monday_to_sunday(self):
         self.assertEqual(se.last_week(date(2026, 11, 30)), (date(2026, 11, 23), date(2026, 11, 30)))  # 周一跑
         self.assertEqual(se.last_week(date(2026, 11, 28)), (date(2026, 11, 16), date(2026, 11, 23)))  # 周六跑
@@ -317,116 +390,56 @@ class WindowCase(unittest.TestCase):
                 sys.modules["session_retro"] = loaded
 
 
-GOOD = """# skill 进化提案
+class RepeatsCase(Base):
+    """按钮回复开头的会话、首条一字不差的会话、同一模板的单句会话。"""
 
-- 覆盖：10 个会话
-- 缺口：无
-- 结论：新候选 1 条、改进 1 条
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="skill-evolution-test-"))
+        cls.root = make_fixture.build(cls.tmp / "week", repeats=True)
+        cls.out = cls.tmp / "out"
+        cls.code, cls.stdout, cls.stderr = run_cli(cls.argv(cls.out))
+        cls.result = json.loads((cls.out / "sessions.json").read_text(encoding="utf-8"))
+        cls.markdown = (cls.out / "sessions.md").read_text(encoding="utf-8")
+        cls.by_sid = {s["session_id"]: s for s in cls.result["sessions"]}
 
-## 一、最值得做的
+    def test_button_reply_gets_the_assistant_reply(self):
+        button = self.by_sid["button-1"]
+        self.assertEqual(button["first"]["text"], "都按推荐")
+        self.assertEqual(button["first_reply"]["text"], "好的，我来做。")
+        self.assertIn("AI 接着说：「好的，我来做。」", self.markdown)
+        self.assertIsNone(self.by_sid["push-1"]["first_reply"])  # 首条说得清的不补
 
-1. **N1**：做了三遍。
+    def test_short_first_does_not_quote_a_reply_at_next_monday_midnight(self):
+        out = self.tmp / "out-midnight"
+        session = make_fixture.Claude("midnight", "/work/midnight")
+        session.say("2026-11-08T23:59:00+08:00", "都按推荐")
+        session.tool("2026-11-09T00:00:00+08:00", "Read", {}).write(self.root)
+        code, _, err = run_cli(self.argv(out))
+        self.assertEqual(code, 0, err)
+        result = json.loads((out / "sessions.json").read_text(encoding="utf-8"))
+        row = next(s for s in result["sessions"] if s["session_id"] == "midnight")
+        self.assertIsNone(row["first_reply"])
 
-## 二、新 skill 候选
+    def test_identical_first_messages_are_marked(self):
+        first, second = sorted((self.by_sid["same-1"], self.by_sid["same-2"]), key=lambda s: s["id"])
+        self.assertIsNone(first["same_first_as"])
+        self.assertEqual(second["same_first_as"], first["id"])
+        self.assertIn("（和 %s 同一天、首条一字不差）" % first["id"], self.markdown)
+        # 隔天再说同一句不算重复：push-1、push-2、push-3 三天各发了同一句，是三次
+        self.assertEqual([self.by_sid["push-%d" % n]["same_first_as"] for n in (1, 2, 3)], [None, None, None])
 
-### N1 项目推进说明（project-push）
+    def test_long_session_lists_twenty_later_messages(self):
+        long = self.by_sid["long-1"]
+        self.assertEqual((len(long["later"]), long["later_more"]), (20, 3))
+        self.assertIn("中途第 20 件事", self.markdown)
+        self.assertNotIn("中途第 21 件事", self.markdown)
+        self.assertIn("（另有 3 条，用 context 看）", self.markdown)
 
-- **做什么**：收集飞书需求、拉最新进度、按三个维度写推进说明。
-- **依据**：H01、H02、H03 三次走法一致。
-- **成熟度**：可立项
-- **为什么是 skill**：有判断点，不是固定脚本。
-- **和现有 skill 的分工**：business-notice 只管成稿语气。
-- **怎么做**：先开立项 issue。
-- **推荐**：做
-
-## 三、现有 skill 改进
-
-### E1 excel-aura 该触发没触发
-
-- **skill**：excel-aura
-- **问题**：该触发没触发
-- **依据**：H05、H06
-- **改法**：description 加「美化一下」。
-- **推荐**：做
-
-## 四、上次的提案现在怎样
-
-无
-
-## 五、转交（不适合做成 skill 的）
-
-无
-
-## 六、筛掉的
-
-无
-"""
-THREE = "H01、H02、H03 三次走法一致"
-
-
-class CheckCase(unittest.TestCase):
-    IDS = set("H%02d" % n for n in range(1, 11))
-
-    def problems(self, text, gaps=()):
-        return se.check_proposal(text, self.IDS, gaps)
-
-    def test_good_proposal_passes(self):
-        self.assertEqual(self.problems(GOOD), [])
-
-    def test_unknown_session_id(self):
-        self.assertTrue(any("H77" in p for p in self.problems(GOOD.replace("H05、H06", "H05、H77"))))
-
-    def test_retro_group_ids_are_not_session_ids(self):
-        # session-retro 的「重复」分组叫 S1、S2……，写进依据不算会话编号
-        self.assertTrue(any("E1：「依据」里没有会话编号" in p for p in self.problems(GOOD.replace("H05、H06", "S12、S13"))))
-
-    def test_ready_needs_two_sessions(self):
-        once = GOOD.replace(THREE, "H01 一次")
-        self.assertTrue(any("至少真做过两次" in p for p in self.problems(once)))
-        self.assertEqual(self.problems(once.replace("成熟度**：可立项", "成熟度**：继续观察").replace("- **推荐**：做\n\n## 三", "- **推荐**：观察\n\n## 三")), [])
-
-    def test_ready_counts_candidate_issue_as_one(self):
-        self.assertEqual(self.problems(GOOD.replace(THREE, "H01，加上候选 #70 里记的那次")), [])
-
-    def test_maturity_and_advice_must_agree(self):
-        text = GOOD.replace("- **推荐**：做\n\n## 三", "- **推荐**：观察（同一天的一批）\n\n## 三")
-        self.assertTrue(any("成熟度是「可立项」，推荐只能以「做」或「不做」开头" in p for p in self.problems(text)))
-        text = GOOD.replace("成熟度**：可立项", "成熟度**：继续观察")
-        self.assertTrue(any("成熟度是「继续观察」，推荐只能以「观察」或「不做」开头" in p for p in self.problems(text)))
-
-    def test_missing_field_and_bad_maturity(self):
-        self.assertTrue(any("E1：缺「改法」" in p for p in self.problems(GOOD.replace("- **改法**：description 加「美化一下」。\n", ""))))
-        self.assertTrue(any("只能以「可立项」或「继续观察」开头" in p for p in self.problems(GOOD.replace("成熟度**：可立项", "成熟度**：很成熟"))))
-
-    def test_evidence_needs_session_id(self):
-        self.assertTrue(any("E1：「依据」里没有会话编号" in p for p in self.problems(GOOD.replace("H05、H06", "上周两次"))))
-
-    def test_sections_present_and_ordered(self):
-        self.assertTrue(any("缺这几节" in p and "五、转交" in p for p in self.problems(GOOD.replace("## 五、转交（不适合做成 skill 的）\n\n无\n\n", ""))))
-        swapped = GOOD.replace("## 五、转交（不适合做成 skill 的）", "## X").replace("## 六、筛掉的", "## 五、转交").replace("## X", "## 六、筛掉的")
-        self.assertTrue(any("顺序不对" in p for p in self.problems(swapped)))
-
-    def test_gaps_must_be_mentioned(self):
-        self.assertTrue(any("codex_zst_unread" in p for p in self.problems(GOOD, ["codex_zst_unread"])))
-        self.assertEqual(self.problems(GOOD.replace("- 缺口：无", "- 缺口：codex_zst_unread=3"), ["codex_zst_unread"]), [])
-
-    def test_too_many(self):
-        extra = "".join("\n### E%d x\n\n- **skill**：a\n- **问题**：b\n- **依据**：H01\n- **改法**：c\n- **推荐**：做\n" % n for n in range(2, 9))
-        self.assertTrue(any("超过上限 7 条" in p for p in self.problems(GOOD.replace("\n## 四、", extra + "\n## 四、"))))
-
-    def test_cli(self):
-        folder = Path(tempfile.mkdtemp(prefix="skill-evolution-check-"))
-        try:
-            (folder / "sessions.json").write_text(json.dumps({"sessions": [{"id": i} for i in sorted(self.IDS)], "gaps": ["files_unreadable"]}))
-            (folder / "提案.md").write_text(GOOD.replace("- 缺口：无", "- 缺口：files_unreadable=1"), encoding="utf-8")
-            code, out, _ = run_cli(["check", str(folder / "提案.md")])
-            self.assertEqual((code, out.strip()), (0, "通过：2 条提案，六个节齐全，会话编号都对得上。"))
-            (folder / "提案.md").write_text(GOOD, encoding="utf-8")  # 缺口没写
-            self.assertEqual(run_cli(["check", str(folder / "提案.md")])[0], 1)
-            self.assertEqual(run_cli(["check", str(folder / "没有.md")])[0], 2)
-        finally:
-            shutil.rmtree(str(folder), ignore_errors=True)
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_single_message_template_is_folded(self):
+        (group,) = self.result["templates"]
+        self.assertEqual(sorted(group["ids"]), sorted(self.by_sid["tpl-%d" % n]["id"] for n in range(1, 5)))
+        self.assertIn("### 同一模板的单句会话（已折叠）", self.markdown)
+        self.assertNotIn("- **%s**" % self.by_sid["tpl-1"]["id"], self.markdown)  # 不再逐条列
+        self.assertIn(self.by_sid["tpl-1"]["id"], self.markdown)  # 但编号还在，能引用
+        self.assertNotIn("template", self.by_sid["same-1"])  # 只有两个的不折
