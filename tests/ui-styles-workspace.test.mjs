@@ -29,3 +29,19 @@ test('每次审计只清理自己的临时页面、脚本和浏览器目录', t 
   b.cleanup();
   assert.equal(fs.existsSync(path.dirname(b.preview)), false);
 });
+
+test('原位置被其他目录占用时保留替代目录', t => {
+  const a = createAuditWorkspace();
+  const dir = path.dirname(a.preview);
+  const moved = dir + '-moved';
+  fs.renameSync(dir, moved);
+  fs.mkdirSync(dir);
+  t.after(() => {
+    fs.unlinkSync(a.preview);
+    fs.rmdirSync(dir);
+    fs.rmdirSync(moved);
+  });
+  fs.writeFileSync(a.preview, '另一个任务');
+  a.cleanup();
+  assert.equal(fs.readFileSync(a.preview, 'utf8'), '另一个任务');
+});
