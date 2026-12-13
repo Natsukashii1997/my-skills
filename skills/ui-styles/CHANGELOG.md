@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条一致。升版本的规则见仓库 `templates/CHANGELOG.md`：改措辞升修订号，加构件或规则升次版本，改令牌、文件格式这类会让旧页面不再符合的改动升主版本。改了某种风格的 `styles/<英文名>/reference.html` 的，在条目里写明换了哪些组件；加一种风格升次版本。改完重跑 [evals.md](evals.md)。
 
+## 4.0.1 - 2026-12-13
+
+- `scripts/audit.mjs`、`scripts/shot.mjs` 启动无头 Chrome 时加 `--use-mock-keychain --password-store=basic`，不再访问 macOS 钥匙串。此前在临时 HOME 下运行（如测试用 `env -i HOME=...`）会让系统反复弹出「找不到用于储存“Chrome”的钥匙串」对话框（#222）。审计项、截图和产出不变。
+
 ## 4.0.0 - 2026-12-09
 
 反方对抗审核后的工程级跃迁（自动化硬质检 + 渐进披露架构 + 全部 7 套样张 WCAG 实测清零）：

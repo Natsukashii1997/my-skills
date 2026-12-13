@@ -2,7 +2,7 @@
 name: ui-styles
 description: 「UI 风格库」：把调研分析、方案规划、数据看板规划、系统/流程改造、经营复盘、能力评估、产品专题、一页总览或数据台账做成高质感单文件 HTML / Artifact 时使用（已完整收口整合原 report-page 能力）。遵循第一性原理三层解耦：先由真实业务需求动态推导结构并主动识别必须可视化呈现的关键内容（数据图与业务场景仿真图），再用所选风格的「视觉语法（Visual Grammar）」合理化翻译呈现，最后经自动化质检引擎（audit.mjs）完成对比度、溢出、SVG 裁切与双态硬验收，绝不套固定模板。精选 7 种风格：双主题叙事（dual-narrative，默认：暗色深黑薄荷青 / 亮色雪白钴蓝）、细线（hairline）、荧光笔（marker）、精密暗色（precise-dark）、瑞士网格（swiss-grid）、便当卡片（bento）、数据表格（data-table）。用户说「做成报告页 / 报告长页 / 按老师那种报告做 / 出一份分析报告或方案报告」「用双主题报告风 / 细线 / Hairline / 荧光笔 / 精密暗色 / 瑞士网格 / 便当 / 数据表格」「做成有质感的网页」时使用。不管：飞书或 Excel 表格配色美化（用 excel-aura）、PPT 幻灯片。
 metadata:
-  version: "4.0.0"
+  version: "4.0.1"
   governance:
     network: optional
     external-writes: optional
