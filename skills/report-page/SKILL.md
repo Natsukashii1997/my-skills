@@ -1,8 +1,8 @@
 ---
 name: report-page
-description: 「报告长页（已收口至 ui-styles）」：本技能的核心能力（动态场景结构、专业书面规范、数据结构图 × 场景仿真图双体系、暗色薄荷青 / 亮色钴蓝双主题长报告）已完整整合升级进 `ui-styles` v4.0.0（默认风格 `dual-narrative` + 自动化质检 `audit.mjs`）。仅在用户显式点名 `report-page` 或需复用旧版构建脚本 `scripts/build.mjs` / `lint.mjs` 时进入，并立即转交 `ui-styles` 执行。
+description: "仅显式点名 report-page 或需复用旧 build.mjs／lint.mjs 时进入，立即转 ui-styles。普通报告无需经此入口。"
 metadata:
-  version: "1.2.0"
+  version: "1.2.1"
   governance:
     network: optional
     external-writes: optional
