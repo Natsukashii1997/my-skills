@@ -1,8 +1,8 @@
 ---
 name: monthly-user-strategy
-description: 「月度用户策略」generate 模式：替常浩生成牛马之家某个月的月度用户策略。按 SCOUT-8 阶段 01–05 和 08，经 workdesk 工具 strategy_facts 取事实底稿，定情境、解需求、判购买障碍、定地区优先级，组装成 schema 2.1 月度文档，自检后用 strategy_submit 提交为待确认 submission，再请常浩去工作台页面预览、确认；缺业务背景时按规则降级，提交结果不明时先查 submission，不自动重试。常浩说「生成 2026-12 的用户策略」「跑一下 12 月的月度策略」「出下个月用户策略」「monthly-user-strategy」时使用。不适用：refresh / review / refine 三种模式、写促销方案或打法（批 2）、确认或拒绝 submission（只在页面做）、旧月份迁移、修改策略规则本身、与牛马之家无关的一般策略分析（用 strategy-master）。
+description: "仅为牛马之家生成指定月用户策略（generate）。获准才提交待确认稿，结果不明先查重，不自动重试。只由本人在工作台确认或拒绝。排除刷新、评审、精修、促销、历史迁移、规则修改及通用策略。"
 metadata:
-  version: "1.2.0"
+  version: "1.2.1"
   governance:
     network: required
     external-writes: required

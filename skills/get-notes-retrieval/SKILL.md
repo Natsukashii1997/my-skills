@@ -1,7 +1,8 @@
 ---
 name: get-notes-retrieval
-description: Search and read 常浩's complete GET笔记 collection, including meeting content and full audio transcripts, through the GET OpenAPI. Use when a request explicitly asks to search GET笔记 or recordings, or when a 路觅教育 answer has a specific meeting-history or decision-rationale gap that may change the conclusion. Apply the shared Lumiedu permission contract before every GET operation; do not use this Skill by default for ordinary company or methodology questions.
+description: "Read-only GET笔记 search, meetings and transcripts for 常浩. Only on request or for a specific 路觅教育 meeting or decision gap that may change the answer. Apply the shared Lumiedu permission contract before every GET operation. Skip general company and methodology questions."
 metadata:
+  version: "1.0.0"
   governance:
     network: required
     external-writes: none
