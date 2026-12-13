@@ -45,3 +45,52 @@ test('原位置被其他目录占用时保留替代目录', t => {
   a.cleanup();
   assert.equal(fs.readFileSync(a.preview, 'utf8'), '另一个任务');
 });
+
+test('工作区原名被重新使用时，预览、脚本和配置仍指向本次目录', t => {
+  const a = createAuditWorkspace();
+  const dir = a.root ?? path.dirname(a.preview);
+  const other = fs.mkdtempSync(path.join(path.dirname(dir), 'ui-test-other-'));
+  const moved = dir + '-moved';
+  fs.renameSync(dir, moved);
+  fs.symlinkSync(other, dir, 'dir');
+  t.after(() => {
+    fs.unlinkSync(dir);
+    fs.renameSync(moved, dir);
+    a.cleanup();
+    fs.rmSync(other, { recursive: true, force: true });
+  });
+  fs.writeFileSync(a.preview, '预览', { flag: 'wx' });
+  fs.writeFileSync(a.script(0), '脚本', { flag: 'wx' });
+  fs.mkdirSync(a.profile);
+  assert.deepEqual(fs.readdirSync(other), []);
+  assert.equal(fs.readFileSync(path.join(moved, 'preview.html'), 'utf8'), '预览');
+  assert.equal(fs.realpathSync(a.profile), fs.realpathSync(path.join(moved, 'profile')));
+});
+
+test('清理已经开始后有人复用原名，仍保留新目录和新内容', t => {
+  const a = createAuditWorkspace();
+  const dir = a.root ?? path.dirname(a.preview);
+  const other = dir + '-new';
+  const original = dir + '-moved';
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, 'keep'), '另一个任务');
+  fs.writeFileSync(a.preview, '本次预览');
+  const inspect = fs.lstatSync;
+  let switched = false;
+  t.mock.method(fs, 'lstatSync', function (file, ...args) {
+    const result = inspect(file, ...args);
+    if (!switched && file === dir) {
+      switched = true;
+      fs.renameSync(dir, original);
+      fs.renameSync(other, dir);
+    }
+    return result;
+  });
+  t.after(() => {
+    fs.lstatSync.mock.restore();
+    for (const p of [dir, original, other]) fs.rmSync(p, { recursive: true, force: true });
+  });
+  a.cleanup();
+  assert.ok(switched);
+  assert.equal(fs.readFileSync(path.join(dir, 'keep'), 'utf8'), '另一个任务');
+});
