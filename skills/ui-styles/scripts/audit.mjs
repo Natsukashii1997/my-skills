@@ -150,8 +150,12 @@ writeFileSync(preview, pageHtml);
 if (outDir && !noShots) mkdirSync(outDir, { recursive: true });
 
 const profile = join(work, 'profile');
+// --use-mock-keychain / --password-store=basic: keep headless Chrome away from the macOS keychain.
+// Without them, a run under a temporary HOME (e.g. tests using `env -i HOME=...`) cannot find the
+// default keychain and macOS pops a "keychain not found" dialog (issue #222).
 const chrome = spawn(CHROME, [
   '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
+  '--use-mock-keychain', '--password-store=basic',
   `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'
 ], { stdio: 'ignore' });
 

@@ -30,7 +30,9 @@ mkdirSync(outDir, { recursive: true });
 
 // 端口交给 Chrome 自己挑（=0），再从配置目录的 DevToolsActivePort 读出来：几个截图同时跑也不会撞端口
 const profile = join(work, 'profile');
+// --use-mock-keychain / --password-store=basic: avoid the macOS "keychain not found" dialog (issue #222).
 const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
+  '--use-mock-keychain', '--password-store=basic',
   `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const killTimer = setTimeout(() => { console.error('超时：120 秒内没截完'); chrome.kill('SIGKILL'); process.exit(3); }, 120000);
