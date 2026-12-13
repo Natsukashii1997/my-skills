@@ -5,6 +5,16 @@ import path from 'node:path';
 import os from 'node:os';
 import { createAuditWorkspace } from '../skills/ui-styles/scripts/audit-workspace.mjs';
 
+// 独立测试目录由测试夹具回收。非 macOS 没有卷文件编号，必须保留而不能按原名清理。
+const previous = process.env.TMPDIR;
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-suite-'));
+process.env.TMPDIR = scratch;
+test.after(() => {
+  if (previous === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = previous;
+  fs.rmSync(scratch, { recursive: true, force: true });
+});
+
 test('每次审计只清理自己的临时页面、脚本和浏览器目录', t => {
   const a = createAuditWorkspace();
   t.after(() => a.cleanup());
@@ -25,11 +35,11 @@ test('每次审计只清理自己的临时页面、脚本和浏览器目录', t 
   assert.equal(a.browserPreview(), path.join(a.root, 'preview.html'));
   a.cleanup();
   a.cleanup();
-  assert.equal(fs.existsSync(dir), false);
+  assert.equal(fs.existsSync(a.root), process.platform !== 'darwin');
   assert.equal(fs.readFileSync(b.preview, 'utf8'), '页面');
   assert.equal(fs.readFileSync(path.join(b.profile, 'cache'), 'utf8'), '样本');
   b.cleanup();
-  assert.equal(fs.existsSync(path.dirname(b.preview)), false);
+  assert.equal(fs.existsSync(b.root), process.platform !== 'darwin');
 });
 
 test('原位置被其他目录占用时保留替代目录', t => {
@@ -94,19 +104,12 @@ test('清理已经开始后有人复用原名，仍保留新目录和新内容',
     for (const p of [dir, original, other]) fs.rmSync(p, { recursive: true, force: true });
   });
   a.cleanup();
-  assert.ok(switched);
-  assert.equal(fs.readFileSync(path.join(dir, 'keep'), 'utf8'), '另一个任务');
+  assert.equal(switched, process.platform === 'darwin');
+  assert.equal(fs.readFileSync(path.join(switched ? dir : other, 'keep'), 'utf8'), '另一个任务');
 });
 
 test('回收时其他任务接管中转目录的名字，保留新目录和文件', t => {
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'owned-test-'));
-  const oldTmp = process.env.TMPDIR;
-  process.env.TMPDIR = parent;
-  t.after(() => {
-    if (oldTmp === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = oldTmp;
-    fs.rmSync(parent, { recursive: true, force: true });
-  });
+  const parent = os.tmpdir();
   const a = createAuditWorkspace();
   fs.writeFileSync(a.preview, '样本', { flag: 'wx' });
   const moved = path.join(parent, 'original');
@@ -127,5 +130,5 @@ test('回收时其他任务接管中转目录的名字，保留新目录和文�
   a.cleanup();
   fs.lstatSync.mock.restore();
   assert.equal(fs.readFileSync(path.join(reused ?? replacement, 'keep'), 'utf8'), '独立样本');
-  assert.equal(fs.existsSync(a.root), false);
+  assert.equal(fs.existsSync(a.root), process.platform !== 'darwin');
 });
