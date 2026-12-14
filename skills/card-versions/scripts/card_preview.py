@@ -134,8 +134,9 @@ def identity():
     auth = cli(app, "auth", "status", "--json")
     # 只比较本地绑定的应用与本人标识，不用个人身份请求业务接口。
     user = auth.get("identities", {}).get("user", {})
-    need(auth.get("appId") == app and user.get("userName") == "常浩" and user.get("openId") == owner,
-         "亚古兽应用的本人绑定不匹配")
+    need(auth.get("appId") == app and user.get("available") is True
+         and user.get("userName") == "常浩" and user.get("openId") == owner,
+         "亚古兽应用的本人绑定不可用或不匹配")
     info = cli(app, "api", "GET", "/open-apis/bot/v3/info", "--as", "bot")
     need(info.get("identity") == "bot" and info["data"].get("app_name") == "亚古兽-Hermes",
          "飞书未确认亚古兽应用")
