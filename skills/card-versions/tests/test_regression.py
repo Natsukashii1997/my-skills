@@ -73,3 +73,12 @@ class Delivery(Base):
         self.assertNotEqual(self.send(files)[0],0)
         self.assertEqual(log.read_bytes(),before)
         self.assertEqual(len(self.calls()),2)
+
+    def test_unexpanded_line_break_is_reported(self):
+        fake, real = card("同一标题"), card("同一标题")
+        fake["body"]["elements"][0]["content"] = r"第一项\n第二项"
+        real["body"]["elements"][0]["content"] = "第一项\n第二项"
+        _, _, notice = self.run_cli(["check",self.write("bad",fake)])
+        self.assertIn("字面量",notice)
+        self.assertNotIn("字面量",self.run_cli(["check",self.write("good",real)])[2])
+        self.assertFalse(self.log.exists())
