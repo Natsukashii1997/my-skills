@@ -44,7 +44,7 @@ else:
         print(json.dumps({"ok":True, "identity":"bot", "data":{"app_name":"other" if mode=="wrong_name" else "亚古兽-Hermes"}}))
     elif "+messages-send" in args:
         assert val("--user-id")=="ou_sample" and "--chat-id" not in args
-        if mode=="send_fail":
+        if mode=="send_fail" or (mode=="second_send" and len(rows)==1):
             sys.exit(1)
         key=val("--idempotency-key")
         rows.setdefault(key,{"id":"om_sample%d"%len(rows), "content":val("--content")})
@@ -54,6 +54,11 @@ else:
         mid=args[args.index("GET")+1].split("/")[-1]
         hit=next(row for row in rows.values() if row["id"]==mid)
         item={"message_id":mid,"chat_id":"oc_sample","msg_type":"interactive","body":{"content":hit["content"]}}
+        if mode=="group_chat": item["chat_type"]="group"
+        if mode=="second_read" and len(rows)==2: item["message_id"]="om_wrong"
+        if mode=="summary":
+            item["chat_type"]="p2p"
+            item["body"]["content"]=json.dumps({"title":json.loads(hit["content"])["header"]["title"]["content"]})
         if mode=="readback_text": item["msg_type"]="text"
         if mode=="readback_chat": item["chat_id"]="oc_wrong"
         if mode=="readback_id": item["message_id"]="om_other"
