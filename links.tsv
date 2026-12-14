@@ -22,6 +22,8 @@ automation-checkup	~/.claude/skills
 automation-checkup	~/.agents/skills
 worktree-sweep	~/.claude/skills
 worktree-sweep	~/.agents/skills
+done-audit	~/.claude/skills
+done-audit	~/.agents/skills
 thinking-review	~/.claude/skills
 monthly-user-strategy	~/.claude/skills
 monthly-user-strategy	~/.agents/skills
