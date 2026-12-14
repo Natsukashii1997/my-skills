@@ -307,3 +307,17 @@ test('真浏览器：倍数对比的 focus 对落在区间内的行也生效（#
     assert.match(await page.$eval('.cp-row:nth-of-type(2) .cp-bar, .cp-bar', (e) => e.className), /t-mute/);
   } finally { await browser.close(); }
 });
+test('真浏览器：倍数对比两端的刻度字不出界（#232 审查 P2-02）', skip, async () => {
+  const dir = tmp(); const src = path.join(dir, 'cpx.src.html');
+  fs.writeFileSync(src, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"></head><body data-bg="off">
+<figure class="fig" data-viz="compare"><script type="application/json">{"a":{"name":"甲","tone":"acc"},"b":{"name":"乙","tone":"acc2"},"metrics":[{"name":"回复率","a":8,"b":1},{"name":"客户数","a":1,"b":8}]}</script><figcaption class="cap"><b>图 1</b>示意</figcaption></figure>
+<script src="kit.js"></script></body></html>`);
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    const r = await page.evaluate(() => { const box = document.querySelector('.cp-scale > div').getBoundingClientRect(), sp = [...document.querySelectorAll('.cp-scale > div > span')].map((s) => s.getBoundingClientRect()); return { L: box.left, R: box.right, first: Math.min(...sp.map((s) => s.left)), last: Math.max(...sp.map((s) => s.right)), n: sp.length }; });
+    assert.ok(r.n >= 3, `刻度只有 ${r.n} 个`);
+    assert.ok(r.first >= r.L - 0.5, `最左刻度出界：${r.first} < ${r.L}`);
+    assert.ok(r.last <= r.R + 0.5, `最右刻度出界：${r.last} > ${r.R}`);
+  } finally { await browser.close(); }
+});
