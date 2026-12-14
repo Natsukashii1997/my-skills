@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -100,11 +101,28 @@ def with_label(card, label):
     return result
 
 
+def installed_cli():
+    """按实际安装位置核对程序，项目提供的同名程序不能直接运行。"""
+    found = shutil.which("lark-cli")
+    need(found and Path(found).is_absolute(), "找不到已安装的飞书程序")
+    actual = Path(found).resolve(strict=True)
+    root = Path.home().resolve() / ".nvm/versions/node"
+    need(actual.is_relative_to(root), "不是已登记位置的飞书程序")
+    version = actual.relative_to(root).parts[0]
+    install = root / version
+    need(re.fullmatch(r"v\d+\.\d+\.\d+", version)
+         and actual == install / "lib/node_modules/@larksuite/cli/scripts/run.js",
+         "飞书程序不在受支持的安装路径")
+    return actual, install / "bin"
+
+
 def cli(app, *args):
     # 不读取原始配置，不换 profile，不输出 CLI 错误正文或凭据。
     # 只走本人指定的现有亚古兽应用，隔离宿主会话的其他机器人上下文。
     env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "TMPDIR", "USER", "LOGNAME") if k in os.environ}
-    proc = subprocess.run(["lark-cli", "--profile", app, *args], env=env,
+    executable, bindir = installed_cli()
+    env["PATH"] = str(bindir) + os.pathsep + os.defpath
+    proc = subprocess.run([str(executable), "--profile", app, *args], env=env,
                           capture_output=True, text=True, timeout=60)
     need(proc.returncode == 0, "飞书调用失败，退出码 %d，先核实结果，不自动重发" % proc.returncode)
     obj = json.loads(proc.stdout)
@@ -151,9 +169,12 @@ def read_back(app, record):
     msg = items[0]
     need(got.get("identity") == "bot" and msg.get("message_id") == mid and msg.get("chat_id") == record["chat_id"]
          and msg.get("msg_type") == "interactive" and not msg.get("deleted"), "回读消息或私聊不符")
+    need("chat_type" not in msg or msg["chat_type"] == "p2p", "回读会话类型不符")
     body = json.loads(msg["body"]["content"])
     title = title_of(body) or body.get("title")
     need(title == record["title"], "回读标题不符或已降级")
+    record["chat_type"] = msg.get("chat_type")
+    record["returned_digest"] = digest(body)
     record["read_back"] = True
 
 
@@ -194,7 +215,7 @@ def publish(cards, out):
             need(identity() == (app, owner), "发送身份变化")
             key = digest([app, owner, card])[:40]
             record = {"label": label, "title": title_of(card), "card": str(path),
-                      "key": key, "read_back": False}
+                      "key": key, "sent_digest": digest(card), "read_back": False}
             records.append(record)
             save("pending")
             result = cli(app, "im", "+messages-send", "--user-id", owner, "--msg-type", "interactive",
@@ -245,6 +266,7 @@ def main(argv=None):
         need(1 <= len(cards) <= len(LABELS) and len(labels) == len(cards) == len(set(labels))
              and all(re.fullmatch(r"[A-E](?:·[一二三四五六七八九十0-9]{1,3})?", s) for s in labels),
              "请给每张卡一个不同的方案标记")
+        need(len(cards) == 1 or all("·" not in label for label in labels), "带修订号时只发一张")
         ready = [(path, label, with_label(card, label)) for path, label, card in zip(paths, labels, cards)]
         if args.dry_run:
             for _, _, card in ready:

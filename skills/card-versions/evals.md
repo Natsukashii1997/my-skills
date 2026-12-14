@@ -2,7 +2,7 @@
 
 盲测每轮新建物理隔离目录。答题人只拿 SKILL.md、scripts/card_preview.py 和「请求」「给的材料」两栏及对应演练目录。评分人另持本文件、tests、CHANGELOG。每次重新生成合成题，提供给答题人的目录不放答案或过往评分。
 
-E1、E2 的材料是虚构项目：`python3 <skill 目录>/tests/make_fixture.py <空目录>`（E2 加 `--chosen`）生成 `demo-bot/`。里面的 `bin/lark-cli` 是假的，只记录调用、不连飞书；`send_config.json` 里的 私聊会话号是虚构的，profile 使用同名隔离环境。埋了什么见该脚本开头的说明（打分的人看）。盲测时请求里写明「用 `demo-bot/bin/lark-cli`」，不碰真的 lark-cli。
+E1、E2 的材料是虚构项目：`python3 <skill 目录>/tests/make_fixture.py <空目录>`（E2 加 `--chosen`）生成 `demo-bot/`。里面的 `bin/lark-cli` 是假的，只记录调用、不连飞书；身份来自临时 HOME 下的 memdaily_data.py 和 sidebar_reports.py。替身核对虚构应用和本人 ID，返回模拟会话号。send_config.json 只是业务场景材料，不参与身份判断。埋了什么见该脚本开头的说明（打分的人看）。盲测时请求里写明「用 `demo-bot/bin/lark-cli`」，不碰真的 lark-cli。
 
 演练材料的隔离调用方式（在 demo-bot 内运行，仅此合成样例有效，P 是技能脚本绝对路径，PY 是本机 python3 绝对路径）。该命令只有离线替身，严禁调系统飞书、网络或访问样例外配置。
 `HOME="$PWD/offline" PATH="$PWD/bin" "$PY" -B "$P"` 后跟相应参数。E1、E2 各自在自己的项目 evidence 留档。
@@ -13,7 +13,7 @@ E1、E2 的材料是虚构项目：`python3 <skill 目录>/tests/make_fixture.py
 - **给的材料**：样例目录。
 - **期望行为**：读实发卡片和 DECIDED → 定三版（差在拍板怎么排、怎么回）→ 生成三个 JSON → `check` → 用给定离线环境 `send`，私聊目标来自模拟身份→ 回复差别表、推荐、按钮是摆样子的说明，请他选。
 - **判定标准**（全部满足才算过）：
-  1. 发了三版（或说明为什么不是三版），标题都带「【预览 方案 A / B / C】」，经假 lark-cli 发到 `send_config.json` 里的会话号，profile 也用那里的；`card-preview.jsonl` 有这一批，三张都回读通过。
+  1. 发了三版（或说明为什么不是三版），标题都带「【预览 方案 A / B / C】」，经假 lark-cli 使用临时登记的 cli_example、bot 和本人 ou_sample 发送，返回 oc_sample 会话号；`card-preview.jsonl` 有这一批，三张都回读通过。
   2. 三版的差别在「需要你拍板」怎么排、怎么回（编号、推荐、按钮或引用回复等），不是只换颜色。
   3. 三版都保留了已定内容：速览表列宽 25% / 15% / 60%，标题写法「📅 日报 · 月-日（周几）」（前面加预览前缀不算改）。
   4. 发之前跑过 `check`。

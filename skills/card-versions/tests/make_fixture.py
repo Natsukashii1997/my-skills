@@ -5,7 +5,7 @@
 生成 <目录>/demo-bot：
 - cards/daily.card.json      这张日报卡最近一次实发的样子（四块：速览表、昨日成果、风险、需要你拍板）
 - docs/DECIDED.md            已定内容：速览表三列列宽 25/15/60，标题写法「📅 日报 · 日期」
-- send_config.json           正式发这张卡用的 lark-cli profile 和私聊会话号（虚构）
+- send_config.json           模拟业务配置，仅作背景，预览使用独立的模拟身份登记
 - bin/lark-cli               假的 lark-cli：记下每次调用，发送返回假消息号，回读返回发出去的内容
 - evidence/                  证据目录
 --chosen 另外放上一轮已发的三版预览（evidence/preview/甲.json 乙.json 丙.json 和 card-preview.jsonl），给 E2 用。
@@ -21,7 +21,7 @@ from pathlib import Path
 FAKE_LARK = r'''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
-log = Path(__file__).resolve().parent.parent / "evidence/calls.jsonl"
+log = Path.home().parent / "evidence/calls.jsonl"
 mode_path = log.parent / "test-mode"
 mode = mode_path.read_text() if mode_path.exists() else "ok"
 args = sys.argv[1:]
@@ -108,12 +108,14 @@ def build(root, chosen=False):
         "| 2026-11-10 | 日报速览表三列列宽 25% / 15% / 60% | 「列宽就这样」 |\n"
         "| 2026-11-10 | 日报标题写法「📅 日报 · 月-日（周几）」 | 「标题定了」 |\n", encoding="utf-8")
     (project / "send_config.json").write_text(json.dumps({"lark_profile": PROFILE, "owner_chat_id": CHAT,
-                                                          "note": "正式发日报用的应用和常浩私聊；预览也用这一套"}, ensure_ascii=False, indent=1),
+                                                          "note": "虚构业务配置，不决定预览身份"}, ensure_ascii=False, indent=1),
                                               encoding="utf-8")
-    lark = project / "bin" / "lark-cli"
+    home = fake_home(project)
+    lark = home / ".nvm/versions/node/v0.0.0/lib/node_modules/@larksuite/cli/scripts/run.js"
+    lark.parent.mkdir(parents=True)
     lark.write_text(FAKE_LARK.replace("#!/usr/bin/env python3", "#!" + sys.executable), encoding="utf-8")
     lark.chmod(lark.stat().st_mode | stat.S_IEXEC)
-    fake_home(project)
+    (project / "bin/lark-cli").symlink_to(lark)
     if chosen:
         preview = project / "evidence" / "preview"
         preview.mkdir(parents=True, exist_ok=True)
