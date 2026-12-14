@@ -31,4 +31,4 @@ metadata:
 
 ## 遗留兼容说明
 
-本目录下的 `assets/` 与 `scripts/build.mjs`、`scripts/lint.mjs` 仅为既有回归测试（`tests/report-page.test.mjs`）与历史源文件兼容保留，新建报告一律直接走 `ui-styles` 单文件 HTML 管线，不再基于旧骨架新建页面。
+本目录下的 `assets/` 与 `scripts/build.mjs`、`scripts/lint.mjs` 仅为既有回归测试（`tests/report-page.test.mjs`）与历史源文件兼容保留，新建报告一律直接走 `ui-styles` 单文件 HTML 管线，不再基于旧骨架新建页面。用 `build.mjs` 重建既有长页时只在本地生成文件，不自行发布、不覆盖已发布的 Artifact；要发布先问常浩。
