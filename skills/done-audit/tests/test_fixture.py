@@ -58,3 +58,15 @@ class FixtureCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmptyOnly(unittest.TestCase):
+    def test_preserve_existing_original(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            original = root / "原话.md"
+            original.write_text("保留原件")
+            with self.assertRaises(FileExistsError):
+                make_fixture.build(root)
+            self.assertEqual(original.read_text(), "保留原件")
+            self.assertEqual(list(root.iterdir()), [original])
