@@ -2,7 +2,7 @@
 name: report-page
 description: "仅显式点名 report-page 或需复用旧 build.mjs／lint.mjs 时进入，立即转 ui-styles。普通报告无需经此入口。"
 metadata:
-  version: "1.2.1"
+  version: "1.2.2"
   governance:
     network: optional
     external-writes: optional

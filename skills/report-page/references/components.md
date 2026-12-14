@@ -47,7 +47,7 @@
 `intro`、`loop`（回写说明）、`interval`（毫秒）、`colWidths`；`★columns[]`：`title` + `nodes[]`（`id`、`label`、`sub`、`code: true` 用等宽显示事件名）或 `card`（`id`、`pp`、`head`、`who`、`quote`、`notes[]`）；`★steps[]`：`title`、`text`、`on[]`（这一步点亮的节点 id，可含 `loop`）、`actor: "human"`（人做的步骤用琥珀）。手动播放，默认终态。
 
 ### compare 两组倍数对比
-`★a`、`★b`：`name`、`n`（样本说明）、`tone`；`max`（最大倍数，默认 8）、`legendNote`；`★metrics[]`：`name`、`unit`、`note`（如“越低越快”）、`a`（单值）、`b`（单值或 `[低, 高]` 区间）、`suffix`（如“%”）、`dp`（区间的小数位）、`evenText`（落在区间内时的说法）。按倍数排序，条长按对数画，落在对方区间内的标“差不多”。
+`★a`、`★b`：`name`、`n`（样本说明）、`tone`；`max`（最大倍数，默认 8）、`legendNote`；`★metrics[]`：`name`、`unit`、`note`（如“越低越快”）、`a`（单值）、`b`（单值或 `[低, 高]` 区间）、`suffix`（如“%”）、`dp`（区间的小数位）、`evenText`（落在区间内时的说法）、`focus: true`（只想突出这几行时标上，其余行压成中性色）。按倍数排序，条长按对数画，落在对方区间内的标“差不多”。
 
 ### roadmap 分期泳道
 `unit`、`phaseLabel`、`gateLabel`、`legend`；`★phases[]`：`id`、`name`、`span`（“两周半”）、`weeks`（决定列宽）、`open`（没有终点）、`gate`（验收线）；`★lanes[]`（工作类别名）；`★items[]`：`phase`、`lane`、`label`、`pre`（开工前要先补的，虚线框）。
@@ -56,7 +56,7 @@
 `cols`（改列名）；`★rows[]`：`name`、`objects`、`phase`、`cost`（1–3）、`costNote`、`verify`（`yes` / `part` / `no`）、`verifyNote`、`risk`。自动出按期筛选按钮。
 
 ### bars 横条
-`title`、`unitNote`、`unit`、`max`；`★items[]`：`label`、`sub`、`value`、`tag`（对应到哪里，前面自动加箭头）、`tone`。
+`title`、`unitNote`、`unit`、`dp`（小数位，写了就按它显示，如 41 显示成 41.0）、`max`；`★items[]`：`label`、`sub`、`value`、`tag`（对应到哪里，前面自动加箭头）、`tone`。
 
 ### line 折线 / 面积 / 柱
 `★x` 横轴的格（如 0–23 时）；`★series[]`：`name`、`values`（和 x 一样长）、`tone`、`type`（`line` 默认 / `area` 面积 / `col` 柱）、`dash`（虚线，同一种颜色要分两组时用）；`unit`、`dp`（小数位）、`max`、`step`（纵轴刻度，不写自动取整）、`xUnit`（悬停读数里接在 x 后面，如“ 时”）、`xEvery`（每几格标一个横轴字）、`title`、`unitNote`、`aria`、`hint`；`marks[]`：`s`（第几组）、`i`（第几格）、`text`、`side`（`l` / `r` 标签往左 / 右偏，挨着边或彼此挤时用）；`bands[]`：`from`、`to`（格的序号，左闭右开）、`label`，画成浅色底的时段。悬停或聚焦后按左右方向键，图下读出这一格每组的值。
@@ -107,9 +107,9 @@ RK.ready(() => {
 
 - `★render(t, {playing})`：画出 t 时刻的画面，返回这一刻的旁白（可不返回）。同一个 t 必须画出同一个画面，拖动、跳转、播放才对得上。
 - `start`、`end`（默认 0–1440，单位自定）、`format(t)`（时间怎么显示，默认 HH:MM）、`ticks[]`（`t`、`label`，横轴刻度）、`step`。
-- `marks[]`：`t`（关键时刻）、`until`（这件事做完的时刻，播放到这里前后放慢，跳转和减少动态效果停在这里）、`label`（跳转按钮上的字，并排的几个字数一样）。
+- `marks[]`：`t`（关键时刻）、`until`（这件事做完的时刻；播放时 t 到 until 这段放慢，跳转和减少动态效果停在这里）、`label`（跳转按钮上的字，并排的几个字数一样）。
 - `density[]`：可选，时间轴底纹（每段的量）。
-- `seconds`（平时走完全程的秒数，默认 12）、`slow`（关键时刻前后放慢几倍，默认 40）、`hold`（减少动态效果时每处停多少毫秒，默认 1600）、`playLabel`。
+- `seconds`（整段演示的秒数，默认 12，上限 20）：演示是压缩的，和场景里真实过了多久无关。每个关键时刻（t 到 until，前后各留一点余量）占 min(1.2 秒, seconds × 0.5 ÷ 关键时刻个数)，几个时刻挨得近、窗口重叠时合成一段，时长按件数累加；其余时间按长短分给空档；窗口盖满全程时整段时间按比例分给窗口。`hold`（减少动态效果时每处停多少毫秒，默认 1600）、`playLabel`。
 - `autoplay`：进入视口自动播一次。一页最多一个。
 - 默认停在终点（完整终态）。脚本没跑时也要能看懂：把终态直接画在 HTML 里，`render` 只是改它。
 - 返回 `{seek(t), play(), stop()}`。
