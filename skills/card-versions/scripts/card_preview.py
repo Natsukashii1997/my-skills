@@ -75,6 +75,8 @@ def inspect(card):
     for node in walk(card):
         if "tag" in node and node["tag"] not in COMPONENTS:
             errors.append("含不支持的组件，改用静态文字")
+        if node.get("tag") == "markdown" and r"\n" in str(node.get("content", "")):
+            notes.append("正文含反斜杠和 n 的字面量，请核对是否本该换行")
         if node.get("tag") == "button":
             notes.append("预览按钮点了不会有真实效果，发送副本将禁用并去掉动作")
         elif set(node) & {"action", "actions", "behaviors", "url", "multi_url", "href",
