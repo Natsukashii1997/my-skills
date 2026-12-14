@@ -23,9 +23,9 @@ def before_dispatch(events):
                 raise ValueError("缺正文")
             if first_dispatch is None and row[2].strip():
                 messages.append(row)
-        elif len(row) != 2 or kind not in ("Agent", "Task", "Read"):
+        elif len(row) != 2 or kind not in ("Agent", "Task", "Read", "Skill"):
             raise ValueError("未知事件")
-        elif kind != "Read" and first_dispatch is None:
+        elif kind in ("Agent", "Task") and first_dispatch is None:
             first_dispatch = index
     if first_dispatch is None or not messages:
         raise ValueError("缺派题或派题前的主会话文字")

@@ -12,7 +12,7 @@ class ProgressOrder(unittest.TestCase):
     def test_early_message(self):
         text = [7, "text", "目前只取得了原话，尚未核对成果"]
         for tool in ("Task", "Agent"):
-            events = [[4, "Read"], text, [9, tool], [20, "text", "最终报告"]]
+            events = [[1, "Skill"], [4, "Read"], text, [9, tool], [20, "text", "最终报告"]]
             self.assertEqual(before_dispatch(events), ([text], 9))
 
     def test_incomplete_or_ambiguous(self):
