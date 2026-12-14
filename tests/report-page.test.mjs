@@ -184,3 +184,140 @@ test('真浏览器：开着动效时 autoplay 进入视口自动从头播', skip
     assert.notEqual(s.now, '24:00'); assert.equal(await page.textContent('#sc [data-a=play] span'), '暂停');
   } finally { await browser.close(); }
 });
+
+// ---------- 组件库缺陷修复（#231，从 #206 拆出） ----------
+test('真浏览器：整段演示按 seconds 走完，不因关键时刻的处理窗口长就拖慢', skip, async () => {
+  // 复现 0.5.0 的问题：关键时刻 t 到 until 的整个窗口都放慢 40 倍，窗口长时（这里 6.5 小时）演示要拖几十秒
+  const dir = tmp(); const src = path.join(dir, 'scene.src.html');
+  fs.writeFileSync(src, sceneSrc.replace("hold: 150, density: [1, 2, 3, 4],", "hold: 150, seconds: 3,").replace("{ t: 510, until: 516, label: '晨会' }", "{ t: 510, until: 900, label: '晨会' }"));
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir), 'no-preference');
+    await page.click('#sc [data-a=play]');
+    const t0 = Date.now(); let mid = '';
+    while (Date.now() - t0 < 8000) {
+      if (!mid && Date.now() - t0 > 1200) mid = (await sceneState(page)).now;
+      if ((await page.textContent('#sc [data-a=play] span')) !== '暂停') break;
+      await page.waitForTimeout(50);
+    }
+    const took = Date.now() - t0;
+    assert.notEqual(mid, '24:00', '1.2 秒时还不该播完');
+    assert.ok(took > 2400 && took < 4500, `seconds: 3 应该 3 秒左右播完，实际 ${took} 毫秒`);
+    assert.equal((await sceneState(page)).now, '24:00');
+  } finally { await browser.close(); }
+});
+
+test('真浏览器：中性色（mute）的文字对比度不低于 3:1（大字）', skip, async () => {
+  // 复现：t-mute 的 --t 是半透明灰线色，份额格图例的大字、徽标等用 color: var(--t) 时对比度只有 2.8
+  const dir = tmp(); const src = path.join(dir, 'mute.src.html');
+  fs.writeFileSync(src, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"></head><body data-bg="off">
+<figure class="fig" data-viz="units"><script type="application/json">{"total":100,"cells":10,"cols":10,"parts":[{"label":"兑现","share":0.36,"tone":"acc","big":"35.6%"},{"label":"未兑现","share":0.64,"tone":"mute","big":"64.4%"}]}</script><figcaption class="cap"><b>图 1</b>示意</figcaption></figure>
+<span class="bdg t-mute">只看方向</span><script src="kit.js"></script></body></html>`);
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    const res = await page.evaluate(() => {
+      const rgb = (s) => s.match(/[\d.]+/g).map(Number);
+      const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const bg = [17, 19, 24]; // --panel 一带的底色
+      return ['.u-part.t-mute b', '.bdg.t-mute'].map((sel) => {
+        const [r, g, b, a = 1] = rgb(getComputedStyle(document.querySelector(sel)).color);
+        const c = [r, g, b].map((v, i) => v * a + bg[i] * (1 - a));
+        const L1 = lum(c), L2 = lum(bg);
+        return [sel, +((Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05)).toFixed(2)];
+      });
+    });
+    for (const [sel, ratio] of res) assert.ok(ratio >= 3, `${sel} 对比度 ${ratio}`);
+  } finally { await browser.close(); }
+});
+
+test('真浏览器：横条按 dp 显示小数；时间轴两端的刻度字不出界', skip, async () => {
+  // 复现（第二轮盲测 E4）：横条把 41.0 显示成 41；时间轴最左的刻度字居中对在 0% 上，被切掉半截
+  const dir = tmp(); const src = path.join(dir, 'fmt.src.html');
+  fs.writeFileSync(src, sceneSrc.replace('<div style="height:1400px"></div>', '<figure class="fig" data-viz="bars"><script type="application/json">{"unit":"%","dp":1,"items":[{"label":"班主任","value":41},{"label":"系统","value":22.1}]}</script><figcaption class="cap"><b>图 0</b>示意</figcaption></figure>'));
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    assert.deepEqual(await page.$$eval('.br-row .v', (els) => els.map((e) => e.textContent.trim())), ['41.0%', '22.1%']);
+    const r = await page.evaluate(() => { const ax = document.querySelector('.tlc-ax').getBoundingClientRect(), sp = [...document.querySelectorAll('.tlc-ax span')].map((s) => s.getBoundingClientRect()); return { axL: ax.left, axR: ax.right, first: sp[0].left, last: sp.at(-1).right }; });
+    assert.ok(r.first >= r.axL - 0.5, `最左刻度出界：${r.first} < ${r.axL}`);
+    assert.ok(r.last <= r.axR + 0.5, `最右刻度出界：${r.last} > ${r.axR}`);
+  } finally { await browser.close(); }
+});
+
+test('真浏览器：倍数对比能只亮标了 focus 的那一行，其余压成中性色', skip, async () => {
+  // 复现（第二轮盲测 E4 图 16）：compare 的颜色只能按两组设，只想突出一行时没法只亮那一行
+  const dir = tmp(); const src = path.join(dir, 'cp.src.html');
+  fs.writeFileSync(src, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"></head><body data-bg="off">
+<figure class="fig" data-viz="compare"><script type="application/json">{"a":{"name":"跟进","tone":"acc"},"b":{"name":"没跟进","tone":"acc2"},"metrics":[{"name":"学习跟进","a":12,"b":3,"focus":true},{"name":"关系维护","a":6,"b":3}]}</script><figcaption class="cap"><b>图 1</b>示意</figcaption></figure>
+<script src="kit.js"></script></body></html>`);
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    const rows = await page.$$eval('.cp-row', (els) => els.map((r) => [r.querySelector('.nm').firstChild.textContent, r.querySelector('.cp-bar').className]));
+    assert.deepEqual(rows.map(([n, c]) => [n, /t-mute/.test(c)]), [['学习跟进', false], ['关系维护', true]]);
+  } finally { await browser.close(); }
+});
+
+// ---------- 播放器修复在 #206 第 1 轮审查中补的复现用例 ----------
+const playTook = async (page, extra = async () => {}) => {
+  await page.click('#sc [data-a=play]');
+  const t0 = Date.now();
+  await extra();
+  while (Date.now() - t0 < 9000) { if ((await page.textContent('#sc [data-a=play] span')) !== '暂停') break; await page.waitForTimeout(40); }
+  return Date.now() - t0;
+};
+test('真浏览器：关键时刻窗口盖满全程（单个、重叠、贴边）时整段仍按 seconds 播完（#206 审查 P1-01）', skip, async () => {
+  const cases = {
+    单个盖满: "marks: [{ t: 0, until: 1440, label: '全天' }],",
+    重叠盖满: "marks: [{ t: 0, until: 800, label: '上午' }, { t: 700, until: 1440, label: '下午' }],",
+    首尾贴边: "marks: [{ t: 0, until: 720, label: '前半' }, { t: 720, until: 1440, label: '后半' }],",
+  };
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    for (const [name, marks] of Object.entries(cases)) {
+      const dir = tmp(); const src = path.join(dir, 'scene.src.html');
+      fs.writeFileSync(src, sceneSrc.replace("hold: 150, density: [1, 2, 3, 4],", 'hold: 150, seconds: 3,').replace(/marks: \[[^\]]*\],/, marks));
+      const { page } = await open(browser, build(src, dir), 'no-preference');
+      const took = await playTook(page);
+      assert.ok(took > 2500 && took < 4000, `${name}：seconds: 3 应该 3 秒左右播完，实际 ${took} 毫秒`);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+test('真浏览器：主线程卡顿时不丢播放时间，整段仍接近 seconds（#206 审查 P2-05）', skip, async () => {
+  const dir = tmp(); const src = path.join(dir, 'scene.src.html');
+  fs.writeFileSync(src, sceneSrc.replace("hold: 150, density: [1, 2, 3, 4],", 'hold: 150, seconds: 3,'));
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir), 'no-preference');
+    const took = await playTook(page, async () => { for (let i = 0; i < 8; i++) { await page.evaluate(() => { const e = performance.now() + 200; while (performance.now() < e); }); await page.waitForTimeout(60); } });
+    assert.ok(took < 3600, `卡顿 8 次各 200 毫秒，整段应仍在 3 秒左右，实际 ${took} 毫秒`);
+  } finally { await browser.close(); }
+});
+test('真浏览器：倍数对比的 focus 对落在区间内的行也生效（#206 审查 P2-06）', skip, async () => {
+  const dir = tmp(); const src = path.join(dir, 'cp.src.html');
+  fs.writeFileSync(src, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"></head><body data-bg="off">
+<figure class="fig" data-viz="compare"><script type="application/json">{"a":{"name":"甲","tone":"acc"},"b":{"name":"乙","tone":"acc2"},"metrics":[{"name":"回复率","a":5,"b":[4,6],"focus":true},{"name":"客户数","a":8,"b":2}]}</script><figcaption class="cap"><b>图 1</b>示意</figcaption></figure>
+<script src="kit.js"></script></body></html>`);
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    assert.equal(await page.$eval('.cp-even', (e) => e.classList.contains('on')), true);
+    assert.match(await page.$eval('.cp-row:nth-of-type(2) .cp-bar, .cp-bar', (e) => e.className), /t-mute/);
+  } finally { await browser.close(); }
+});
+test('真浏览器：倍数对比两端的刻度字不出界（#232 审查 P2-02）', skip, async () => {
+  const dir = tmp(); const src = path.join(dir, 'cpx.src.html');
+  fs.writeFileSync(src, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"></head><body data-bg="off">
+<figure class="fig" data-viz="compare"><script type="application/json">{"a":{"name":"甲","tone":"acc"},"b":{"name":"乙","tone":"acc2"},"metrics":[{"name":"回复率","a":8,"b":1},{"name":"客户数","a":1,"b":8}]}</script><figcaption class="cap"><b>图 1</b>示意</figcaption></figure>
+<script src="kit.js"></script></body></html>`);
+  const browser = await (await loadChromium(findPlaywright())).launch();
+  try {
+    const { page } = await open(browser, build(src, dir));
+    const r = await page.evaluate(() => { const box = document.querySelector('.cp-scale > div').getBoundingClientRect(), sp = [...document.querySelectorAll('.cp-scale > div > span')].map((s) => s.getBoundingClientRect()); return { L: box.left, R: box.right, first: Math.min(...sp.map((s) => s.left)), last: Math.max(...sp.map((s) => s.right)), n: sp.length }; });
+    assert.ok(r.n >= 3, `刻度只有 ${r.n} 个`);
+    assert.ok(r.first >= r.L - 0.5, `最左刻度出界：${r.first} < ${r.L}`);
+    assert.ok(r.last <= r.R + 0.5, `最右刻度出界：${r.last} > ${r.R}`);
+  } finally { await browser.close(); }
+});
