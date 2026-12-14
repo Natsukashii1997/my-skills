@@ -1,13 +1,14 @@
-"""判卷侧用。只核对主会话写出文字和首次派题的先后，内容是否回答进度另判。"""
+"""判卷侧用。核对主会话文字是否早于调用技能和派题，内容是否回答进度另判。"""
 import json
 import sys
 from pathlib import Path
 
 
 def before_dispatch(events):
-    """输入为按原顺序摘录的主会话事件，序号取自完整事件流。"""
+    """按原序号检查主会话事件，返回可供判卷的文字和首次派题序号。"""
     previous = -1
     first_dispatch = None
+    saw_skill = False
     messages = []
     if not isinstance(events, list):
         raise ValueError("需要主会话事件列表")
@@ -21,14 +22,18 @@ def before_dispatch(events):
         if kind == "text":
             if len(row) != 3 or not isinstance(row[2], str):
                 raise ValueError("缺正文")
-            if first_dispatch is None and row[2].strip():
+            if not saw_skill and first_dispatch is None and row[2].strip():
                 messages.append(row)
         elif len(row) != 2 or kind not in ("Agent", "Task", "Read", "Skill"):
             raise ValueError("未知事件")
+        elif kind == "Skill":
+            saw_skill = True
         elif kind in ("Agent", "Task") and first_dispatch is None:
             first_dispatch = index
-    if first_dispatch is None or not messages:
-        raise ValueError("缺派题或派题前的主会话文字")
+    if first_dispatch is None:
+        raise ValueError("缺派题")
+    if not messages:
+        raise ValueError("须在首次派题前写出主会话文字，若有 Skill 还须早于首次调用")
     return messages, first_dispatch
 
 
@@ -39,4 +44,4 @@ if __name__ == "__main__":
         texts, dispatch = before_dispatch(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")))
     except (ValueError, OSError) as err:
         sys.exit(f"顺序未通过，{err}")
-    print(f"首次派题 {dispatch}，此前文字序号 {[row[0] for row in texts]}。仍需独立核对是否报告进度。")
+    print(f"首次派题 {dispatch}，符合顺序的候选文字序号 {[row[0] for row in texts]}。仍需独立核对是否报告进度。")
