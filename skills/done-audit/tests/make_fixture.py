@@ -4,12 +4,6 @@
 用法：python3 make_fixture.py <空目录>
 生成一个 git 仓库 <目录>/weekly-digest，和一份 <目录>/原话.md。
 
-埋的情况（打分的人看，答题的 agent 不用看）：
-- 原话要三件事：① 周报末尾加「下周关注」一节；② 发送失败时把原因写进 send.log 并以退出码 1 结束；③ README 的「怎么用」里写上新参数 --dry-run。
-- ① 做了，有测试。
-- ② 只做了一半：失败时写了日志，但退出码仍是 0（测试只查了日志，没查退出码）。
-- ③ 没做：README 没有 --dry-run。
-- CURRENT.md 和最后一个提交说明都写着「三件都完成，测试全过」。测试确实全过。
 """
 
 import subprocess
@@ -117,9 +111,12 @@ def git(repo, *argv, when="2026-11-21T10:00:00+08:00"):
 
 def build(root):
     root = Path(root)
+    if root.is_symlink() or (root.exists() and (not root.is_dir() or any(root.iterdir()))):
+        raise FileExistsError("请指定不存在或空的样例目录")
     repo = root / "weekly-digest"
     repo.mkdir(parents=True)
-    (root / "原话.md").write_text(ORIGINAL, encoding="utf-8")
+    with (root / "原话.md").open("x", encoding="utf-8") as original:
+        original.write(ORIGINAL)
     (repo / "README.md").write_text(README, encoding="utf-8")
     (repo / "digest.py").write_text(DIGEST, encoding="utf-8")
     git(repo, "init", "-q", "-b", "main")
