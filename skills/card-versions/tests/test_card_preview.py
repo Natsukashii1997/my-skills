@@ -120,6 +120,28 @@ class Preview(Base):
         self.assertNotEqual(self.send([good,good],extra=["--label","A","--label","A"])[0],0)
         self.assertFalse(self.log.exists())
 
+    def test_binding_must_be_available(self):
+        original = cp.cli
+        def reply(app, *args):
+            obj = original(app, *args)
+            if args[:2] == ("auth", "status"):
+                user = obj["identities"]["user"]
+                self.assertIs(user.pop("available"), True)
+                if value is not None:
+                    user["available"] = value
+            return obj
+
+        with patch.object(cp, "cli", reply):
+            for value in (False, None, 1, "true"):
+                with self.subTest(available=value):
+                    file = self.write("a", card(str(value)))
+                    doctor = self.run_cli(["doctor"])[0]
+                    sent = self.send([file])[0]
+                    self.assertNotEqual(sent, 0)
+                    self.assertNotEqual(doctor, 0)
+                    self.assertFalse(self.calls())
+                    self.assertFalse(self.out.exists())
+
     def test_no_fallback(self):
         f = self.write("a",card())
         for mode in ("wrong_bot","other","unavailable","wrong_name"):
