@@ -56,10 +56,6 @@ class FixtureCase(unittest.TestCase):
         self.assertIn("退出码 1", (self.tmp / "原话.md").read_text(encoding="utf-8"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class EmptyOnly(unittest.TestCase):
     def test_preserve_existing_original(self):
         with tempfile.TemporaryDirectory() as t:
@@ -70,3 +66,7 @@ class EmptyOnly(unittest.TestCase):
                 make_fixture.build(root)
             self.assertEqual(original.read_text(), "保留原件")
             self.assertEqual(list(root.iterdir()), [original])
+
+
+if __name__ == "__main__":
+    unittest.main()
