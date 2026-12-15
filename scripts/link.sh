@@ -30,6 +30,12 @@ while IFS="$tab" read -r name dir; do
   if [ -e "$dst" ] && [ ! -L "$dst" ]; then
     echo "跳过 $dst：是真实目录，先挪走再链接" >&2; status=1; continue
   fi
+  if [ "$name" = report-page ]; then
+    case "$dir" in
+      "$HOME/.hermes/"*) [ -d "$dir" ] || { echo "未安装此 Hermes 配置档，跳过 $dir" >&2; continue; } ;;
+    esac
+    src=$(node "$repo/scripts/report-page-source.mjs" "$dst") || exit 1
+  fi
   mkdir -p "$dir"
   ln -sfn "$src" "$dst"
   echo "$dst -> $src"

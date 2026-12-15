@@ -75,6 +75,8 @@ metadata:
 3. 开 PR，合进 main（见 [AGENTS.md](AGENTS.md) 末尾）。
 4. 主目录 `git pull --ff-only`，再在主目录跑 `sh scripts/link.sh`。`link.sh` 在 worktree 里会拒绝运行：在那里建的链接会随 worktree 删除一起断掉。
 
+**report-page 安装验收**。用现有 Node.js 18+ 在主目录运行上面的脚本。六个入口直接链接同一源，`~/.codex/skills` 保留旧入口兼容。Hermes 可改写技能，因此默认和 agumon 配置档分别链接到 `dist/report-page/<配置档>/<内容摘要>/report-page`，均为从唯一源生成的本地副本。缺少相应技能目录会跳过该配置档。每次主目录快进后重跑链接脚本，核实两个配置档的副本互不相同、内容与源一致、各自启用列表中仅有一个 report-page。若发现异源链接或副本有本地改动，保留现场并报错。原副本不自动清理。隔离只约束按技能路径写入的影响范围，不限制用户在系统中的文件权限。
+
 改名或删掉 skill 后，`link.sh` 会提示工具目录里留下的断链，确认不用了手动 `rm` 掉。
 
 ## 换电脑或链接坏了

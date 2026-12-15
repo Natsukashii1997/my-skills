@@ -24,3 +24,7 @@ metadata:
 4. 要 HTML 才读[成稿](references/stage4-writing-and-viz.md)，完成论证再读[组装与验收](references/stage4-dual-narrative-ui.md)。不得用案例补数据或定章节。研究、图文、页面分别验收，说明未验证项，单项通过不代表全篇通过。
 
 所有路径区分实证、转述、推断、方案、模拟。没有依据就说明未知。输入先最小化，输出复查全文、引语、编号、隐藏数据、注释、链接、截图，去除身份与可回溯组合。原始材料及可逆映射不随报告分发。
+
+## 遗留兼容说明
+
+仅重建已引用 kit.css 和 kit.js 的旧长页时，在本地依次运行 `node scripts/lint.mjs 旧稿`、`node scripts/build.mjs 旧稿 新路径`、`node scripts/lint.mjs 新路径 --final`。保留源文件，目标已存在就停止，另选新路径。替换已有文件或发布须先取得明确授权，重建不自行发布、不覆盖已发布的 Artifact。

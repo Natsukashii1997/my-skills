@@ -14,5 +14,10 @@ let html = readFileSync(src, 'utf8'), n = 0;
 html = html.replace(/<link rel="stylesheet" href="[^"]*kit\.css">/, () => { n++; return `<style>\n${readFileSync(join(kit, 'kit.css'), 'utf8')}\n</style>`; });
 html = html.replace(/<script src="[^"]*kit\.js"><\/script>/, () => { n++; return `<script>\n${readFileSync(join(kit, 'kit.js'), 'utf8').replace(/<\/script/gi, '<\\/script')}\n</script>`; });
 if (n !== 2) { console.error(`没找到组件库引用（kit.css 和 kit.js 都要有），只换了 ${n} 处`); process.exit(1); }
-writeFileSync(out, html);
+try { writeFileSync(out, html, { flag: 'wx' }); }
+catch (err) {
+  if (err.code !== 'EEXIST') throw err;
+  console.error('目标已存在，请指定新路径。原文件未改动。');
+  process.exit(1);
+}
 console.log(`已生成 ${out}（${(html.length / 1024).toFixed(0)} KB）`);
