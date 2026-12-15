@@ -54,3 +54,9 @@ report-page	~/.claude/skills
 report-page	~/.agents/skills
 blast-radius	~/.claude/skills
 blast-radius	~/.agents/skills
+report-page	~/.codex/skills
+report-page	~/.hermes/skills
+report-page	~/.hermes/profiles/agumon/skills
+report-page	~/.gemini/config/skills
+report-page	~/.cursor/skills
+report-page	~/.config/opencode/skills

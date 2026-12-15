@@ -16,7 +16,7 @@
 | [thinking-model-capture](skills/thinking-model-capture/SKILL.md) | `~/.codex/skills` | 沉淀思维模型候选 |
 | [skill-governance-audit](skills/skill-governance-audit/SKILL.md) | `~/.codex/skills` | Skill 启用前的治理审计 |
 | [excel-aura](skills/excel-aura/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「Excel-Aura」表格配色与版式标准：按表型给写法，10 套标准配色 +「底线 + 默认值」版式规则，带写入前预览和表格审查；新建、美化已有表都能用，飞书 / Excel 通用 |
-| [ui-styles](skills/ui-styles/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「UI 风格库」：单文件 HTML 报告与专题页统一主力引擎（已收口整合 `report-page`）；第一性原理三层解耦（动态结构 + 关键内容主动可视化 + 7 套精选视觉语法 + `audit.mjs` 全自动 WCAG/溢出/SVG 硬质检）；默认 `dual-narrative` 双主题叙事，另有细线、荧光笔、精密暗色、瑞士网格、便当卡片、数据表格 |
+| [ui-styles](skills/ui-styles/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「UI 风格库」：通用单文件 HTML 与专题页的风格和呈现引擎；第一性原理三层解耦（动态结构 + 关键内容主动可视化 + 7 套精选视觉语法 + `audit.mjs` 全自动 WCAG/溢出/SVG 硬质检）；默认 `dual-narrative` 双主题叙事，另有细线、荧光笔、精密暗色、瑞士网格、便当卡片、数据表格 |
 | [session-retro](skills/session-retro/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「会话复盘」：读本机 Claude Code、Codex 会话记录，筛出纠正、连续失败、被拒绝的调用和明确决定，整理成规则 / 坑 / 决定三类提案；只出提案，不写规则文件和知识库 |
 | [automation-checkup](skills/automation-checkup/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「自动化体检」：只读检查本机自建的定时任务和常驻服务（launchd、hermes 定时任务、crontab），出一页报告，分「需要处理 / 注意 / 正常」三档，写清原因和怎么办，并和上次对比；体检本身不动任何任务，点名「处理 N」才动手 |
 | [worktree-sweep](skills/worktree-sweep/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「worktree 清理」：扫描各项目堆积的 git worktree，按合并状态、未提交/未推送内容、闲置时长等分成「可安全删除 / 需要看一眼 / 保留」三档并算可回收空间；默认只列清单，确认后才删「可安全删除」档，从不碰远端 |
@@ -39,7 +39,7 @@
 | [maintain-verification-skill](skills/maintain-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「验收工具体检」：项目改过后核对验收技能和功能清单：按功能读源码、每个功能真跑，结论只有干净 / 有修正 / 卡住，最多一个修正合并请求，不改产品代码；只手动调用。改编自 poteto pstack（MIT） |
 | [correct](skills/correct/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「根除重犯」：找出 agent 在一个仓库里反复犯的错，按架构 → 类型和检查 → 测试 → 文档从高到低选能根除的一层，新检查在真实旧错误上跑红一次，维护「规则 → 由谁强制」对照表；改规则文件先问；只手动调用。改编自 poteto pstack（MIT） |
 | [blast-radius](skills/blast-radius/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「改动波及」：合并前找出一个改动在 diff 之外会弄坏什么，找到它安全所依赖的那条事实并跑真代码证明，写明证据停在哪一级；只读评估，证明只在隔离环境里跑；只手动调用。改编自 poteto pstack（MIT） |
-| [report-page](skills/report-page/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「报告长页（薄路由 → `ui-styles`）」：核心能力已完整收口合并至 `ui-styles` v4.0.0（默认 `dual-narrative` + `references/` + `audit.mjs`），本条目仅作薄路由转发与历史组件脚本兼容 |
+| [report-page](skills/report-page/SKILL.md) | Claude Code、Codex、Hermes、Antigravity、Cursor、OpenCode | 经营决策研究。给出一项待定的业务选择，用访谈和真实数据检验归因，比较方案的代价、反证和改判条件，按需交付离线双主题报告。也支持单独访谈设计、取数分析、定稿制页和旧版构建。 |
 
 链接关系以 [links.tsv](links.tsv) 为准。
 
