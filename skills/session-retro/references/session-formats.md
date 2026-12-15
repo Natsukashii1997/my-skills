@@ -5,7 +5,7 @@
 **来源**
 
 - 【实测】云端开发时，Claude Code 2.1.318 在本容器里生成的会话记录。只看了字段结构，没有读真实用户数据。
-- 【本仓库】`skills/codex-usage-retrospective/scripts/period_index.py`，用户自己在用的 Codex 索引脚本。
+- 【本仓库】曾参考[退役前的 Codex 索引脚本](https://github.com/Natsukashii1997/my-skills/blob/896c05bd57fd855d085a358c102d0491f34ed511/skills/codex-usage-retrospective/scripts/period_index.py)核对记录格式。当前扫描无需该脚本。
 - 【agentsesh】github.com/ateeples/agentsesh 的 `sesh/parsers/claude_code.py` 与 `openai_codex.py`。
 - 【sheal】github.com/liwala/sheal 的 `src/sessions/raw-registry.ts`。
 
