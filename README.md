@@ -39,7 +39,7 @@
 | [maintain-verification-skill](skills/maintain-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「验收工具体检」：项目改过后核对验收技能和功能清单：按功能读源码、每个功能真跑，结论只有干净 / 有修正 / 卡住，最多一个修正合并请求，不改产品代码；只手动调用。改编自 poteto pstack（MIT） |
 | [correct](skills/correct/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「根除重犯」：找出 agent 在一个仓库里反复犯的错，按架构 → 类型和检查 → 测试 → 文档从高到低选能根除的一层，新检查在真实旧错误上跑红一次，维护「规则 → 由谁强制」对照表；改规则文件先问；只手动调用。改编自 poteto pstack（MIT） |
 | [blast-radius](skills/blast-radius/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「改动波及」：合并前找出一个改动在 diff 之外会弄坏什么，找到它安全所依赖的那条事实并跑真代码证明，写明证据停在哪一级；只读评估，证明只在隔离环境里跑；只手动调用。改编自 poteto pstack（MIT） |
-| [report-page](skills/report-page/SKILL.md) | Claude Code、Codex、Hermes、Antigravity、Cursor、OpenCode | 经营决策研究。给出一项待定的业务选择，用访谈和真实数据检验归因，比较方案的代价、反证和改判条件，按需交付离线双主题报告。也支持单独访谈设计、取数分析、定稿制页和旧版构建。 |
+| [report-page](skills/report-page/SKILL.md) | Claude Code、Codex、Hermes、Antigravity、Cursor、OpenCode | 面向复杂议题的深度研究与交互式报告构建。给出问题和相关材料，拆解问题、核验证据、推演并论证建议，按需交付可追溯的离线双主题报告。也支持单独访谈设计、取数分析、定稿制页和旧版构建。 |
 
 链接关系以 [links.tsv](links.tsv) 为准。
 
