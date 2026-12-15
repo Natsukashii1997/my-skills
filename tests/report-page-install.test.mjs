@@ -13,7 +13,7 @@ const text = path => fs.readFileSync(path, 'utf8');
 
 test('E4 旧长页只生成新本地副本，原件、已有输出和发布文件不动', () => {
   const dir = scratch(), src = join(dir, '旧稿.src.html'), out = join(dir, '新稿.html');
-  const before = text(join(skill, 'assets/starter.src.html'));
+  const before = '<!-- 可视化方案：展示旧图形、导航和画板以验证组件兼容性 -->' + text(join(skill, 'assets/gallery.src.html'));
   fs.writeFileSync(src, before);
   const cli = (name,...args) => spawnSync(process.execPath,[join(skill,'scripts',name+'.mjs'),...args],{encoding:'utf8'});
   assert.equal(cli('build', src, out).status, 0);
