@@ -1,7 +1,8 @@
 ---
 name: worktree-sweep
-description: 「worktree 清理」：扫描常浩各项目里堆积的 git worktree（Claude Code 的 .claude/worktrees、Codex 和手动建的），逐个判断分支是否已合并（含 squash / 变基合并）、远端分支和 PR 状态、有没有未提交或未推送的内容、多久没动、是否被锁定、目录是否已丢失、有没有程序正在用，分成「可安全删除 / 需要看一眼 / 保留」三档并算出可回收空间。默认只列清单；用户确认后才删，而且只删「可安全删除」档，从不碰远端。用户说「清一下 worktree」「worktree 太多了」「看看哪些 worktree 能删」「磁盘被 worktree 占满了」时使用。
+description: "默认只读盘点常浩项目的 Git worktree、保留理由和可回收空间。常浩确认后才删「可安全删除」项，从不碰远端。普通磁盘问题不触发。"
 metadata:
+  version: "1.0.0"
   governance:
     network: optional
     external-writes: optional

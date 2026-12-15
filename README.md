@@ -16,11 +16,12 @@
 | [thinking-model-capture](skills/thinking-model-capture/SKILL.md) | `~/.codex/skills` | 沉淀思维模型候选 |
 | [skill-governance-audit](skills/skill-governance-audit/SKILL.md) | `~/.codex/skills` | Skill 启用前的治理审计 |
 | [excel-aura](skills/excel-aura/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「Excel-Aura」表格配色与版式标准：按表型给写法，10 套标准配色 +「底线 + 默认值」版式规则，带写入前预览和表格审查；新建、美化已有表都能用，飞书 / Excel 通用 |
-| [ui-styles](skills/ui-styles/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「UI 风格库」：做任何给人看的网页或界面时优先用；12 种定稿风格（细线默认，另有终端、柔光、精密暗色、文档站、瑞士网格、便当卡片、数据表格、玻璃拟态、Material 层级、色块拼接、大字动效），每种一份 STYLE.md 加单文件参考页面；共用底线、动效只演示真实业务过程、自带截图自检脚本（原 hairline-page） |
+| [ui-styles](skills/ui-styles/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「UI 风格库」：单文件 HTML 报告与专题页统一主力引擎（已收口整合 `report-page`）；第一性原理三层解耦（动态结构 + 关键内容主动可视化 + 7 套精选视觉语法 + `audit.mjs` 全自动 WCAG/溢出/SVG 硬质检）；默认 `dual-narrative` 双主题叙事，另有细线、荧光笔、精密暗色、瑞士网格、便当卡片、数据表格 |
 | [session-retro](skills/session-retro/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「会话复盘」：读本机 Claude Code、Codex 会话记录，筛出纠正、连续失败、被拒绝的调用和明确决定，整理成规则 / 坑 / 决定三类提案；只出提案，不写规则文件和知识库 |
 | [automation-checkup](skills/automation-checkup/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「自动化体检」：只读检查本机自建的定时任务和常驻服务（launchd、hermes 定时任务、crontab），出一页报告，分「需要处理 / 注意 / 正常」三档，写清原因和怎么办，并和上次对比；体检本身不动任何任务，点名「处理 N」才动手 |
 | [worktree-sweep](skills/worktree-sweep/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「worktree 清理」：扫描各项目堆积的 git worktree，按合并状态、未提交/未推送内容、闲置时长等分成「可安全删除 / 需要看一眼 / 保留」三档并算可回收空间；默认只列清单，确认后才删「可安全删除」档，从不碰远端 |
-| [skill-evolution](skills/skill-evolution/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「skill 进化」：每周复盘一个时间窗口里 Claude Code、Codex 的全部会话，找出反复出现、步骤多、容易出错的流程，判断该不该做成 skill；再看现有 skill 用下来的反馈（用了还被纠正、该触发没触发等）提怎么改。只出提案，不建 skill、不改 skill；解析和脱敏复用 session-retro |
+| [skill-evolution](skills/skill-evolution/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 每周核对 Claude Code 和 Codex 的技能使用与旧提案进度。待答时暂停新增，每次最多一项。只出提案，另获授权的实施单独核对。复用 session-retro 解析器 |
+| [done-audit](skills/done-audit/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 大任务收尾时，独立对照原话和证据查漏，分清必补项与额外建议。 |
 | [thinking-review](skills/thinking-review/SKILL.md) | `~/.claude/skills` | 「思维评审」：Claude 在任务的关键节点（接手别人的方案、方案成形要动工、前提被证伪、反复返工）判断当前问题是 A 思维评审、B 工程审查、A+B 还是 C 直接执行；A 类按准入判断决定要不要经驿窗交 ChatGPT High，按「全景 → 深化 → 收敛」递进，想清楚就按四种退出交回执行；只对接驿窗现有接力协议，不改驿窗 |
 | [vault-backup](skills/vault-backup/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「知识库备份」：给 Obsidian 知识库和只在本机的 Git 项目做加密、增量、可异地的备份（restic），检查完整性、演练恢复 |
 | [monthly-user-strategy](skills/monthly-user-strategy/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「月度用户策略」generate 模式：替常浩生成牛马之家某个月的月度用户策略，经 workdesk 工具取事实底稿、按 SCOUT 阶段 01–05 研判、组装 schema 2.1 文档并自检，提交为待确认 submission，常浩在工作台页面确认；缺背景卡按规则降级，提交结果不明不自动重试；Claude、Codex 通用 |
@@ -29,6 +30,7 @@
 | [session-cleanup](skills/session-cleanup/SKILL.md) | `~/.claude/skills` | 「清会话腾内存」：内存不够时按会话状态给 Claude 桌面应用的会话分档，只归档定时任务跑完的空会话和停在〔已结束〕且闲置的会话，停在「等你」、后台在跑、PR 还开着、worktree 有没保存内容的一律不动；归档前后各测一次内存；只归档不删除，只在 Claude 桌面应用里用 |
 | [ui-preflight](skills/ui-preflight/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「界面交付前自查」：任何产品界面交付前跑一遍；脚本在 1280、1440 查横向溢出、同列对齐、截断与折行、0 高容器、正文挤成窄栏、默认字体漏出、字符当图标、文字对比度，出通过 / 不通过表、样式清单和标注截图，项目有基线截图时一起调 `ui-baseline.mjs compare`；再按清单看真实与极端数据、正式运行引擎（Safari / WKWebView）、同一写法的其他出现处、相邻状态和多余的次要标签与说明文字；只做电脑版 |
 | [business-notice](skills/business-notice/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「业务通知」：写飞书群通知、领导汇报、进展同步、反馈汇总、卡片；先读业务目录 `samples/` 里常浩确认过的同类样例学结构和调性，按他原话里的写法要求自查，私发他预览，他明确说发才对外发，定稿后存成新样例；需求反馈日报和周三进度卡片转交亚古兽脚本 |
+| [card-versions](skills/card-versions/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 飞书卡片多版预览，只给本人私发、逐张回读，选定后只改一版。 |
 | [three-versions](skills/three-versions/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「三版预览」：常浩提一版页面、功能或局部设计时，出 3 版思路不同的方案，做进同一个页面一键切换，用 Artifact 发布、只给一个链接；产品界面按电脑版 1440×900 画在画板里整体缩放，外壳手机能读；发布前自动跑 `check.mjs`（借 ui-preflight 查 1280 / 1440、借 ui-styles 查外壳 390）；选定后登记 DECIDED |
 | [idle-quota](skills/idle-quota/SKILL.md) | `~/.claude/skills` | 「闲置额度」：Codex 或 Antigravity 的额度快到重置还没用完时，Claude 读额度（`quota.mjs`，到保留线就停）、按固定菜单在各项目里找现成的活（Codex 8 类：欠着的独立审查、规格写全的 issue、补测试、说明和现状对账等；Antigravity 6 类：独立方案、联网调研、长材料、文字过一遍等）、写简报派单、交回后逐单核实，汇成「能直接用的 / 要你看一眼的 / 丢掉的」一张清单；只做到报告和 PR，受限内容不发外部模型 |
 | [in-your-own-words](skills/in-your-own-words/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「用你的话说一遍」：动手前停下，用白话复述常浩要的结果和问题、答全局规则第 13 节三问、写出怎样算做到，等他回「对，开始」再动手；只手动调用。改编自 poteto pstack（MIT） |
@@ -36,6 +38,8 @@
 | [create-verification-skill](skills/create-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「造验收工具」：给项目生成专属验收技能 verify-<应用名> 和功能清单，像真实用户一样启动、操作、留证据，生成后自己真跑一遍；只手动调用。改编自 poteto pstack（MIT） |
 | [maintain-verification-skill](skills/maintain-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「验收工具体检」：项目改过后核对验收技能和功能清单：按功能读源码、每个功能真跑，结论只有干净 / 有修正 / 卡住，最多一个修正合并请求，不改产品代码；只手动调用。改编自 poteto pstack（MIT） |
 | [correct](skills/correct/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「根除重犯」：找出 agent 在一个仓库里反复犯的错，按架构 → 类型和检查 → 测试 → 文档从高到低选能根除的一层，新检查在真实旧错误上跑红一次，维护「规则 → 由谁强制」对照表；改规则文件先问；只手动调用。改编自 poteto pstack（MIT） |
+| [blast-radius](skills/blast-radius/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「改动波及」：合并前找出一个改动在 diff 之外会弄坏什么，找到它安全所依赖的那条事实并跑真代码证明，写明证据停在哪一级；只读评估，证明只在隔离环境里跑；只手动调用。改编自 poteto pstack（MIT） |
+| [report-page](skills/report-page/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「报告长页（薄路由 → `ui-styles`）」：核心能力已完整收口合并至 `ui-styles` v4.0.0（默认 `dual-narrative` + `references/` + `audit.mjs`），本条目仅作薄路由转发与历史组件脚本兼容 |
 
 链接关系以 [links.tsv](links.tsv) 为准。
 

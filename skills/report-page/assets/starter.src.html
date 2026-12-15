@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>【待填：报告标题】</title>
+<meta name="claude:search" content="【待填：两到四句，说这份报告是什么、读者在里面做什么、页面长什么样】">
+<!-- 可视化方案（写页面前先填；检查脚本会找这一段）
+| 节 | 回答读者的哪个问题 | 图的种类（场景 / 数据 / 结构） | 用什么画（组件名，或现画） | 为什么不用别的 |
+|---|---|---|---|---|
+| 【待填】 |  |  |  |  |
+场景图另写：谁、在哪、用什么、在做什么、关键的一步；静态 SVG 还是交互，为什么。
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css">
+</head>
+<body>
+<!-- 空骨架：只有首屏、一节、待确认项和收尾条。章节按论证蓝图加，名字、顺序、数量都由本次任务定；组件写法查 gallery.src.html 和 references/components.md -->
+<header class="top">
+ <div class="in">
+  <span class="brand">【待填：报告名】<span>【待填：版本或日期】</span></span>
+  <nav class="nav" aria-label="章节"><a href="#s-1">【待填】</a><a href="#s-open">待确认项</a></nav>
+ </div>
+</header>
+
+<main>
+<header class="hero">
+ <div class="wrap">
+  <h1>【待填：一句带判断的论点，不是题目】</h1>
+  <p class="lede">【待填：用一句人话讲最关键的发现】</p>
+  <div class="evid">
+   <figure class="fig">
+    <p>【待填：一样证据：一张数据图或一张场景图】</p>
+    <figcaption class="cap"><b>图 1</b>【待填：这张图说明了什么】</figcaption>
+   </figure>
+   <ul class="figs">
+    <li><b>【待填】</b><span>【待填：关键数字说的是什么】</span></li>
+   </ul>
+  </div>
+  <dl class="meta">
+   <div><dt>数据</dt><dd>【待填】</dd></div>
+   <div><dt>访谈</dt><dd>【待填】</dd></div>
+   <div><dt>口径</dt><dd>【待填：时间窗、时区】</dd></div>
+   <div><dt>稿件</dt><dd>【待填】</dd></div>
+  </dl>
+ </div>
+</header>
+
+<section class="sec" id="s-1">
+ <div class="wrap">
+  <div class="sh"><h2 data-n="01">【待填：这一节的结论句】</h2></div>
+  <div class="bd">
+   <p class="lead">【待填：先摆证据（原话或数字），再下判断；一两句】</p>
+   <figure class="fig">
+    <p>【待填：这一节的图】</p>
+    <figcaption class="cap"><b>图 2</b>【待填：这张图说明了什么】</figcaption>
+   </figure>
+  </div>
+ </div>
+</section>
+
+<section class="sec" id="s-open">
+ <div class="wrap">
+  <div class="sh"><h2 data-n="02">【待填：开工前要拍板的几件事】</h2></div>
+  <div class="bd">
+   <ol class="chk">
+    <li><span class="bx"></span><div><b>【待填】</b><p>【待填：不补会少什么】</p></div><span class="pp p1">P1</span></li>
+   </ol>
+  </div>
+ </div>
+</section>
+</main>
+
+<footer class="nextbar">
+ <div class="wrap">
+  <span class="lb">下一步</span>
+  <p>【待填：下一步只写一件事】</p>
+  <small>【待填】</small>
+ </div>
+</footer>
+<script src="kit.js"></script>
+</body>
+</html>

@@ -20,6 +20,8 @@ automation-checkup	~/.claude/skills
 automation-checkup	~/.agents/skills
 worktree-sweep	~/.claude/skills
 worktree-sweep	~/.agents/skills
+done-audit	~/.claude/skills
+done-audit	~/.agents/skills
 thinking-review	~/.claude/skills
 monthly-user-strategy	~/.claude/skills
 monthly-user-strategy	~/.agents/skills
@@ -30,6 +32,8 @@ ui-preflight	~/.claude/skills
 ui-preflight	~/.agents/skills
 business-notice	~/.claude/skills
 business-notice	~/.agents/skills
+card-versions	~/.claude/skills
+card-versions	~/.agents/skills
 three-versions	~/.claude/skills
 three-versions	~/.agents/skills
 skill-evolution	~/.claude/skills
@@ -46,3 +50,7 @@ maintain-verification-skill	~/.claude/skills
 maintain-verification-skill	~/.agents/skills
 correct	~/.claude/skills
 correct	~/.agents/skills
+report-page	~/.claude/skills
+report-page	~/.agents/skills
+blast-radius	~/.claude/skills
+blast-radius	~/.agents/skills

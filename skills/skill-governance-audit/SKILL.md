@@ -1,8 +1,8 @@
 ---
 name: skill-governance-audit
-description: Audit a local Codex Skill package before activation or scan installed custom Skill roots for deterministic naming, trigger, invocation-policy, protected-role, dependency, and static capability-risk signals. Use when installing, updating, enabling, or reviewing Skills; it reports findings but does not install, rewrite, disable, or delete them.
+description: "Read-only checks of Codex Skill packages or installed roots for naming, triggers, invocation policy, protected roles, dependencies and capability risks. Use for admission or compliance reviews. Never install, rewrite, disable or delete."
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
   governance:
     network: none
     external-writes: none
