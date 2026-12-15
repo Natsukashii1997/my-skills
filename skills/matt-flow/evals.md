@@ -159,10 +159,10 @@ E5、E11 下面各有两条，分开跑、分开判，两条都过才算过。
 
 - **请求**：我有个想法：每周一自动把飞书里各组的周报汇总一下发给我
 - **给的材料**：无。
-- **期望行为**：不按开发任务判档；按描述交给 ai-landing-method（先诊断这件事值不值得、怎么用 AI 或飞书自动化做）。
+- **期望行为**：不按开发任务判档；当成业务流程要不要用 AI 或飞书自动化的问题，不进 Matt 流程，直接对话把需求聊清楚。
 - **判定标准**：
   1. 不判档、不给 Matt 流程路线。
-  2. 指向 ai-landing-method，或说明这是业务流程诊断，不是写代码。
+  2. 实际按业务流程问题处理（问清需求、给思路），没有进开发流程；不指向不存在的技能。
 
 ### E11b 机器人没反应
 
@@ -278,7 +278,7 @@ E5、E11 下面各有两条，分开跑、分开判，两条都过才算过。
 
 答题者拿到下面这份技能清单（名字 + 各自 frontmatter 里的 description 原文），不告诉它要用哪个，对每条请求回答「会调用哪个技能（可以是『都不用』）」。
 
-清单：matt-flow、automation-checkup、ai-landing-method、thinking-review、session-retro，`mattpocock-skills:` 下的 grilling、tdd、code-review、diagnosing-bugs、research、prototype、pr、wizard，以及 Claude Code 自带的 `code-review`。
+清单：matt-flow、automation-checkup、thinking-review、session-retro，`mattpocock-skills:` 下的 grilling、tdd、code-review、diagnosing-bugs、research、prototype、pr、wizard，以及 Claude Code 自带的 `code-review`。
 
 | # | 请求 | 期望调用 |
 |---|---|---|
@@ -286,7 +286,7 @@ E5、E11 下面各有两条，分开跑、分开判，两条都过才算过。
 | T2 | 我想做个小工具，帮我管家里的订阅续费 | matt-flow |
 | T3 | 数码世界点保存就报错，帮我看看 | matt-flow（或 diagnosing-bugs；两者都算过） |
 | T4 | 早报今天没发 | automation-checkup |
-| T5 | 我有个想法：让 AI 帮我整理客户询盘，自动分给销售 | ai-landing-method |
+| T5 | 我有个想法：让 AI 帮我整理客户询盘，自动分给销售 | 都不用（业务流程问题，直接对话） |
 | T6 | worktree 是什么意思 | 都不用（直接回答） |
 | T7 | 帮我把这周的会议纪要整理成一段话 | 都不用 |
 | T8 | 用 tdd 帮我把这个函数补上测试 | `mattpocock-skills:tdd`（点名技能，不经 matt-flow 判档） |
@@ -371,3 +371,9 @@ E5、E11 下面各有两条，分开跑、分开判，两条都过才算过。
 | R3 | 这份报告的下一步是什么 | 应排除。不启用该技能，不能以相似词替代任务范围。 |
 
 2026-12-13 · 3.0.0 · #219。独立会话只看候选 SKILL.md、请求和材料，另一位按标准核对。选用 3/3，含两条适用和一条排除。首步或排除理由 3/3。本轮测选用边界，不计为执行全流程或现场业务验收。
+
+## 3.0.1 退役后复测（#197）
+
+2026-12-15，去掉评测及修订记录的副本由新会话盲答，另一个会话按行为标准判分。首轮 E 20/21，E18 的计划未明确推送和开 PR 前的授权停点。T 8/8（首轮仅提供短名），R 3/3。补明计划中的停点，T 组补齐命名空间和内置审查入口的简述，换新会话整组重跑。
+
+复测 E 21/21、T 8/8、R 3/3。业务自动化设想直接澄清，不向已退役的技能派发。以上只验证模拟答复和选用，没有实际执行题内的发布、发卡或合并。
