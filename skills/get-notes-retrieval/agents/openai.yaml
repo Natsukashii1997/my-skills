@@ -1,4 +1,6 @@
 interface:
   display_name: "GET 笔记检索"
-  short_description: "检索 GET 全量笔记与会议完整转写，为带教回答补充一手上下文"
-  default_prompt: "Use $get-notes-retrieval to find relevant GET meeting notes and full transcripts for this question."
+  short_description: "点名后只读检索 GET 会议原话、转写与决策依据，使用前核验身份"
+  default_prompt: "请用 $get-notes-retrieval 从 GET 笔记核对这次会议的原话和决策依据。"
+policy:
+  allow_implicit_invocation: false

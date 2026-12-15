@@ -9,7 +9,7 @@
 | skill | 链接到 | 说明 |
 |---|---|---|
 | [project-starter](skills/project-starter/SKILL.md) | `~/.agents/skills`（`~/.claude/skills` 再链到它） | 「项目起步」：给新项目铺 Claude/Codex 协作骨架 |
-| [get-notes-retrieval](skills/get-notes-retrieval/SKILL.md) | `~/.agents/skills` | 检索常浩的 GET 笔记 |
+| [get-notes-retrieval](skills/get-notes-retrieval/SKILL.md) | `~/.agents/skills` | 点名后只读检索 GET 笔记和会议转写 |
 | [business-project-router](skills/business-project-router/SKILL.md) | `~/.codex/skills` | 业务项目级思考与推进的总入口 |
 | [lark-doc-refine](skills/lark-doc-refine/SKILL.md) | `~/.codex/skills`、`~/.claude/skills` | 精修已有飞书文档 |
 | [thinking-model-capture](skills/thinking-model-capture/SKILL.md) | `~/.codex/skills` | 沉淀思维模型候选 |
