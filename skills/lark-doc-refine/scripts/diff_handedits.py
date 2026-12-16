@@ -84,14 +84,19 @@ def board_tokens(root):
 
 
 def board_nodes(path):
-    """画板 raw 快照 → 可比较的节点行（去掉节点 id，坐标取整）。"""
+    """画板 raw 快照 → 可比较的节点行。
+
+    节点的全部字段都参与比较，包括 id 和 z_index（图层顺序）；只把坐标取整。
+    排序只是为了抵消服务端返回顺序的随机性（2026-12-16 实测同一画板两次查询节点顺序不同，
+    保留 id、z_index 后排序结果完全一致），图层顺序由 z_index 表达，不会被排序抹掉。
+    """
     d = json.loads(Path(path).read_text(encoding="utf-8"))
     nodes = d.get("data", {}).get("nodes", d.get("nodes"))
     if not isinstance(nodes, list):
         raise ValueError("%s 里没有 data.nodes" % path)
     rows = []
     for n in nodes:
-        m = {k: v for k, v in n.items() if k not in ("id", "z_index")}
+        m = dict(n)
         for k in ("x", "y", "width", "height"):
             if isinstance(m.get(k), (int, float)):
                 m[k] = round(m[k])

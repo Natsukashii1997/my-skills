@@ -1,21 +1,29 @@
 #!/usr/bin/env python3
 """原地整篇 overwrite 前的放行关卡。不过就不许 overwrite，改用局部块操作。
 
-    python3 overwrite_guard.py backup-revN.full.json new.xml \
-        --handedits-exit 0 [--drop-board TOKEN ...]
+    python3 overwrite_guard.py backup.full.json new.xml \
+        --handedits-exit 0 \
+        --comments comments-p1.json [--comments comments-p2.json ...] \
+        [--drop-board TOKEN ...]
+
+评论清单用 `lark-cli drive +list-comments --as user --url DOC_URL --solved-status all
+--page-size 100 [--page-token …]` 逐页保存，直到 has_more=false；默认只列未解决评论，
+fetch 的 reference_map 也不含已解决评论（2026-12-16 实测：某文档 reference_map 2 条、
+--solved-status all 列出 7 条），所以两样都要。
 
 overwrite 会清空并重建全文（lark-doc 说明；2026-12-16 实测画板 token 换新）。下面任何一条
 成立都拦下：
 
-1. 当前文档的 reference_map 不为空（评论锚点等），重建后会丢；
-2. 当前文档有图片、视频、附件、嵌入表格或多维表格、同步块、提及等资源块，或有本脚本不认识的块，
-   overwrite 能否原样保留未验证；
-3. 当前文档有画板，而 diff_handedits.py（带 --boards-before/--boards-after）没有以退出码 0
-   确认画板内容自上次写入后没被改过（--handedits-exit 传它的退出码）；
+1. diff_handedits.py 不是以退出码 0 结束（1=有手改，2=读取失败，3=画板没比较，其他=异常）；
+2. 当前文档有评论（任何解决状态），或有 comment-refs 锚点，或 reference_map 不为空；
+3. 当前文档有图片、视频、附件、嵌入表格或多维表格、同步块、提及等资源块，或有本脚本不认识的块；
 4. 当前文档的画板，新稿既没有对应数量的 SVG 重画，也没有用 --drop-board 声明删掉；
-5. 新稿里有画板没给 SVG 源（只能是 type="svg" 且带 path）。
+5. 新稿里有画板不是带 path 的 SVG。
 
-退出码：0 可以 overwrite；1 拦下；2 输入读不了。放行只说明这些机械条件满足，不代替保真核对。
+输入不完整一律按读不了处理（退出码 2，不放行）：当前文档不是完整全文（<fragment>、
+截断或失败标记）、评论清单缺页（最后一页 has_more 仍为 true）、评论文件不是 list-comments 的输出。
+
+退出码：0 可以 overwrite；1 拦下；2 输入读不了或不完整。放行只说明这些机械条件满足，不代替保真核对。
 """
 
 import argparse
@@ -32,15 +40,55 @@ PLAIN = {
     "table", "colgroup", "col", "thead", "tbody", "tr", "th", "td", "grid", "column", "checkbox",
     "sub", "sup", "whiteboard",
 }
+BAD_FLAGS = {"truncated", "istruncated", "partial", "ispartial", "incomplete", "isfragment"}
+
+
+class Incomplete(ValueError):
+    pass
+
+
+def flag_scan(value):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k.lower().replace("_", "").replace("-", "") in BAD_FLAGS and v not in (None, False, "", [], {}):
+                raise Incomplete("当前文档响应带有不完整标记 %s" % k)
+            flag_scan(v)
+    elif isinstance(value, list):
+        for v in value:
+            flag_scan(v)
 
 
 def load_current(path):
     d = json.loads(Path(path).read_text(encoding="utf-8"))
-    if d.get("ok") is False:
-        raise ValueError("fetch 响应 ok=false")
+    if d.get("ok") is not True:
+        raise Incomplete("当前文档 fetch 响应不是 ok=true")
+    flag_scan(d.get("data"))
     doc = d["data"]["document"]
-    raw = re.sub(r'\s(id|comment-refs)="[^"]*"', "", doc["content"])
-    return ET.fromstring("<root>%s</root>" % raw), doc.get("reference_map") or {}
+    content = doc.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise Incomplete("当前文档没有 content")
+    if re.match(r"\s*<fragment\b", content):
+        raise Incomplete("当前文档 content 是 <fragment>，不是完整全文（用 --detail full 且不加 scope 重新 fetch）")
+    anchors = len(re.findall(r'\scomment-refs="[^"]+"', content))
+    raw = re.sub(r'\s(id|comment-refs)="[^"]*"', "", content)
+    return ET.fromstring("<root>%s</root>" % raw), doc.get("reference_map") or {}, anchors
+
+
+def load_comments(paths):
+    if not paths:
+        raise Incomplete("没给评论清单：用 drive +list-comments --solved-status all 逐页保存后用 --comments 传入")
+    items, last_has_more = [], None
+    for p in paths:
+        d = json.loads(Path(p).read_text(encoding="utf-8"))
+        data = d.get("data") if isinstance(d, dict) else None
+        if d.get("ok") is not True or not isinstance(data, dict) or not isinstance(data.get("items"), list) \
+                or "has_more" not in data:
+            raise Incomplete("%s 不是 drive +list-comments 的完整输出" % p)
+        items.extend(data["items"])
+        last_has_more = data["has_more"]
+    if last_has_more:
+        raise Incomplete("评论清单最后一页 has_more 仍为 true，缺页")
+    return items
 
 
 def load_draft(path):
@@ -53,32 +101,39 @@ def main(argv=None):
     ap.add_argument("current", help="改前完整回读的 fetch JSON（--detail full）")
     ap.add_argument("draft", help="准备 overwrite 的新稿 DocxXML")
     ap.add_argument("--handedits-exit", type=int, required=True,
-                    help="diff_handedits.py 上次写入快照 vs 当前（带画板目录）的退出码；0 才算画板没被改过")
+                    help="diff_handedits.py（上次写入快照 vs 当前，带画板目录）的退出码；只有 0 放行")
+    ap.add_argument("--comments", action="append", default=[],
+                    help="drive +list-comments --solved-status all 的输出，每页一个文件，按顺序给全")
     ap.add_argument("--drop-board", action="append", default=[], help="用户同意删掉的现有画板 token，可重复")
     a = ap.parse_args(argv)
     try:
-        cur, refmap = load_current(a.current)
+        cur, refmap, anchors = load_current(a.current)
+        comments = load_comments(a.comments)
         new = load_draft(a.draft)
-    except (OSError, ValueError, KeyError, ET.ParseError, json.JSONDecodeError) as e:
-        print("输入读不了：%s" % e)
+    except (OSError, ValueError, KeyError, TypeError, ET.ParseError) as e:
+        print("输入读不了或不完整：%s" % e)
+        print("结果：不能 overwrite。")
         return 2
 
     block = []
+    if a.handedits_exit != 0:
+        block.append("diff_handedits 没有以退出码 0 完成（得到 %d；1=有手改，2=读取失败，3=画板没比较）"
+                     % a.handedits_exit)
+
+    if comments:
+        solved = sum(1 for c in comments if c.get("is_solved"))
+        block.append("当前文档有 %d 条评论（其中已解决 %d 条），overwrite 后锚点会丢" % (len(comments), solved))
+    if anchors:
+        block.append("当前文档正文有 %d 处评论锚点 comment-refs" % anchors)
     ref_kinds = {k: (len(v) if isinstance(v, (dict, list)) else 1) for k, v in refmap.items() if v}
     if ref_kinds:
-        block.append("当前文档 reference_map 不为空 %s（评论锚点等），overwrite 后会丢" % ref_kinds)
+        block.append("当前文档 reference_map 不为空 %s，overwrite 后会丢" % ref_kinds)
 
     others = Counter(n.tag for n in cur.iter() if n.tag not in PLAIN)
     if others:
         block.append("当前文档有资源块或未知块 %s，overwrite 能否保留未验证" % dict(others))
 
     cur_boards = [w.get("token") for w in cur.iter("whiteboard")]
-    if cur_boards and a.handedits_exit != 0:
-        block.append("当前有 %d 张画板，但 diff_handedits 退出码是 %d：画板内容没确认未改（3=未比较，1=有手改）"
-                     % (len(cur_boards), a.handedits_exit))
-    if a.handedits_exit == 1:
-        block.append("diff_handedits 报有手改：先把手改并入新稿，重新回读后再跑一次，退出码 0 才放行")
-
     new_boards = list(new.iter("whiteboard"))
     bad_new = [w.attrib for w in new_boards if (w.get("type") or "").lower() != "svg" or not w.get("path")]
     if bad_new:
@@ -88,8 +143,8 @@ def main(argv=None):
         block.append("当前有 %d 张画板（不含声明删除的 %d 张），新稿只重画了 %d 张"
                      % (len(cur_boards), len(cur_boards) - len(keep), len(new_boards)))
 
-    print("当前文档：画板 %d 张，资源/未知块 %s，reference_map %s；新稿画板 %d 张"
-          % (len(cur_boards), dict(others) or "无", ref_kinds or "空", len(new_boards)))
+    print("当前文档：画板 %d 张，资源/未知块 %s，评论 %d 条，锚点 %d 处，reference_map %s；新稿画板 %d 张"
+          % (len(cur_boards), dict(others) or "无", len(comments), anchors, ref_kinds or "空", len(new_boards)))
     if block:
         for b in block:
             print("拦下：" + b)

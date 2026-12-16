@@ -63,10 +63,10 @@ metadata:
 
 只在用户明确要求直接改原文时走。在第 1–5 步之外：
 
-1. 改前完整备份，记下 `revision_id`（并发保护）和 `docs +history-list` 里对应的 `history_version_id`（回滚用，两者不是同一个号）；每张画板另存 raw 快照。
+1. 改前完整备份，记下 `revision_id`（并发保护），用 `pick_history.py` 从 `docs +history-list` 的分页结果里选出对应的 `history_version_id`（回滚用，两者不是同一个号；同号多条分不清时不自行选）；每张画板另存 raw 快照；用 `drive +list-comments --solved-status all` 存全部评论。
 2. 用 `diff_handedits.py` 对比上次写入后的快照与当前版本（带画板快照目录），作者的手改全部保留并照着统一全文；退出码 3（有画板没比较）按结果未知处理，不当作无差异。
-3. 局部改动用块操作。整篇重写才用 overwrite，而且先过 `overwrite_guard.py`：文档有评论锚点、图片/附件/视频/嵌入表等资源，或画板没核过、没重画时，关卡拦下，改用区间块操作绕开这些块。overwrite 是本 skill 唯一的破坏性操作（清空重建全文），只在这三项都满足时执行：用户明确要求改原文、目标文档 ID 核对一致、关卡放行。
-4. 改后再 diff 一次，确认只动了该动的地方；改坏就用 `history_version_id` 回滚并回读核对。
+3. 局部改动用块操作。整篇重写才用 overwrite，而且先过 `overwrite_guard.py`：diff 不是退出码 0、文档有任何解决状态的评论或锚点、有图片/附件/视频/嵌入表等资源、画板没重画，或输入不完整时，关卡拦下，改用区间块操作绕开这些块。overwrite 是本 skill 唯一的破坏性操作（清空重建全文），只在这三项都满足时执行：用户明确要求改原文、目标文档 ID 核对一致、关卡放行。
+4. 改后再 diff 一次，确认只动了该动的地方；改坏就用 `history_version_id` 回滚，回读并带画板快照 diff，退出码 0 才算恢复。
 
 命令见飞书执行参考第 3 节。
 

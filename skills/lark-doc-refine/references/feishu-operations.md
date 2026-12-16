@@ -116,11 +116,16 @@ lark-cli --profile codex docs +create --as user \
 SKILL_DIR=/本技能目录的绝对路径
 cd "/证据目录"   # 项目约定的证据目录；没有约定时用 ~/Library/Application Support/lark-doc-refine/evidence/<日期-主题>/
 
-# 1. 备份并记两种版本号：revision_id 用于并发保护，history_version_id 用于回滚
+# 1. 备份并记两种版本号：revision_id 用于并发保护，history_version_id 用于回滚（2026-12-16 实测两者是不同的号）
 lark-cli --profile codex docs +fetch --as user --doc 'DOC_URL' --detail full > ./backup.full.json
-lark-cli --profile codex docs +history-list --as user --doc 'DOC_URL' --page-size 5 > ./history.json
-#   backup.full.json 的 data.document.revision_id 记为 REV；
-#   history.json 里 revision_id 等于 REV 的那条 entries[].history_version_id 记为 HVID（2026-12-16 实测两者是不同的号）
+BACKUP_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+#   backup.full.json 的 data.document.revision_id 记为 REV；content 以 <fragment> 开头说明不是全文，重新 fetch
+lark-cli --profile codex docs +history-list --as user --doc 'DOC_URL' --page-size 20 > ./history-1.json
+#   has_more 为 true 时带 --page-token 继续存 history-2.json …；pick_history.py 退出码 3 就再翻一页
+python3 "$SKILL_DIR"/scripts/pick_history.py ./history-*.json --revision REV --backup-time "$BACKUP_TIME"
+#   退出码 0：最后一行是 HVID；1：同号多条分不清或找不到，不自行选，交用户决定，此时不做原地整篇重写
+# 评论清单：默认只列未解决评论，必须 --solved-status all，逐页存到 has_more=false
+lark-cli --profile codex drive +list-comments --as user --url 'DOC_URL' --solved-status all --page-size 100 > ./comments-1.json
 
 # 2. 存当前每张画板的 raw 快照（token 从 backup.full.json 的 <whiteboard token=…> 取，逐张执行）
 mkdir -p ./boards-now
@@ -137,10 +142,11 @@ python3 "$SKILL_DIR"/scripts/diff_handedits.py ./after-write.full.json ./backup.
 
    ```bash
    SKILL_DIR=/本技能目录的绝对路径
-   python3 "$SKILL_DIR"/scripts/overwrite_guard.py ./backup.full.json ./new.xml --handedits-exit 0
+   python3 "$SKILL_DIR"/scripts/overwrite_guard.py ./backup.full.json ./new.xml \
+     --handedits-exit 0 --comments ./comments-1.json   # 多页就按顺序给多个 --comments
    ```
 
-   关卡拦下（有评论锚点、图片/附件/视频/嵌入表等资源、画板没核过或没重画、新稿画板不是带源文件的 SVG）就不用 overwrite，改用第 2 节的区间 `block_replace`、`block_move_after` 绕开这些块。用户同意删掉的画板用 `--drop-board TOKEN` 声明。overwrite 不传 `--reference-map`：评论等引用经 overwrite 回放能否保住没有验证，所以关卡直接拦下有引用的文档。
+   `--handedits-exit` 填第 3 步 diff_handedits.py 的真实退出码，只有 0 放行（1 有手改、2 读取失败、3 画板没比较都拦）。关卡拦下（有任何解决状态的评论或锚点、图片/附件/视频/嵌入表等资源、画板没核过或没重画、新稿画板不是带源文件的 SVG）就不用 overwrite；输入不完整（content 是 fragment、评论清单缺页）返回 2，同样不放行，改用第 2 节的区间 `block_replace`、`block_move_after` 绕开这些块。用户同意删掉的画板用 `--drop-board TOKEN` 声明。overwrite 不传 `--reference-map`：评论等引用经 overwrite 回放能否保住没有验证，所以关卡直接拦下有引用的文档。
 5. **写入**：
 
    ```bash
@@ -155,11 +161,16 @@ python3 "$SKILL_DIR"/scripts/diff_handedits.py ./after-write.full.json ./backup.
    ```bash
    SKILL_DIR=/本技能目录的绝对路径
    lark-cli --profile codex docs +history-revert --as user --doc 'DOC_URL' --history-version-id 'HVID'
+   #   返回 running 时用 docs +history-revert-status 查到 done 为止；其他终态停止并报告
    lark-cli --profile codex docs +fetch --as user --doc 'DOC_URL' --detail full > ./after-revert.full.json
-   python3 "$SKILL_DIR"/scripts/diff_handedits.py ./backup.full.json ./after-revert.full.json
+   # 回滚后的每张画板也存 raw 快照（token 从 after-revert.full.json 取）
+   mkdir -p ./boards-after-revert
+   lark-cli --profile codex whiteboard +query --as user --whiteboard-token 'TOKEN' --output_as raw > ./boards-after-revert/TOKEN.json
+   python3 "$SKILL_DIR"/scripts/diff_handedits.py ./backup.full.json ./after-revert.full.json \
+     --boards-before ./boards-now --boards-after ./boards-after-revert
    ```
 
-   回滚后 diff（带画板快照目录）应无差异。2026-12-16 在测试文档上实测：追加一段后按 `history_version_id` 回滚，正文 83 块、画板 token 和画板内容都与改前一致。
+   退出码 0 才算回滚核对通过；1 照实报告差异（例如画板 token 没恢复），3 说明还有画板没存快照。2026-12-16 在测试文档上实测：追加一段后按 `history_version_id` 回滚，正文 83 块、画板 token 和画板内容都与改前一致。
 
 ## 4. 原生组件语法
 

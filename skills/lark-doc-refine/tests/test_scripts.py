@@ -21,6 +21,7 @@ import docx_kit as K  # noqa: E402
 import example_build  # noqa: E402
 import lint_docxml  # noqa: E402
 import overwrite_guard  # noqa: E402
+import pick_history  # noqa: E402
 import svg_kit as S  # noqa: E402
 
 
@@ -255,38 +256,125 @@ class DiffDepthTest(Tmp):
 
 
 class OverwriteGuardTest(Tmp):
-    """第 1 轮审查 LDR242-P1-04/05：overwrite 前的机械关卡。"""
+    """第 1、2 轮审查 LDR242-P1-04/05/06：overwrite 前的机械关卡，任何不确定都不放行。"""
 
-    def cur(self, content, refmap=None):
+    def cur(self, content, refmap=None, ok=True):
         doc = {"content": content, "document_id": "D", "revision_id": 7}
         if refmap is not None:
             doc["reference_map"] = refmap
-        return self.write("cur.json", json.dumps({"ok": True, "data": {"document": doc}}, ensure_ascii=False))
+        return self.write("cur.json", json.dumps({"ok": ok, "data": {"document": doc}}, ensure_ascii=False))
+
+    def comments(self, items=(), has_more=False, name="cm.json"):
+        return self.write(name, json.dumps({"ok": True, "data": {"items": list(items), "has_more": has_more,
+                                                                  "page_token": "x", "count": len(items)}}))
+
+    def guard(self, cur, draft, exit_code=0, comments=None, extra=()):
+        args = [cur, draft, "--handedits-exit", str(exit_code)]
+        for c in ([self.comments()] if comments is None else comments):
+            args += ["--comments", c]
+        return run(overwrite_guard.main, args + list(extra))
 
     def test_plain_doc_passes(self):
-        code, out = run(overwrite_guard.main, [self.cur(GOOD), self.write("n.xml", GOOD), "--handedits-exit", "0"])
+        code, out = self.guard(self.cur(GOOD), self.write("n.xml", GOOD))
         self.assertEqual(code, 0, out)
 
-    def test_comments_block(self):
-        code, out = run(overwrite_guard.main, [self.cur(GOOD, {"comments": {"c1": {}}}),
-                                               self.write("n.xml", GOOD), "--handedits-exit", "0"])
-        self.assertEqual(code, 1)
-        self.assertIn("reference_map", out)
+    def test_any_nonzero_handedits_exit_blocks_with_or_without_boards(self):
+        no_board = self.cur(GOOD)
+        for code_in in (1, 2, 3, 7):
+            self.assertEqual(self.guard(no_board, self.write("n.xml", GOOD), code_in)[0], 1, code_in)
+        with_board = self.cur(GOOD + '<whiteboard token="W1"></whiteboard>')
+        draft = self.write("m.xml", GOOD + K.WB("x"))
+        self.assertEqual(self.guard(with_board, draft, 0)[0], 0)
+        for code_in in (1, 2, 3):
+            self.assertEqual(self.guard(with_board, draft, code_in)[0], 1, code_in)
 
-    def test_image_blocks(self):
-        code, out = run(overwrite_guard.main, [self.cur(GOOD + '<img src="T"/>'),
-                                               self.write("n.xml", GOOD), "--handedits-exit", "0"])
+    def test_resolved_comment_blocks(self):
+        cm = self.comments([{"comment_id": "1", "is_solved": True}])
+        code, out = self.guard(self.cur(GOOD), self.write("n.xml", GOOD), comments=[cm])
         self.assertEqual(code, 1)
-        self.assertIn("img", out)
+        self.assertIn("已解决 1 条", out)
 
-    def test_boards_need_verified_diff_and_redraw(self):
+    def test_missing_or_incomplete_comment_list_fails_closed(self):
+        n = self.write("n.xml", GOOD)
+        self.assertEqual(self.guard(self.cur(GOOD), n, comments=[])[0], 2)
+        self.assertEqual(self.guard(self.cur(GOOD), n, comments=[self.comments(has_more=True)])[0], 2)
+        bogus = self.write("bogus.json", json.dumps({"ok": True, "data": {}}))
+        self.assertEqual(self.guard(self.cur(GOOD), n, comments=[bogus])[0], 2)
+        two_pages = [self.comments(has_more=True, name="p1.json"), self.comments(name="p2.json")]
+        self.assertEqual(self.guard(self.cur(GOOD), n, comments=two_pages)[0], 0)
+
+    def test_fragment_or_failed_fetch_fails_closed(self):
+        n = self.write("n.xml", GOOD)
+        self.assertEqual(self.guard(self.cur("<fragment>" + GOOD + "</fragment>"), n)[0], 2)
+        self.assertEqual(self.guard(self.cur(GOOD, ok=False), n)[0], 2)
+
+    def test_comment_anchor_and_refmap_block(self):
+        n = self.write("n.xml", GOOD)
+        anchored = GOOD.replace("<p>正文", '<p comment-refs="c1">正文', 1)
+        self.assertEqual(self.guard(self.cur(anchored), n)[0], 1)
+        self.assertEqual(self.guard(self.cur(GOOD, {"comments": {"c1": {}}}), n)[0], 1)
+
+    def test_resource_blocks(self):
+        for res in ('<img src="T"/>', '<sheet token="S"></sheet>', '<synced_reference></synced_reference>'):
+            code, out = self.guard(self.cur(GOOD + res), self.write("n.xml", GOOD))
+            self.assertEqual(code, 1, res)
+
+    def test_boards_need_redraw_or_drop(self):
         cur = self.cur(GOOD + '<whiteboard token="W1"></whiteboard>')
-        new_ok = self.write("n.xml", GOOD + K.WB("x"))
-        self.assertEqual(run(overwrite_guard.main, [cur, new_ok, "--handedits-exit", "3"])[0], 1)
-        self.assertEqual(run(overwrite_guard.main, [cur, self.write("m.xml", GOOD), "--handedits-exit", "0"])[0], 1)
-        self.assertEqual(run(overwrite_guard.main, [cur, self.write("m.xml", GOOD), "--handedits-exit", "0",
-                                                    "--drop-board", "W1"])[0], 0)
-        self.assertEqual(run(overwrite_guard.main, [cur, new_ok, "--handedits-exit", "0"])[0], 0)
+        self.assertEqual(self.guard(cur, self.write("m.xml", GOOD))[0], 1)
+        self.assertEqual(self.guard(cur, self.write("m.xml", GOOD), extra=["--drop-board", "W1"])[0], 0)
+        self.assertEqual(self.guard(cur, self.write("b.xml", GOOD + '<whiteboard type="mermaid"></whiteboard>'))[0], 1)
+
+
+class PickHistoryTest(Tmp):
+    """第 2 轮审查 LDR242-P1-03：history_version_id 的选取照 lark-doc 规则翻页、消歧。"""
+
+    def page(self, entries, has_more=False, name="h.json"):
+        return self.write(name, json.dumps({"ok": True, "data": {"entries": entries, "has_more": has_more}}))
+
+    def e(self, hv, rev, t):
+        return {"history_version_id": hv, "revision_id": rev, "edit_time": t}
+
+    def test_single_hit(self):
+        code, out = run(pick_history.main, [self.page([self.e("5120", 10, "2026-12-16T04:44:04Z")]), "--revision", "10"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip().splitlines()[-1], "5120")
+
+    def test_multiple_same_revision_uses_backup_time(self):
+        p = self.page([self.e("12", 42, "2026-06-22T12:25:14Z"), self.e("11", 42, "2026-06-22T12:24:45Z")])
+        self.assertEqual(run(pick_history.main, [p, "--revision", "42"])[0], 1)
+        code, out = run(pick_history.main, [p, "--revision", "42", "--backup-time", "2026-06-22T12:30:00Z"])
+        self.assertEqual((code, out.strip().splitlines()[-1]), (0, "12"))
+        code, out = run(pick_history.main, [p, "--revision", "42", "--backup-time", "2026-06-22T12:25:00Z"])
+        self.assertEqual((code, out.strip().splitlines()[-1]), (0, "11"))
+        self.assertEqual(run(pick_history.main, [p, "--revision", "42", "--backup-time", "2026-06-22T12:00:00Z"])[0], 1)
+
+    def test_needs_more_pages(self):
+        miss = self.page([self.e("9", 5, "2026-06-22T12:00:00Z")], has_more=True)
+        self.assertEqual(run(pick_history.main, [miss, "--revision", "42"])[0], 3)
+        tail = self.page([self.e("12", 42, "2026-06-22T12:25:14Z")], has_more=True, name="t.json")
+        self.assertEqual(run(pick_history.main, [tail, "--revision", "42"])[0], 3)
+        done = self.page([self.e("9", 5, "2026-06-22T12:00:00Z")], name="d.json")
+        self.assertEqual(run(pick_history.main, [done, "--revision", "42"])[0], 1)
+
+    def test_bad_input(self):
+        self.assertEqual(run(pick_history.main, [self.write("x.json", "{}"), "--revision", "1"])[0], 2)
+
+
+class BoardLayerTest(Tmp):
+    """第 2 轮审查 LDR242-P1-01：只交换两个图形的图层顺序也要报差异；服务端返回顺序不同不算差异。"""
+
+    def test_layer_swap_detected_and_response_order_ignored(self):
+        doc = self.write("d.xml", '<whiteboard token="WB1"></whiteboard>')
+        a = [{"id": "s1", "type": "composite_shape", "x": 0, "y": 0, "z_index": 1},
+             {"id": "s2", "type": "composite_shape", "x": 10, "y": 10, "z_index": 2}]
+        swapped = [dict(a[0], z_index=2), dict(a[1], z_index=1)]
+        reordered = [a[1], a[0]]
+        for d, nodes in (("ba", a), ("bs", swapped), ("br", reordered)):
+            self.write("%s/WB1.json" % d, json.dumps({"ok": True, "data": {"nodes": nodes}}))
+        base = [doc, doc, "--boards-before", str(self.d / "ba"), "--boards-after"]
+        self.assertEqual(run(diff_handedits.main, base + [str(self.d / "bs")])[0], 1)
+        self.assertEqual(run(diff_handedits.main, base + [str(self.d / "br")])[0], 0)
 
 
 class ReviewRound1LintTest(Tmp):
