@@ -69,7 +69,7 @@ lark-cli --profile codex docs +update --as user --doc 'DOC' \
   --command block_move_after --block-id 'X_ID' --src-block-ids 'T_ID'
 ```
 
-每步后重新 fetch 再取 ID，不复用旧 ID。批量补线逐个处理，最后用 `diff_handedits.py 改前 改后 --ignore-tag hr` 确认正文无其他变化。2026-12-16 在合成文档上实测成功。
+前一块是同一父级下的顶层段落、标题等普通块时，也可以直接 `block_insert_after` 到这个前一块后面，一步完成、不挪作者的块；前一块是列表项、表格、callout 等容器或容器内部的块，或目标是正文第一块时，用上面的两步法。每步后重新 fetch 再取 ID，不复用旧 ID。批量补线逐个处理，最后用 `diff_handedits.py 改前 改后 --ignore-tag hr` 确认正文无其他变化。2026-12-16 在合成文档上实测成功。
 
 每次写入检查退出码、信封 `ok`、`data.result`、warnings、tips 和实际更新数。`partial_success` 或响应未知时先回读定位实际结果，再只修复受影响部分；重试上限沿用主文件。完成条件是回读中的真实结构与预期一致，不能仅据 API 成功继续。
 
@@ -202,6 +202,6 @@ python3 SKILL_DIR/scripts/lint_docxml.py ./after-write.full.json --compare ./doc
 
 最后回读原稿核验未变，并打开副本检查真实页面。结构回读、本地解析或本地 PNG 都不能替代文档的真实视觉验收；页面不可访问时标记“视觉待验”。
 
-2026-12-16 用 CLI 1.0.96 在常浩「我的空间」的合成测试文档上跑通：`docs +create`（含 SVG 画板）、回读 lint 对比、`whiteboard +query --output_as raw` 量外框（等于画布）、`+export --output-type preview`、「插到某块前面」两步法、`overwrite` 原地覆盖（ID 与链接不变、画板 token 换新），以及 callout 🧭 存为 💡、🚫 配色归一两处存储差异。
+2026-12-16 用 CLI 1.0.96 在常浩「我的空间」的合成测试文档上跑通：`docs +create`（含 SVG 画板）、回读 lint 对比、`whiteboard +query --output_as raw` 量外框（等于画布）、`+export --output-type preview`、「插到某块前面」两步法、`overwrite` 原地覆盖（ID 与链接不变、画板 token 换新），以及 callout emoji 支持范围（🧭 等被换成 💡，分部横幅改用 📍）、🚫 配色归一两处存储差异。
 
 本参考在 2026-09-07 使用 CLI 1.0.89 跑通合成文档的读取、服务端复制、局部替换、原生块移动与 SVG 画板插入，回读了结果并查看副本关键区域；新增画板已导出预览检查。显式版本的 whiteboard-cli 0.2.13 版本/help 可运行，未证明其全局安装。这些证据覆盖本次测试路径，不能代替每次执行的权限、保真和真实页面验收。

@@ -94,10 +94,15 @@ class LintTest(Tmp):
         code, out = run(lint_docxml.main, [self.write("bad.xml", bad), "--core-exempt", "第二章名称"])
         self.assertEqual(code, 0, out)
 
-    def test_two_reds_in_one_paragraph_fail(self):
+    def test_two_reds_in_one_paragraph_only_warn(self):
+        # 红字节制是默认建议，不是硬性规则：只提醒，不挡交付
         bad = GOOD.replace(K.P("正文" + K.EM("结论") + "。"), K.P(K.EM("一") + K.EM("二")))
         code, out = run(lint_docxml.main, [self.write("bad.xml", bad)])
-        self.assertIn("RED_OVERUSE", out)
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARN  RED_OVERUSE", out)
+
+    def test_part_banner_uses_supported_emoji(self):
+        self.assertIn('emoji="📍"', K.PART("第一部分｜x", "y"))
 
     def test_banned_words_and_allow(self):
         bad = GOOD.replace("原理。", "见第三章，约 5 分钟！")
@@ -114,14 +119,21 @@ class LintTest(Tmp):
         self.assertIn("WB_NOT_SVG", out)
 
     def test_feishu_stored_forms_are_accepted(self):
-        # 飞书把 🧭 存成 💡 蓝底，把 🚫 的配色归一；回读稿要能通过
-        stored = (GOOD.replace('emoji="🧭"', 'emoji="💡"')
+        # 飞书把 🚫 的配色归一；回读稿要能通过
+        stored = (GOOD
                   + '<callout emoji="🚫" background-color="rgb(254,241,241)" '
                     'border-color="rgb(222,224,227)"><p>红线</p></callout>')
         fetched = {"ok": True, "data": {"document": {"content": stored}}}
         code, out = run(lint_docxml.main, [self.write("r.json", json.dumps(fetched, ensure_ascii=False))])
         self.assertEqual(code, 0, out)
         self.assertNotIn("WARN", out)
+
+    def test_legacy_compass_banner_stored_as_bulb_only_warns(self):
+        legacy = GOOD.replace('emoji="📍"', 'emoji="💡"')
+        code, out = run(lint_docxml.main, [self.write("l.xml", legacy)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("PART_EMOJI", out)
+        self.assertNotIn("PART_NO_HR", out)
 
     def test_compare_finds_missing_board_and_key(self):
         local = self.write("local.xml", GOOD + K.WB("x"))

@@ -26,7 +26,8 @@ CALLOUTS = {
     "🤔": ("课前提问", "rgb(254,255,240)", "rgb(255,242,88)"),
     "🚫": ("红线与边界", "rgb(255,241,240)", "rgb(251,191,188)"),
     "🔍": ("分析或推断", "rgb(245,246,247)", "rgb(222,224,227)"),
-    "🧭": ("分部横幅", "rgb(240,244,255)", "rgb(130,167,252)"),
+    "📍": ("分部横幅", "rgb(240,244,255)", "rgb(130,167,252)"),
+    "🧭": ("分部横幅（旧写法，飞书存成 💡）", "rgb(240,244,255)", "rgb(130,167,252)"),
     "💬": ("Prompt 示例", "rgb(245,246,247)", "rgb(222,224,227)"),
     "✅": ("对比案例：好", "rgb(240,251,239)", "rgb(142,224,133)"),
     "⛔": ("对比案例：差", "rgb(254,241,241)", "rgb(249,142,139)"),
@@ -38,7 +39,8 @@ BANNED = [
     ("小结", "小结框或小结段"), ("分钟", "时长"),
     ("！", "感叹号"), ("!", "感叹号"), ("。。", "重复标点"), ("，，", "重复标点"),
 ]
-# 飞书写入后的归一（2026-12-16 实测）：callout 不支持 🧭，存成 💡 且保留蓝底；
+# 飞书写入后的归一（2026-12-16 实测）：callout 不支持 🧭 等部分 emoji，存成 💡 且保留蓝底，
+# 所以分部横幅改用 📍；🧭 写成的旧横幅回读为 💡 蓝底，仍视为分部横幅。
 # 🚫 的底色与边框被归一成下面的值。回读时这些写法视为合规。
 STORED_ALIASES = {
     "🚫": {("rgb(254,241,241)", "rgb(222,224,227)")},
@@ -157,8 +159,10 @@ def lint(root, profile, extra_banned=(), core_exempt=(), allow=()):
             f.warn("CALLOUT_UNKNOWN", "高亮块 %s「%s」不在语义表里" % (e or "(无 emoji)", short(vis(c))))
             continue
         label, want_bg, want_bd = CALLOUTS[e]
-        if PART_RE.match(vis(c)) and e in ("🧭", "💡") and (bg, bd) == CALLOUTS["🧭"][1:]:
-            continue  # 分部横幅：写 🧭，飞书存成 💡 蓝底
+        if PART_RE.match(vis(c)) and e in ("📍", "🧭", "💡") and (bg, bd) == CALLOUTS["📍"][1:]:
+            if e != "📍":
+                f.warn("PART_EMOJI", "分部横幅「%s」用的是 %s，标准是 📍（旧文档可不改）" % (short(vis(c)), e))
+            continue
         if (bg, bd) in STORED_ALIASES.get(e, set()):
             continue
         if bg != want_bg or bd != want_bd:
@@ -176,14 +180,14 @@ def lint(root, profile, extra_banned=(), core_exempt=(), allow=()):
                         bad = True
             if bad:
                 f.warn("DEF_NOT_ONE_SENTENCE", "定义框「%s」应是「术语：一句话定义」，原理、列表写在框外" % short(vis(c)))
-        if PART_RE.match(vis(c)) and e != "🧭":
-            f.warn("PART_EMOJI", "分部横幅「%s」用的是 %s，标准是 🧭" % (short(vis(c)), e))
+        if PART_RE.match(vis(c)) and e != "📍":
+            f.warn("PART_EMOJI", "分部横幅「%s」用的是 %s，标准是 📍" % (short(vis(c)), e))
 
-    # 7 红字：加粗、一段最多一处
+    # 7 红字：加粗；节制使用，一段超过一处时提醒（默认建议，不是硬性规则）
     for blk in list(root.iter("p")) + list(root.iter("li")):
         reds = [s for s in blk.iter("span") if norm_color(s.get("text-color")) in RED_VALUES]
         if len(reds) > 1:
-            f.err("RED_OVERUSE", "一段里有 %d 处红字：「%s」" % (len(reds), short(vis(blk), 30)))
+            f.warn("RED_OVERUSE", "一段里有 %d 处红字，确认都是关键结论：「%s」" % (len(reds), short(vis(blk), 30)))
     parent = {ch: p for p in root.iter() for ch in p}
     for s in root.iter("span"):
         if norm_color(s.get("text-color")) in RED_VALUES:
@@ -235,7 +239,7 @@ def lint(root, profile, extra_banned=(), core_exempt=(), allow=()):
 
 
 def is_part(b):
-    return b.tag == "callout" and (b.get("emoji") == "🧭" or bool(PART_RE.match(vis(b))))
+    return b.tag == "callout" and (b.get("emoji") in ("📍", "🧭") or bool(PART_RE.match(vis(b))))
 
 
 def visible_text(root):
