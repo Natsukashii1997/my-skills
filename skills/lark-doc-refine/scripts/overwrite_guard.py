@@ -5,7 +5,9 @@
     python3 overwrite_guard.py --baseline ./ev-after-write --manifest ./ev-now new.xml [--drop-board TOKEN ...]
 
 手改比较由本脚本自己执行（diff_handedits 比较 --baseline 与 --manifest 两份证据），不接受外部传入的退出码；
-两份证据必须是同一篇文档、同一身份，哈希都对得上。没有上次写入后的证据（--baseline）就不能 overwrite。
+两份证据必须是同一篇文档、同一身份，哈希都对得上，而且必须是两次独立取证：capture_id 不同、
+基线的 capture_time 早于当前（同一目录、复制的目录都会被拒，退出码 2）。
+没有上次写入后的证据（--baseline）就不能 overwrite。
 
 只认 collect_evidence.py 的清单：全文、全部评论（--solved-status all，逐页取到 has_more=false，
 每页 file_token 等于这篇文档）、全部画板快照都由它亲自取、核对过身份，本脚本再核一遍：
@@ -39,7 +41,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from collect_evidence import load_manifest, load_pages, read_evidence  # noqa: E402
+from collect_evidence import capture_time, load_manifest, load_pages, read_evidence  # noqa: E402
 import diff_handedits  # noqa: E402
 
 PLAIN = {
@@ -118,6 +120,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         m, root = load_manifest(a.manifest)
+        bm, _ = load_manifest(a.baseline)
+        if bm["capture_id"] == m["capture_id"]:
+            raise Incomplete("--baseline 与 --manifest 是同一次取证（capture_id 相同），不能当作上次写入后的基线")
+        if not capture_time(bm) < capture_time(m):
+            raise Incomplete("基线取证时间 %s 不早于当前取证 %s" % (bm["capture_time"], m["capture_time"]))
+        if bm["document_id"] != m["document_id"]:
+            raise Incomplete("基线与当前证据不是同一篇文档")
         cur, refmap, anchors = load_current(root / m["backup"], m["identity"], m["document_id"])
         comments = load_comments(m, root)
         missing = [t for t in (w.get("token") for w in cur.iter("whiteboard")) if t not in m["boards"]]

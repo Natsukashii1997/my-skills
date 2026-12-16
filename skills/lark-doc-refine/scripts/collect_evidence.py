@@ -15,7 +15,8 @@
 每个响应都核对 ok=true、identity=user，并扫描截断/不完整标记；分页请求用过的 page_token
 不许重复（防止服务端循环返回同一页）。任何一步失败、翻页超限或校验不过，就不写清单（退出码 1），
 证据目录必须是新的空目录。清单 manifest.json 记下文档 ID、revision、取证时间、身份、实际执行的
-命令参数、每类文件的顺序与每页请求用的 page_token，以及每个证据文件的 SHA-256；
+命令参数、每类文件的顺序与每页请求用的 page_token、每个证据文件的 SHA-256，
+以及本次取证唯一的 capture_id 与到微秒的 capture_time；
 pick_history.py、overwrite_guard.py、diff_handedits.py 只认清单，读每个文件前先核对哈希。
 
 威胁模型：哈希防的是取证之后文件被误改、误换、混用了别的目录，不防能同时改文件和清单的人
@@ -30,6 +31,7 @@ import json
 import re
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -180,7 +182,10 @@ def collect(doc, out, profile):
         boards[token] = save(out, "boards/%s.json" % token, resp, hashes)
 
     manifest = {
-        "kind": "lark-doc-refine-evidence", "version": 2,
+        "kind": "lark-doc-refine-evidence", "version": 3,
+        # 每次取证唯一：复制目录不会改变它，关卡据此确认基线与当前是两次独立取证
+        "capture_id": uuid.uuid4().hex,
+        "capture_time": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
         "doc": doc, "document_id": doc_id, "revision_id": revision,
         "backup_time": backup_time, "identity": IDENTITY, "profile": profile,
         "backup": "backup.full.json",
@@ -196,6 +201,14 @@ def collect(doc, out, profile):
     return manifest
 
 
+def capture_time(m):
+    """清单的取证时间（带时区、到微秒），用于比较两次取证的先后。"""
+    t = datetime.fromisoformat(str(m["capture_time"]))
+    if t.tzinfo is None:
+        raise ValueError("capture_time 没有时区")
+    return t
+
+
 def referenced_files(m):
     files = [m["backup"]] + list(m["history"]["files"]) + list(m["comments"]["files"]) + list(m["boards"].values())
     if len(set(files)) != len(files):
@@ -206,19 +219,25 @@ def referenced_files(m):
 def load_manifest(path):
     """给其他脚本用：读清单并核对，返回 (manifest, 清单所在目录)。
 
-    核对：是本脚本写的清单（version 2）、身份是 user、必需字段齐全、引用的证据文件没有重复，
+    核对：是本脚本写的清单（version 3）、有有效的 capture_id 与 capture_time、身份是 user、必需字段齐全、引用的证据文件没有重复，
     且每个文件都在 sha256 表里、实际内容哈希与清单一致；表里也不能有清单没引用的文件。
     """
     p = Path(path)
     if p.is_dir():
         p = p / "manifest.json"
     m = json.loads(p.read_text(encoding="utf-8"))
-    if not isinstance(m, dict) or m.get("kind") != "lark-doc-refine-evidence" or m.get("version") != 2:
-        raise ValueError("%s 不是 collect_evidence.py（version 2）写的清单" % p)
-    for k in ("document_id", "revision_id", "backup_time", "identity", "backup", "history", "comments",
-              "boards", "sha256"):
+    if not isinstance(m, dict) or m.get("kind") != "lark-doc-refine-evidence" or m.get("version") != 3:
+        raise ValueError("%s 不是 collect_evidence.py（version 3）写的清单" % p)
+    for k in ("capture_id", "capture_time", "document_id", "revision_id", "backup_time", "identity", "backup",
+              "history", "comments", "boards", "sha256"):
         if k not in m:
             raise ValueError("清单缺 %s" % k)
+    if not re.fullmatch(r"[0-9a-f]{32}", str(m["capture_id"])):
+        raise ValueError("清单的 capture_id 无效")
+    try:
+        capture_time(m)
+    except ValueError:
+        raise ValueError("清单的 capture_time 无效")
     if m["identity"] != IDENTITY:
         raise ValueError("清单身份是 %r；原地改写的证据只接受 %r" % (m["identity"], IDENTITY))
     root = p.parent

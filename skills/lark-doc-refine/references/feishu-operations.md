@@ -141,7 +141,7 @@ python3 "$SKILL_DIR"/scripts/diff_handedits.py ./ev-after-write ./ev-now
    python3 "$SKILL_DIR"/scripts/overwrite_guard.py --baseline ./ev-after-write --manifest ./ev-now ./new.xml
    ```
 
-   关卡自己执行一次手改比较（`--baseline` 对 `--manifest`），只有退出码 0 才继续往下查；没有上次写入后的证据就不能 overwrite。关卡拦下（有任何解决状态的评论或锚点、图片/附件/视频/嵌入表等资源、画板没重画、新稿画板不是带源文件的 SVG）就不用 overwrite，改用第 2 节的区间 `block_replace`、`block_move_after` 绕开这些块；清单读不了或对不上（哈希不符、文档 ID、身份、评论参数、缺页、页链循环、截断标记、缺画板快照、全文是 fragment）返回 2，同样不放行。用户同意删掉的画板用 `--drop-board TOKEN` 声明。overwrite 不传 `--reference-map`：评论等引用经 overwrite 回放能否保住没有验证，所以关卡直接拦下有引用的文档。
+   关卡自己执行一次手改比较（`--baseline` 对 `--manifest`），只有退出码 0 才继续往下查；两份必须是两次独立取证（清单 `capture_id` 不同、基线 `capture_time` 更早），同一目录或复制的目录都会被拒；没有上次写入后的证据就不能 overwrite。关卡拦下（有任何解决状态的评论或锚点、图片/附件/视频/嵌入表等资源、画板没重画、新稿画板不是带源文件的 SVG）就不用 overwrite，改用第 2 节的区间 `block_replace`、`block_move_after` 绕开这些块；清单读不了或对不上（哈希不符、文档 ID、身份、评论参数、缺页、页链循环、截断标记、缺画板快照、全文是 fragment）返回 2，同样不放行。用户同意删掉的画板用 `--drop-board TOKEN` 声明。overwrite 不传 `--reference-map`：评论等引用经 overwrite 回放能否保住没有验证，所以关卡直接拦下有引用的文档。
 5. **写入**：
 
    ```bash

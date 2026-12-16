@@ -7,7 +7,9 @@ import contextlib
 import io
 import json
 import sys
+import shutil
 import tempfile
+import uuid
 import unittest
 from pathlib import Path
 
@@ -256,6 +258,9 @@ class DiffDepthTest(Tmp):
         self.assertIn("未比较画板内容", out)
 
 
+_CAPTURE_SEQ = 0
+
+
 def make_evidence(tmp, name, content, *, doc_id="D", rev=7, identity="user", comments=(),
                   comment_pages=None, solved="all", comment_token=None, history=None, boards=None,
                   refmap=None, backup_time="2026-12-16T05:00:00Z"):
@@ -283,7 +288,11 @@ def make_evidence(tmp, name, content, *, doc_id="D", rev=7, identity="user", com
     bmap = {}
     for t, nodes in (boards or {}).items():
         bmap[t] = w("boards/%s.json" % t, {"ok": True, "identity": identity, "data": {"nodes": nodes}})
-    w("manifest.json", {"kind": "lark-doc-refine-evidence", "version": 2, "doc": "URL", "document_id": doc_id,
+    global _CAPTURE_SEQ
+    _CAPTURE_SEQ += 1
+    w("manifest.json", {"kind": "lark-doc-refine-evidence", "version": 3, "doc": "URL", "document_id": doc_id,
+                        "capture_id": uuid.uuid4().hex,
+                        "capture_time": "2026-12-16T05:00:00.%06d+00:00" % _CAPTURE_SEQ,
                         "revision_id": rev, "backup_time": backup_time, "identity": identity, "profile": None,
                         "backup": "backup.full.json",
                         "history": {"args": [], "files": h_files, "complete": True,
@@ -321,8 +330,35 @@ BOARD = [{"id": "n1", "type": "text_shape", "x": 0, "y": 0, "z_index": 0, "text"
 class OverwriteGuardTest(Tmp):
     """第 1–3 轮审查 LDR242-P1-04/05/06/07：overwrite 前的机械关卡，只认取证清单，任何不确定都不放行。"""
 
+    def independent_baseline(self, ev):
+        """复制一份同内容的证据，当作更早的一次独立取证（新 capture_id、更早时间）。"""
+        if not (Path(ev) / "manifest.json").exists():
+            return ev                       # 不是清单的目录：原样交给关卡去拒
+        base = str(Path(ev).parent / ("%s-base-%s" % (Path(ev).name, uuid.uuid4().hex[:8])))
+        shutil.copytree(ev, base)
+        m = Path(base) / "manifest.json"
+        md = json.loads(m.read_text(encoding="utf-8"))
+        md["capture_id"] = uuid.uuid4().hex
+        md["capture_time"] = "2026-12-16T04:00:00.000000+00:00"
+        m.write_text(json.dumps(md, ensure_ascii=False), encoding="utf-8")
+        return base
+
     def guard(self, ev, draft, baseline=None, extra=()):
-        return run(overwrite_guard.main, ["--baseline", baseline or ev, "--manifest", ev, draft] + list(extra))
+        baseline = baseline or self.independent_baseline(ev)
+        return run(overwrite_guard.main, ["--baseline", baseline, "--manifest", ev, draft] + list(extra))
+
+    def test_baseline_must_be_an_earlier_independent_capture(self):
+        """第 5 轮审查 LDR242-P1-10：同一次取证、复制的目录、比当前还晚的基线都不能放行。"""
+        n = self.write("n.xml", GOOD)
+        ev = make_evidence(self, "now", GOOD)
+        self.assertEqual(run(overwrite_guard.main, ["--baseline", ev, "--manifest", ev, n])[0], 2)
+        copied = str(self.d / "copied")
+        shutil.copytree(ev, copied)
+        self.assertEqual(run(overwrite_guard.main, ["--baseline", copied, "--manifest", ev, n])[0], 2)
+        later = make_evidence(self, "later", GOOD)          # 时间序号更大，比 now 晚
+        self.assertEqual(run(overwrite_guard.main, ["--baseline", later, "--manifest", ev, n])[0], 2)
+        earlier = self.independent_baseline(ev)
+        self.assertEqual(run(overwrite_guard.main, ["--baseline", earlier, "--manifest", ev, n])[0], 0)
 
     def test_plain_doc_passes(self):
         code, out = self.guard(make_evidence(self, "e", GOOD), self.write("n.xml", GOOD))
@@ -330,17 +366,17 @@ class OverwriteGuardTest(Tmp):
 
     def test_guard_runs_its_own_diff_and_blocks_any_nonzero(self):
         n = self.write("n.xml", GOOD)
+        edited = make_evidence(self, "base1", GOOD.replace("原理。", "作者原先的写法。"))
+        other_doc = make_evidence(self, "base2", GOOD, doc_id="OTHER")
+        bdoc = GOOD + '<whiteboard token="W1"></whiteboard>'
+        no_snap = make_evidence(self, "base3", bdoc)
         now = make_evidence(self, "now", GOOD)
         self.assertEqual(self.guard(now, n)[0], 0)
-        edited = make_evidence(self, "base1", GOOD.replace("原理。", "作者原先的写法。"))
         self.assertEqual(self.guard(now, n, baseline=edited)[0], 1)                  # 有手改
-        other_doc = make_evidence(self, "base2", GOOD, doc_id="OTHER")
-        self.assertEqual(self.guard(now, n, baseline=other_doc)[0], 1)               # 不是同一篇 → diff 2 → 拦
-        bdoc = GOOD + '<whiteboard token="W1"></whiteboard>'
+        self.assertEqual(self.guard(now, n, baseline=other_doc)[0], 2)               # 不是同一篇 → 2
         with_board = make_evidence(self, "b", bdoc, boards={"W1": BOARD})
         draft = self.write("m.xml", GOOD + K.WB("x"))
         self.assertEqual(self.guard(with_board, draft)[0], 0)
-        no_snap = make_evidence(self, "base3", bdoc)
         self.assertEqual(self.guard(with_board, draft, baseline=no_snap)[0], 1)     # 基线缺画板快照 → diff 3 → 拦
 
     def test_old_handedits_exit_flag_is_gone(self):
