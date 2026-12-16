@@ -11,7 +11,7 @@
 | [project-starter](skills/project-starter/SKILL.md) | `~/.agents/skills`（`~/.claude/skills` 再链到它） | 「项目起步」：给新项目铺 Claude/Codex 协作骨架 |
 | [get-notes-retrieval](skills/get-notes-retrieval/SKILL.md) | `~/.agents/skills` | 点名后只读检索 GET 笔记和会议转写 |
 | [business-project-router](skills/business-project-router/SKILL.md) | `~/.codex/skills` | 业务项目级思考与推进的总入口 |
-| [lark-doc-refine](skills/lark-doc-refine/SKILL.md) | `~/.codex/skills`、`~/.claude/skills` | 精修已有飞书文档 |
+| [lark-doc-refine](skills/lark-doc-refine/SKILL.md) | `~/.codex/skills`、`~/.claude/skills` | 「飞书文档写作与精修」：按统一的写作与版式标准新建或原地改写飞书长文（文首信息块、核心问题、章节分割线、定义框＋示例误区、SVG 画板），带 DocxXML／SVG 模板和自检脚本；精修已有文档时保留原意并交副本 |
 | [thinking-model-capture](skills/thinking-model-capture/SKILL.md) | `~/.codex/skills` | 沉淀思维模型候选 |
 | [skill-governance-audit](skills/skill-governance-audit/SKILL.md) | `~/.codex/skills` | Skill 启用前的治理审计 |
 | [excel-aura](skills/excel-aura/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「Excel-Aura」表格配色与版式标准：按表型给写法，10 套标准配色 +「底线 + 默认值」版式规则，带写入前预览和表格审查；新建、美化已有表都能用，飞书 / Excel 通用 |
