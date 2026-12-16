@@ -4,8 +4,10 @@
     python3 example_build.py --out ./build
     # 产物：build/doc.xml、build/svg/flow.svg；随后自动跑 lint_docxml 与 check_svg
 
-写入飞书（在 build 目录里执行，画板路径 @./svg/... 相对当前目录）：
-    cd build && lark-cli docs +create --as user --parent-token WIKI_NODE --content @./doc.xml
+配合 lark-doc 的 init-draft（新建时的标准做法）：在 init-draft 返回的 cwd 里执行
+    python3 example_build.py --out WORKSPACE --xml-name draft.xml
+画板路径写成 @./WORKSPACE/svg/flow.svg，相对当前目录；写入也在这个目录里执行：
+    lark-cli docs +create --as user --parent-token WIKI_NODE --content @./WORKSPACE/draft.xml
 
 内容是合成示例，只演示版式，不代表任何真实业务。
 """
@@ -46,7 +48,7 @@ def board(out_dir):
     return S.save("flow", b, out_dir / "svg")
 
 
-def doc():
+def doc(svg_dir="svg"):
     d = Doc()
     d.add(TITLE("示例培训", "飞书文档标准版式演示"))
     d.add(HEADER("一份演示标准版式的示例文档，展示文首信息、章节结构、概念呈现、表格、代码块与画板的写法。",
@@ -60,7 +62,7 @@ def doc():
     d.add(H(2, "文首信息与章节"))
     d.add(P("文首信息块交代文档定位、目标、负责人与版本；每个一级章节以核心问题开头。"
             + EM("读者先看到问题，再读到答案") + "，阅读路径因此清晰。"))
-    d.add(WB("flow"))
+    d.add(WB("flow", svg_dir))
     d.add(H(2, "核心概念"))
     d.add(CONCEPT("核心问题：一句话说明本章要回答的问题，放在一级标题下的引用块里。",
                   ["核心问题决定本章的取舍：与问题无关的内容移到别处或删去。"],
@@ -89,6 +91,7 @@ def doc():
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="build")
+    ap.add_argument("--xml-name", default="doc.xml", help="组装稿文件名；配合 init-draft 时用 draft.xml")
     ap.add_argument("--render", action="store_true", help="同时用本机 Chrome 渲染画板 PNG")
     a = ap.parse_args(argv)
     out = Path(a.out)
@@ -96,7 +99,10 @@ def main(argv=None):
     if S.WARN:
         print("画板文字超宽：\n" + "\n".join(S.WARN))
         return 1
-    xml = doc().save(out / "doc.xml")
+    if out.is_absolute():
+        print("--out 要用相对路径：画板路径 @./<out>/svg/... 相对执行 lark-cli 的当前目录")
+        return 2
+    xml = doc(svg_dir=(out / "svg").as_posix()).save(out / a.xml_name)
     print("已生成 %s、%s" % (xml, svg))
     r1 = subprocess.run([sys.executable, str(HERE / "lint_docxml.py"), str(xml)]).returncode
     args = [sys.executable, str(HERE / "check_svg.py"), str(svg)]

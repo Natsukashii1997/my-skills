@@ -7,7 +7,9 @@
 检查：有 viewBox、宽 1200；所有图形和文字都在画布内（飞书按全部元素的外框缩放，
 越界会把内容压小）；粗体英文与中文不混在同一个 <text> 的 tspan 里；不用飞书会降级的
 mask、clipPath、pattern 和非阴影 filter。文字宽度按「中文 1 个字号、ASCII 0.58」估算。
-退出码：0 通过，1 有错误，2 输入读不了。
+退出码：0 通过（要了 --render 时也渲染成功）；1 有错误；2 输入读不了；
+3 检查无错误但渲染没完成（找不到 Chrome 或渲染失败），目视自查还没做，不能算完整通过。
+<path> 与 transform 不估算边界，出现时提醒，越界要靠渲染图和写入后的 board_bbox.py 核对。
 """
 
 import argparse
@@ -67,6 +69,8 @@ def check(path, want_width):
 
     for el in root.iter():
         tag = el.tag.replace(NS, "")
+        if tag == "path" or el.get("transform"):
+            warns.append("<%s> 用了 %s，本脚本不估算其边界，以渲染图和 board_bbox.py 为准" % (tag, "path" if tag == "path" else "transform"))
         if tag in ("mask", "clipPath", "pattern", "foreignObject", "image"):
             warns.append("用了 <%s>，飞书会降级成图片或丢失" % tag)
         if tag == "filter":
@@ -109,10 +113,10 @@ def check(path, want_width):
 
 
 def render(svg, png_dir, size):
-    """渲染前给 3 秒虚拟时间，等字体就绪再截图（无头截图可能停在字体未加载的状态）。"""
+    """渲染前给 3 秒虚拟时间，等字体就绪再截图。返回 (是否成功, 说明)。"""
     chrome = next((c for c in CHROME_CANDIDATES if Path(c).exists()), None) or shutil.which("google-chrome")
     if not chrome:
-        return "找不到本机 Chrome，跳过渲染"
+        return False, "找不到本机 Chrome，渲染没做"
     png_dir.mkdir(parents=True, exist_ok=True)
     out = png_dir / (Path(svg).stem + ".png")
     W, H = size
@@ -122,8 +126,10 @@ def render(svg, png_dir, size):
     try:
         subprocess.run(cmd, check=True, capture_output=True, timeout=60)
     except (subprocess.SubprocessError, OSError) as e:
-        return "渲染失败：%s" % e
-    return "已渲染 %s" % out
+        return False, "渲染失败：%s" % e
+    if not out.exists() or out.stat().st_size == 0:
+        return False, "渲染失败：没有生成 PNG"
+    return True, "已渲染 %s，打开看一遍" % out
 
 
 def main(argv=None):
@@ -132,7 +138,7 @@ def main(argv=None):
     ap.add_argument("--width", type=int, default=1200, help="标准宽度，0 表示不查")
     ap.add_argument("--render", metavar="PNG_DIR", help="用本机 Chrome 无头渲染 PNG 到该目录")
     a = ap.parse_args(argv)
-    bad = unreadable = 0
+    bad = unreadable = render_missing = 0
     for p in a.svgs:
         errs, warns, size = check(p, a.width)
         status = "不通过" if errs else "通过"
@@ -146,8 +152,14 @@ def main(argv=None):
             continue
         bad += bool(errs)
         if a.render:
-            print(render(p, Path(a.render), size))
-    return 2 if unreadable else 1 if bad else 0
+            ok, msg = render(p, Path(a.render), size)
+            print(("" if ok else "RENDER ") + msg)
+            render_missing += not ok
+    if unreadable:
+        return 2
+    if bad:
+        return 1
+    return 3 if render_missing else 0
 
 
 if __name__ == "__main__":

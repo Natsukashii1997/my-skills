@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """找出作者在上次写入之后的手改，改写前必须全部保留。
 
-    # 上次写入后回读保存的快照 vs 现在回读的快照
-    python3 diff_handedits.py last-write.full.json now.full.json
-    # 也可以拿改前改后两份快照核对「只动了该动的地方」
+    # 上次写入后的快照 vs 现在的快照（含画板内部内容）
+    python3 diff_handedits.py last-write.full.json now.full.json \
+        --boards-before boards-last/ --boards-after boards-now/
+    # 核对改前改后「只动了该动的地方」
     python3 diff_handedits.py before.full.json after.full.json --ignore-tag hr
 
-逐块比较「块类型＋关键样式＋可见文字」，块 ID 与修订号不参与比较。输出 unified diff：
-「-」是上次写入时的样子，「+」是现在的样子。退出码：0 无差异，1 有差异，2 输入读不了。
+比较范围：
+- 文档 XML 的每个块：块类型、全部属性（块 ID 除外，资源 token、列宽、分栏比例、颜色都算）、
+  可见文字，以及段内每个行内元素的标签、属性和文字（加粗、斜体、颜色、链接、提及等）；
+- 画板内部内容：XML 里只有画板 token，内容要另存。用
+  `lark-cli whiteboard +query --as user --whiteboard-token T --output_as raw > DIR/T.json`
+  给两边各存一份，传 --boards-before / --boards-after，逐板比较节点。
+
+退出码：0 全部比较过且无差异；1 有差异；2 输入读不了；
+3 XML 无差异，但有画板没比较内容（没给画板目录或缺某张板的快照）——结果未知，不能当作无差异，
+  原地 overwrite 前必须补齐画板比较或改用局部块操作。
 """
 
 import argparse
@@ -18,9 +27,9 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-BLOCK_TAGS = {"title", "h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "th", "td", "pre",
-              "hr", "whiteboard", "img", "callout", "blockquote", "table", "grid", "sheet", "file"}
-STYLE_ATTRS = ("emoji", "background-color", "border-color", "text-color", "type", "lang", "width")
+TEXT_BLOCKS = {"title", "p", "li", "th", "td", "pre", "h1", "h2", "h3", "h4", "h5", "h6",
+               "checkbox"}
+DROP_ATTRS = {"id", "comment-refs"}
 
 
 def load(path):
@@ -34,18 +43,19 @@ def load(path):
     return ET.fromstring("<root>%s</root>" % raw)
 
 
-def inline_marks(node):
-    """段内强调：加粗、红字、链接，转成可比较的标记。"""
+def attrs(el):
+    items = sorted((k, v) for k, v in el.attrib.items() if k not in DROP_ATTRS)
+    return " ".join("%s=%s" % kv for kv in items)
+
+
+def inline_repr(node):
+    """段内每个行内元素：标签＋属性＋文字。"""
     out = []
     for n in node.iter():
         if n is node:
             continue
-        if n.tag in ("b", "strong"):
-            out.append("**%s**" % "".join(n.itertext()))
-        if n.tag == "span" and n.get("text-color"):
-            out.append("{%s:%s}" % (n.get("text-color"), "".join(n.itertext())))
-        if n.tag == "a":
-            out.append("[%s](%s)" % ("".join(n.itertext()), n.get("href")))
+        a = attrs(n)
+        out.append("<%s%s>%s" % (n.tag, " " + a if a else "", "".join(n.itertext())))
     return out
 
 
@@ -56,23 +66,52 @@ def lines(root, ignore):
         for c in n:
             if c.tag in ignore:
                 continue
-            if c.tag in BLOCK_TAGS:
-                attrs = " ".join("%s=%s" % (k, c.get(k)) for k in STYLE_ATTRS if c.get(k))
-                if c.tag in ("p", "li", "th", "td", "pre", "title") or re.match(r"h\d", c.tag):
-                    txt = re.sub(r"\s+", " ", "".join(c.itertext())).strip()
-                    marks = inline_marks(c)
-                    out.append("%s<%s%s> %s%s" % ("  " * depth, c.tag, " " + attrs if attrs else "",
-                                                   txt, ("  ⟨%s⟩" % " ".join(marks)) if marks else ""))
-                    continue
-                if c.tag == "whiteboard":
-                    out.append("%s<whiteboard token=%s>" % ("  " * depth, c.get("token")))
-                    continue
-                out.append("%s<%s%s>" % ("  " * depth, c.tag, " " + attrs if attrs else ""))
-                walk(c, depth + 1)
+            a = attrs(c)
+            head = "%s<%s%s>" % ("  " * depth, c.tag, " " + a if a else "")
+            if c.tag in TEXT_BLOCKS:
+                txt = re.sub(r"\s+", " ", "".join(c.itertext())).strip()
+                marks = inline_repr(c)
+                out.append("%s %s%s" % (head, txt, ("  ⟨%s⟩" % " | ".join(marks)) if marks else ""))
             else:
-                walk(c, depth)
+                out.append(head)
+                walk(c, depth + 1)
     walk(root, 0)
     return out
+
+
+def board_tokens(root):
+    return [w.get("token") for w in root.iter("whiteboard") if w.get("token")]
+
+
+def board_nodes(path):
+    """画板 raw 快照 → 可比较的节点行（去掉节点 id，坐标取整）。"""
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    nodes = d.get("data", {}).get("nodes", d.get("nodes"))
+    if not isinstance(nodes, list):
+        raise ValueError("%s 里没有 data.nodes" % path)
+    rows = []
+    for n in nodes:
+        m = {k: v for k, v in n.items() if k not in ("id", "z_index")}
+        for k in ("x", "y", "width", "height"):
+            if isinstance(m.get(k), (int, float)):
+                m[k] = round(m[k])
+        rows.append(json.dumps(m, ensure_ascii=False, sort_keys=True))
+    return sorted(rows)
+
+
+def compare_boards(tokens_a, tokens_b, dir_a, dir_b):
+    """返回 (差异行, 未比较的 token)。"""
+    diffs, unknown = [], []
+    for t in sorted(set(tokens_a) & set(tokens_b)):
+        pa, pb = (Path(dir_a) / ("%s.json" % t)) if dir_a else None, (Path(dir_b) / ("%s.json" % t)) if dir_b else None
+        if not pa or not pb or not pa.exists() or not pb.exists():
+            unknown.append(t)
+            continue
+        na, nb = board_nodes(pa), board_nodes(pb)
+        if na != nb:
+            d = list(difflib.unified_diff(na, nb, "画板 %s 上次" % t, "画板 %s 现在" % t, n=0, lineterm=""))
+            diffs.extend(d[:40] + (["…（画板 %s 还有 %d 行差异）" % (t, len(d) - 40)] if len(d) > 40 else []))
+    return diffs, unknown
 
 
 def main(argv=None):
@@ -80,22 +119,32 @@ def main(argv=None):
     ap.add_argument("before")
     ap.add_argument("after")
     ap.add_argument("--ignore-tag", action="append", default=[], help="比较时忽略的块类型，如 hr")
+    ap.add_argument("--boards-before", help="before 一侧的画板 raw 快照目录（<token>.json）")
+    ap.add_argument("--boards-after", help="after 一侧的画板 raw 快照目录")
     ap.add_argument("--context", type=int, default=1)
     a = ap.parse_args(argv)
     try:
         b, c = load(a.before), load(a.after)
-    except (OSError, ValueError, KeyError, ET.ParseError) as e:
+        board_diff, unknown = compare_boards(board_tokens(b), board_tokens(c), a.boards_before, a.boards_after)
+    except (OSError, ValueError, KeyError, ET.ParseError, json.JSONDecodeError) as e:
         print("输入读不了：%s" % e)
         return 2
     lb, lc = lines(b, set(a.ignore_tag)), lines(c, set(a.ignore_tag))
     diff = list(difflib.unified_diff(lb, lc, "上次写入", "现在", n=a.context, lineterm=""))
-    if not diff:
-        print("无差异：%d 块一致" % len(lb))
-        return 0
-    changed = sum(1 for d in diff if d[:1] in "+-" and not d.startswith(("+++", "---")))
-    print("\n".join(diff))
-    print("\n共 %d 行差异。改写前把「+」行的手改全部并入新稿。" % changed)
-    return 1
+    if diff:
+        print("\n".join(diff))
+    if board_diff:
+        print("\n".join(board_diff))
+    changed = sum(1 for d in diff + board_diff if d[:1] in "+-" and not d.startswith(("+++", "---")))
+    if unknown:
+        print("未比较画板内容：%s（缺 raw 快照）。结果未知，不能当作无差异。" % ", ".join(unknown))
+    if changed:
+        print("\n共 %d 行差异。改写前把「+」行的手改全部并入新稿。" % changed)
+        return 1
+    if unknown:
+        return 3
+    print("无差异：%d 块一致，画板 %d 张已比较" % (len(lb), len(set(board_tokens(b)) & set(board_tokens(c)))))
+    return 0
 
 
 if __name__ == "__main__":

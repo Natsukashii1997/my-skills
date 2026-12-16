@@ -6,9 +6,11 @@
     python3 lint_docxml.py doc.xml
     python3 lint_docxml.py readback.json --compare doc.xml --key "关键段落片段"
     python3 lint_docxml.py doc.xml --profile refine      # 精修别人的文档：不要求文首块和核心问题
+    python3 lint_docxml.py doc.xml --profile format      # 只美化：只查呈现，不查违规词（文字不许动）
 
 退出码：0 无错误（可能有提醒），1 有错误，2 输入读不了。
-只做确定性检查；通过不等于内容合格，正文仍要人读。
+只做确定性检查；通过不等于内容合格，正文仍要人读。--compare 是回读抽检（标题、文字块数、
+画板/表格/分割线数、链接、关键段落），不是全文保真证明；全文差异用 diff_handedits.py。
 """
 
 import argparse
@@ -214,14 +216,18 @@ def lint(root, profile, extra_banned=(), core_exempt=(), allow=()):
         if re.search(r"[<>&]", "".join(pre.itertext())):
             f.err("CODE_ENTITY", "代码块里有 < > &，飞书会原样显示实体：「%s」" % short(vis(pre)))
 
-    # 10 画板
+    # 10 画板：新写的画板必须是 SVG；回读里带 token 的是已写入的画板，不看 type
     for wb in root.iter("whiteboard"):
-        if (wb.get("type") or "").lower() in ("mermaid", "plantuml"):
-            f.err("WB_NOT_SVG", "画板用了 %s，标准是 SVG" % wb.get("type"))
+        if wb.get("token"):
+            continue
+        if (wb.get("type") or "").lower() != "svg":
+            f.err("WB_NOT_SVG", "画板类型是 %s，标准是 SVG" % (wb.get("type") or "(未写)"))
+        elif not wb.get("path"):
+            f.err("WB_NO_SOURCE", "SVG 画板没有 path 指向源文件")
 
-    # 11 违规词（代码块不查）
+    # 11 违规词（代码块不查；只美化不改文字，所以 format 档不查）
     text = visible_text(root)
-    for w, why in list(BANNED) + [(w, "自定义") for w in extra_banned]:
+    for w, why in ([] if profile == "format" else list(BANNED) + [(w, "自定义") for w in extra_banned]):
         if w in allow:
             continue
         for m in re.finditer(re.escape(w), text):
@@ -260,6 +266,15 @@ def visible_text(root):
     return "".join(out)
 
 
+def root_title(root):
+    t = root.find("title")
+    return vis(t) if t is not None else ""
+
+
+def text_block_count(root):
+    return sum(1 for n in root.iter() if n.tag in ("p", "li", "th", "td", "pre", "h1", "h2", "h3", "h4", "checkbox"))
+
+
 def outline(root):
     return [(n.tag, vis(n)) for n in root.iter() if n.tag in ("h1", "h2", "h3")]
 
@@ -267,6 +282,12 @@ def outline(root):
 def compare(a_root, b_root, keys):
     """回读核对：标题、画板数、链接数、关键段落。a=本次回读，b=本地组装稿。"""
     f = Finding()
+    ta0, tb0 = root_title(a_root), root_title(b_root)
+    if tb0 and ta0 != tb0:
+        f.err("TITLE_DIFF", "文档标题：回读「%s」，本地「%s」" % (ta0, tb0))
+    na, nb = text_block_count(a_root), text_block_count(b_root)
+    if na != nb:
+        f.err("COUNT_DIFF", "文字块数：回读 %d，本地 %d" % (na, nb))
     oa, ob = outline(a_root), outline(b_root)
     if oa != ob:
         sa, sb = set(oa), set(ob)
@@ -299,8 +320,9 @@ def compare(a_root, b_root, keys):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("input")
-    ap.add_argument("--profile", choices=["full", "refine"], default="full",
-                    help="full：新建与整篇重写，查全部规范；refine：精修别人的文档，不要求文首块与核心问题")
+    ap.add_argument("--profile", choices=["full", "refine", "format"], default="full",
+                    help="full：新建与整篇重写，查全部规范；refine：精修别人的文档，不要求文首块与核心问题；"
+                         "format：只美化，另外不查违规词")
     ap.add_argument("--ban", action="append", default=[], help="追加违规词，可重复")
     ap.add_argument("--allow", action="append", default=[], help="本篇允许出现的违规词（如业务文档里的「分钟」），可重复")
     ap.add_argument("--core-exempt", action="append", default=[], help="不要求核心问题的一级标题，如「学习巩固」")
@@ -316,6 +338,7 @@ def main(argv=None):
     f, s = lint(root, a.profile, a.ban, a.core_exempt, a.allow)
     print("统计：" + "，".join("%s=%s" % kv for kv in s.items()))
     if other is not None:
+        print("回读抽检（不是全文保真证明，全文差异用 diff_handedits.py）")
         c = compare(root, other, a.key)
         f.errors += c.errors
         f.warns += c.warns

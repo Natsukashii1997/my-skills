@@ -20,6 +20,7 @@ import diff_handedits  # noqa: E402
 import docx_kit as K  # noqa: E402
 import example_build  # noqa: E402
 import lint_docxml  # noqa: E402
+import overwrite_guard  # noqa: E402
 import svg_kit as S  # noqa: E402
 
 
@@ -206,6 +207,126 @@ class DiffTest(Tmp):
         b = self.write("b.xml", "<hr/><h1>章</h1>" + K.P("句。"))
         code, out = run(diff_handedits.main, [a, b, "--ignore-tag", "hr"])
         self.assertEqual(code, 0, out)
+
+
+class DiffDepthTest(Tmp):
+    """第 1 轮审查 LDR242-P1-01：样式、资源、布局和画板内部改动都要看得见。"""
+
+    def pair(self, a, b, *extra):
+        return run(diff_handedits.main, [self.write("a.xml", a), self.write("b.xml", b)] + list(extra))
+
+    def test_inline_color_change_detected(self):
+        code, out = self.pair(K.P("结论" + K.EM("红")), K.P("结论<b>红</b>"))
+        self.assertEqual(code, 1, out)
+
+    def test_image_token_change_detected(self):
+        code, out = self.pair('<img src="TOKEN_A"/>', '<img src="TOKEN_B"/>')
+        self.assertEqual(code, 1, out)
+        self.assertIn("TOKEN_B", out)
+
+    def test_table_width_change_detected(self):
+        code, out = self.pair(K.T(["a"], [["1"]], [200]), K.T(["a"], [["1"]], [400]))
+        self.assertEqual(code, 1, out)
+
+    def board_dirs(self, nodes_a, nodes_b):
+        for d, nodes in (("ba", nodes_a), ("bb", nodes_b)):
+            self.write("%s/WB1.json" % d, json.dumps({"ok": True, "data": {"nodes": nodes}}))
+        return ["--boards-before", str(self.d / "ba"), "--boards-after", str(self.d / "bb")]
+
+    def test_board_inner_edit_detected(self):
+        doc = '<whiteboard token="WB1"></whiteboard>'
+        n1 = [{"id": "a", "type": "text_shape", "x": 1, "y": 1, "text": {"text": "原文"}}]
+        n2 = [{"id": "a", "type": "text_shape", "x": 1, "y": 1, "text": {"text": "作者改过"}}]
+        code, out = self.pair(doc, doc, *self.board_dirs(n1, n2))
+        self.assertEqual(code, 1, out)
+        self.assertIn("作者改过", out)
+
+    def test_board_unchanged_passes(self):
+        doc = '<whiteboard token="WB1"></whiteboard>'
+        n = [{"id": "a", "type": "text_shape", "x": 1, "y": 1, "text": {"text": "同"}}]
+        code, out = self.pair(doc, doc, *self.board_dirs(n, n))
+        self.assertEqual(code, 0, out)
+
+    def test_board_not_compared_is_unknown(self):
+        doc = '<whiteboard token="WB1"></whiteboard>'
+        code, out = self.pair(doc, doc)
+        self.assertEqual(code, 3, out)
+        self.assertIn("未比较画板内容", out)
+
+
+class OverwriteGuardTest(Tmp):
+    """第 1 轮审查 LDR242-P1-04/05：overwrite 前的机械关卡。"""
+
+    def cur(self, content, refmap=None):
+        doc = {"content": content, "document_id": "D", "revision_id": 7}
+        if refmap is not None:
+            doc["reference_map"] = refmap
+        return self.write("cur.json", json.dumps({"ok": True, "data": {"document": doc}}, ensure_ascii=False))
+
+    def test_plain_doc_passes(self):
+        code, out = run(overwrite_guard.main, [self.cur(GOOD), self.write("n.xml", GOOD), "--handedits-exit", "0"])
+        self.assertEqual(code, 0, out)
+
+    def test_comments_block(self):
+        code, out = run(overwrite_guard.main, [self.cur(GOOD, {"comments": {"c1": {}}}),
+                                               self.write("n.xml", GOOD), "--handedits-exit", "0"])
+        self.assertEqual(code, 1)
+        self.assertIn("reference_map", out)
+
+    def test_image_blocks(self):
+        code, out = run(overwrite_guard.main, [self.cur(GOOD + '<img src="T"/>'),
+                                               self.write("n.xml", GOOD), "--handedits-exit", "0"])
+        self.assertEqual(code, 1)
+        self.assertIn("img", out)
+
+    def test_boards_need_verified_diff_and_redraw(self):
+        cur = self.cur(GOOD + '<whiteboard token="W1"></whiteboard>')
+        new_ok = self.write("n.xml", GOOD + K.WB("x"))
+        self.assertEqual(run(overwrite_guard.main, [cur, new_ok, "--handedits-exit", "3"])[0], 1)
+        self.assertEqual(run(overwrite_guard.main, [cur, self.write("m.xml", GOOD), "--handedits-exit", "0"])[0], 1)
+        self.assertEqual(run(overwrite_guard.main, [cur, self.write("m.xml", GOOD), "--handedits-exit", "0",
+                                                    "--drop-board", "W1"])[0], 0)
+        self.assertEqual(run(overwrite_guard.main, [cur, new_ok, "--handedits-exit", "0"])[0], 0)
+
+
+class ReviewRound1LintTest(Tmp):
+    """第 1 轮审查 LDR242-P2-02/03/05。"""
+
+    def test_format_profile_skips_banned_words(self):
+        bad = K.H(1, "纪要") + K.P("建议 5 分钟！")
+        self.assertEqual(run(lint_docxml.main, [self.write("b.xml", bad), "--profile", "refine"])[0], 1)
+        code, out = run(lint_docxml.main, [self.write("b.xml", bad), "--profile", "format"])
+        self.assertEqual(code, 0, out)
+
+    def test_whiteboard_without_svg_type_fails(self):
+        for wb in ('<whiteboard path="@./a.svg"></whiteboard>', '<whiteboard type="blank"></whiteboard>',
+                   '<whiteboard type="svg"></whiteboard>'):
+            code, out = run(lint_docxml.main, [self.write("b.xml", GOOD + wb)])
+            self.assertEqual(code, 1, wb)
+        stored = GOOD + '<whiteboard token="ABC"></whiteboard>'
+        self.assertEqual(run(lint_docxml.main, [self.write("s.xml", stored)])[0], 0)
+
+    def test_compare_checks_title(self):
+        other = GOOD.replace("主题｜副标题", "主题｜另一个副标题")
+        code, out = run(lint_docxml.main, [self.write("r.xml", GOOD), "--compare", self.write("l.xml", other)])
+        self.assertIn("TITLE_DIFF", out)
+
+
+class RenderStatusTest(Tmp):
+    """第 1 轮审查 LDR242-P2-04：渲染没做不能当通过。"""
+
+    def test_missing_chrome_returns_3(self):
+        S.WARN.clear()
+        p = example_build.board(self.d)
+        saved_c, saved_w = check_svg.CHROME_CANDIDATES, check_svg.shutil.which
+        check_svg.CHROME_CANDIDATES = ["/nonexistent/chrome"]
+        check_svg.shutil.which = lambda _n: None
+        try:
+            code, out = run(check_svg.main, [str(p), "--render", str(self.d / "png")])
+        finally:
+            check_svg.CHROME_CANDIDATES, check_svg.shutil.which = saved_c, saved_w
+        self.assertEqual(code, 3, out)
+        self.assertIn("渲染没做", out)
 
 
 if __name__ == "__main__":

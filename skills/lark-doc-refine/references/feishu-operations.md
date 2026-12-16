@@ -1,6 +1,6 @@
 # 飞书执行参考
 
-进入文档读写阶段时读取。下面命令里的 `"$SKILL_DIR"` 是本技能目录的绝对路径，执行前先 `SKILL_DIR=/本技能目录的绝对路径` 赋值（主 SKILL.md 开头）。表达、模式和交付范围以主 `SKILL.md` 为准；写作与版式以 [writing-standards.md](writing-standards.md) 为准；本文件只规定原生操作路径。第 1–2 节是精修副本，第 3 节是新建与原地改写，两条路共用第 4–6 节。先读取已安装的 `lark-doc`、`lark-drive`；画板分支再读取 `lark-whiteboard`。本机这些技能位于 `/Users/nat/.agents/skills/`，路径变化时重新发现。
+进入文档读写阶段时读取。命令块里用到脚本的，第一行都写 `SKILL_DIR=/本技能目录的绝对路径`，照抄时换成真实路径，单独复制一个块也能执行（主 SKILL.md 开头）。表达、模式和交付范围以主 `SKILL.md` 为准；写作与版式以 [writing-standards.md](writing-standards.md) 为准；本文件只规定原生操作路径。第 1–2 节是精修副本，第 3 节是新建与原地改写，两条路共用第 4–6 节。先读取已安装的 `lark-doc`、`lark-drive`；画板分支再读取 `lark-whiteboard`。本机这些技能位于 `/Users/nat/.agents/skills/`，路径变化时重新发现。
 
 ## 1. 身份与副本基线
 
@@ -75,37 +75,91 @@ lark-cli --profile codex docs +update --as user --doc 'DOC' \
 
 ## 3. 新建与原地改写
 
-### 新建
+### 新建（继承 lark-doc 的从零创作工作流）
 
-在本次工作目录里组装：参照 `scripts/example_build.py`，用 `docx_kit` 写 `doc.xml`、`svg_kit` 画 `svg/*.svg`，跑通 `lint_docxml.py` 与 `check_svg.py` 再写入。在工作目录里执行（画板路径 `@./svg/...` 相对当前目录）：
+新建按已安装 `lark-doc/references/lark-doc-create-workflow.md` 的 8 步走，本 skill 的写作与版式标准是叠加在上面的内容与版式约束，不另起一套流程：
+
+| lark-doc 步骤 | 本 skill 要做的 |
+| --- | --- |
+| Step 1 读者任务与硬约束 | 主 SKILL.md「新建流程」第 1 步：读者、用途、系列、事实来源；同系列先 fetch 已有篇 |
+| Step 2 选 genre contract | 培训课件、手册一般按 `route-knowledge`，方案按 `route-workplace`；读对应文件后确认 |
+| Step 3 资料与表达机会 | 「新建流程」第 2 步：主线、一级章节、核心问题、画板清单；表达方式按 writing-standards 第 5–10 条 |
+| Step 4 Presentation Decision＋init-draft | `presentation_mode` 一般为 `normal`；画板写进 `visual_plan.blocks`；实际执行 init-draft，记下 `cwd`、`workspace`、`draft_path` |
+| Step 5 写 release candidate | 用 `example_build.py` 的写法组装，输出到 `<cwd>/<draft_path>`，SVG 放 `<workspace>/svg/`，画板路径写 `@./<workspace>/svg/NAME.svg` |
+| Step 6 Draft Profile Check | 先 `docs +script --command parse`（看 `data.assessment.status`），再跑本 skill 的 `lint_docxml.py`、`check_svg.py` |
+| Step 7 创建 | `docs +create` 用同一个 `draft_path`；有 warning 或局部失败不重建，按 update 流程最小修复 |
+| Step 8 交付 | 主 SKILL.md「新建流程」第 6 步 |
 
 ```bash
-# 放到知识库节点下（wiki 节点 token）或文件夹下；个人空间用 --parent-position my_library
+SKILL_DIR=/本技能目录的绝对路径
+cd /本次工作目录
+# Step 4：JSON 字段按 Step 1–3 的结论填写，不照抄
+lark-cli --profile codex docs +script --command init-draft --format json \
+  --presentation-decision '{"audience":"…","reader_task":"…","genre_contract":"route-knowledge","adapter":null,"presentation_mode":"normal","visual_plan":{"reason":"…","blocks":[{"type":"whiteboard","min_count":1,"purpose":"…"}]}}'
+# Step 5：组装脚本把 doc.xml 写到 <draft_path>，SVG 写到 <workspace>/svg/
+# Step 6
+lark-cli --profile codex docs +script --command parse --content @./WORKSPACE/draft.xml --format json
+python3 "$SKILL_DIR"/scripts/lint_docxml.py ./WORKSPACE/draft.xml
+python3 "$SKILL_DIR"/scripts/check_svg.py ./WORKSPACE/svg/*.svg --render ./WORKSPACE/png/
+# Step 7：放到知识库节点下（wiki 节点 token）或文件夹下；个人空间用 --parent-position my_library
 lark-cli --profile codex docs +create --as user \
-  --parent-token 'WIKI_NODE_OR_FOLDER' --content @./doc.xml > ./create.json
+  --parent-token 'WIKI_NODE_OR_FOLDER' --content @./WORKSPACE/draft.xml > ./create.json
 ```
 
-从响应记下 `data.document.document_id`、`url` 和 `new_blocks` 里的画板 token；结果未知先按标题在目标位置查重再决定是否重建。随后按第 6 节回读核验，并把这次回读保存为 `after-write.full.json`，下次改写时拿它找作者手改。
+从响应记下 `data.document.document_id`、`url` 和 `new_blocks` 里的画板 token；结果未知先按标题在目标位置查重再决定是否重建。随后按第 6 节回读核验，并保存两样东西供下次改写找手改：回读快照 `after-write.full.json`，以及每张画板的 raw 快照 `boards-after-write/<token>.json`（命令见下）。2026-12-16 实测 init-draft、parse（`status: passed`）与这里的组装稿衔接正常。
 
-### 原地改写（用户点名改原文时）
+### 原地改写（只在用户明确要求直接改原文时）
 
-1. **备份**：完整回读当前版本存 `backup-revN.full.json`（N 为当前 revision），记下 revision 作为回滚点（`docs +history-revert` 可回到该版本）。证据放项目约定的证据目录；没有约定时放 `~/Library/Application Support/lark-doc-refine/evidence/<日期-主题>/`。
-2. **找手改**：拿上次写入后的回读快照对比现在：
+用户说「更新一下那篇」「再改改」而没说改原文，不走这里，走精修副本或先问一句改哪里。本 skill 之前写的文档也不因此获得原地写入权限。
+
+```bash
+SKILL_DIR=/本技能目录的绝对路径
+cd "/证据目录"   # 项目约定的证据目录；没有约定时用 ~/Library/Application Support/lark-doc-refine/evidence/<日期-主题>/
+
+# 1. 备份并记两种版本号：revision_id 用于并发保护，history_version_id 用于回滚
+lark-cli --profile codex docs +fetch --as user --doc 'DOC_URL' --detail full > ./backup.full.json
+lark-cli --profile codex docs +history-list --as user --doc 'DOC_URL' --page-size 5 > ./history.json
+#   backup.full.json 的 data.document.revision_id 记为 REV；
+#   history.json 里 revision_id 等于 REV 的那条 entries[].history_version_id 记为 HVID（2026-12-16 实测两者是不同的号）
+
+# 2. 存当前每张画板的 raw 快照（token 从 backup.full.json 的 <whiteboard token=…> 取，逐张执行）
+mkdir -p ./boards-now
+lark-cli --profile codex whiteboard +query --as user --whiteboard-token 'TOKEN' --output_as raw > ./boards-now/TOKEN.json
+
+# 3. 找手改：上次写入后的快照 vs 现在，带画板目录
+python3 "$SKILL_DIR"/scripts/diff_handedits.py ./after-write.full.json ./backup.full.json \
+  --boards-before ./boards-after-write --boards-after ./boards-now
+#   退出码 1：「+」行是作者手改，全部并入新稿；退出码 3：有画板没比较（缺上次快照），结果未知；
+#   没有上次快照时，通读全文，把与本 skill 标准不同的写法当作作者有意为之，先问或保留。
+```
+
+4. **整篇重写前过关卡**：手改并入新稿后，重新回读、重跑第 3 步直到退出码 0，再跑：
 
    ```bash
-   python3 "$SKILL_DIR"/scripts/diff_handedits.py ./after-write.full.json ./backup-revN.full.json
+   SKILL_DIR=/本技能目录的绝对路径
+   python3 "$SKILL_DIR"/scripts/overwrite_guard.py ./backup.full.json ./new.xml --handedits-exit 0
    ```
 
-   「+」行是作者改过的地方，全部并入新稿，并按这些改法统一全文同类写法。没有上次快照时，通读全文，把与本 skill 标准不同的样式当作作者有意为之，先问或保留。
-3. **写入**：整篇重写用 overwrite（文档 ID、链接不变）；局部改动用第 2 节的块操作。
+   关卡拦下（有评论锚点、图片/附件/视频/嵌入表等资源、画板没核过或没重画、新稿画板不是带源文件的 SVG）就不用 overwrite，改用第 2 节的区间 `block_replace`、`block_move_after` 绕开这些块。用户同意删掉的画板用 `--drop-board TOKEN` 声明。overwrite 不传 `--reference-map`：评论等引用经 overwrite 回放能否保住没有验证，所以关卡直接拦下有引用的文档。
+5. **写入**：
 
    ```bash
    lark-cli --profile codex docs +update --as user \
-     --doc 'DOC_URL' --command overwrite --content @./doc.xml --revision-id N
+     --doc 'DOC_URL' --command overwrite --content @./new.xml --revision-id REV
    ```
 
-   overwrite 重建全部块：2026-12-16 实测画板随新稿 SVG 重建、token 换新，文档 ID 与链接不变。图片、附件、评论锚点未实测，按会丢失处理；新稿给不出这些资源时不用 overwrite，改用区间 `block_replace` 绕开资源块。
-4. **核对**：回读后跑 `diff_handedits.py backup-revN.full.json after.full.json`，确认差异只在计划改动的地方；只补分割线这类改动加 `--ignore-tag hr`，应为无差异。
+   overwrite 清空并重建全文：2026-12-16 实测画板随新稿 SVG 重建、token 换新，文档 ID 与链接不变。
+6. **核对**：回读后跑 `diff_handedits.py ./backup.full.json ./after.full.json`，确认差异只在计划改动的地方；只补分割线这类改动加 `--ignore-tag hr`，应为无差异。再按第 6 节抽检、量画板外框，并存新的 `after-write.full.json` 与画板快照。
+7. **回滚**（核对不过或改坏时）：
+
+   ```bash
+   SKILL_DIR=/本技能目录的绝对路径
+   lark-cli --profile codex docs +history-revert --as user --doc 'DOC_URL' --history-version-id 'HVID'
+   lark-cli --profile codex docs +fetch --as user --doc 'DOC_URL' --detail full > ./after-revert.full.json
+   python3 "$SKILL_DIR"/scripts/diff_handedits.py ./backup.full.json ./after-revert.full.json
+   ```
+
+   回滚后 diff（带画板快照目录）应无差异。2026-12-16 在测试文档上实测：追加一段后按 `history_version_id` 回滚，正文 83 块、画板 token 和画板内容都与改前一致。
 
 ## 4. 原生组件语法
 
@@ -113,7 +167,7 @@ lark-cli --profile codex docs +create --as user \
 
 ```xml
 <blockquote><p><b>核心问题</b>：本章要回答的问题。</p></blockquote>
-<p>正文，<b><span text-color="rgb(216,57,49)">关键结论</span></b>一段最多一处。</p>
+<p>正文，<b><span text-color="rgb(216,57,49)">关键结论</span></b>节制使用。</p>
 <callout emoji="📖" background-color="rgb(240,244,255)" border-color="rgb(130,167,252)">
   <p><b>术语</b>：一句话定义。</p>
 </callout>
@@ -146,6 +200,7 @@ lark-cli --profile codex docs +create --as user \
 画板一律用 SVG，不用 Mermaid；风格和自检要求见 writing-standards 第 10 条。精修时已有非空画板保留内容，只移动其文档块；补充图示用独立新板，确认新 token 不在源文画板清单里再写。
 
 ```bash
+SKILL_DIR=/本技能目录的绝对路径
 # 1. 画：参照 scripts/example_build.py 的 board()，用 svg_kit 生成 svg/NAME.svg，svg_kit.WARN 必须为空
 # 2. 本地自检并用本机 Chrome 无头渲染 PNG，打开看
 python3 "$SKILL_DIR"/scripts/check_svg.py svg/*.svg --render png/
@@ -168,6 +223,7 @@ lark-cli --profile codex whiteboard +update --as user \
 写入后逐张核对（2026-12-16 实测可用）：
 
 ```bash
+SKILL_DIR=/本技能目录的绝对路径
 # 外框必须等于 viewBox，不等说明有元素越界，飞书会把内容压小
 lark-cli --profile codex whiteboard +query --as user \
   --whiteboard-token 'BOARD_TOKEN' --output_as raw > ./board.raw.json
@@ -187,11 +243,13 @@ lark-cli --profile codex whiteboard +export --as user \
 
 ## 6. 最终回读与验证边界
 
-新建与原地改写的回读核验（精修副本也适用前两条）：
+新建与原地改写的回读核验（精修副本也适用；精修别人文档 lint 加 `--profile refine`，只美化加 `--profile format`）：
 
 ```bash
+SKILL_DIR=/本技能目录的绝对路径
 lark-cli --profile codex docs +fetch --as user --doc 'DOC_URL' --detail full > ./after-write.full.json
-# 标题、画板数、表格数、分割线数、链接数与本地稿一致，关键段落都在，版式规则 0 错误
+# 回读抽检：标题、文字块数、画板/表格/分割线数、链接与本地稿一致，关键段落都在，版式 0 错误
+# 这不是全文保真证明；原地改写的全文差异用 diff_handedits.py
 python3 "$SKILL_DIR"/scripts/lint_docxml.py ./after-write.full.json --compare ./doc.xml \
   --key '关键段落片段一' --key '关键段落片段二'
 ```

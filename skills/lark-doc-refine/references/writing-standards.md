@@ -118,8 +118,8 @@
 ### 12. 写入与修改
 
 - 新建：DocxXML，`docs +create --parent-token <wiki 节点或文件夹>`（个人空间用 `--parent-position my_library`）；
-- 改动前先完整回读并备份，与上次写入后的回读快照 diff（`diff_handedits.py`），作者的手改全部保留并照着统一全文；
-- 整篇重写：`docs +update --command overwrite`，原地覆盖，文档 ID 和链接不变。overwrite 会重建全部块（2026-12-16 实测：画板按新稿里的 SVG 重建，token 换新）；图片、附件和评论锚点未实测，按会丢失处理：新稿里要能重新给出，给不出的不用 overwrite，改用区间 `block_replace` 绕开这些块；
+- 改动前先完整回读并备份，记下 `revision_id` 和回滚用的 `history_version_id`；与上次写入后的回读快照 diff（`diff_handedits.py`，画板内容靠 raw 快照比较），作者的手改全部保留并照着统一全文；
+- 整篇重写：`docs +update --command overwrite`，原地覆盖，文档 ID 和链接不变。overwrite 清空并重建全部块（2026-12-16 实测：画板按新稿里的 SVG 重建，token 换新），所以先过 `overwrite_guard.py`：有评论锚点、图片/附件/视频/嵌入表等资源，或画板没核过、没重画时拦下，改用区间 `block_replace` 绕开这些块；
 - 局部改动：`block_replace`；在某个块前面插入：先 `block_insert_after` 插到目标块后面，再 `block_move_after` 把目标块移到新块之后；每步后重新 fetch 取 ID；
 - 最后用 `diff_handedits.py` 对比改前改后，确认只动了该动的地方。
 
@@ -128,8 +128,8 @@
 ### 13. 自检
 
 - 组装后：`lint_docxml.py doc.xml` 0 错误（违规词、分割线、核心问题、代码块、画板类型），提醒逐条看过（高亮块配色、红字、表格、定义框），并看统计里的一级、二级标题数和画板数是否符合计划；
-- 画板：`check_svg.py` 0 错误、`svg_kit.WARN` 为空；
-- 写入后：回读 JSON 跑 `lint_docxml.py readback.json --compare doc.xml --key "关键段落"`，核对标题、画板数、链接数和关键段落；每张画板量外框；导出预览看一眼。
+- 画板：`check_svg.py --render` 退出码 0（3 表示渲染没做成，不算通过）、`svg_kit.WARN` 为空；
+- 写入后：回读 JSON 跑 `lint_docxml.py readback.json --compare doc.xml --key "关键段落"` 做抽检（标题、文字块数、画板/表格/分割线数、链接和关键段落），每张画板量外框，导出预览看一眼。抽检不是全文保真证明，原地改写的全文差异用 `diff_handedits.py`。
 
 ## 适用范围
 
@@ -137,7 +137,7 @@
 |---|---|
 | 新建；整篇重写或原地改写成体系的长文 | 全部 13 条，lint 用默认 `--profile full` |
 | 精修别人的文档（默认精修模式） | 第 4–11 条中不新增内容的部分：分割线、高亮块语义、红字节制、表格、代码块、SVG 画板、行文。文首信息块、核心问题只在能从原文直接提炼时加，否则列为建议；lint 用 `--profile refine` |
-| 只美化 | 只用呈现类：第 4、6、7、8、9 条，不新增任何句子；lint 用 `--profile refine` |
+| 只美化 | 只用呈现类：第 4、6、7、8、9 条，不新增任何句子；lint 用 `--profile format`（不查违规词，原文的「分钟」「！」照留） |
 | 短文（周报、纪要、通知类文档） | 不强加文首信息块和核心问题；分割线只在有多个一级标题时用 |
 
 保真规则（主 SKILL.md 第 1 步）高于本标准：标准要求新增的组件（核心问题、定义框、结论条）不能改变原文判断强度，也不能补造事实。

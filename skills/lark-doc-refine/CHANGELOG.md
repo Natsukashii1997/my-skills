@@ -15,11 +15,12 @@
 触发范围变了：从「只精修已有文档、排除从零起草」改为覆盖新建、精修副本、原地改写三种入口，按旧描述理解会漏用，所以升主版本。起因：常浩在管培生培训系列（01 AI 通识、02 AI 进阶、03 业务全景）多轮返工后定下一套飞书文档写作与版式标准，要求沉淀进本 skill，让新建和改写一次达标。
 
 - 新增：[写作与版式标准](references/writing-standards.md)，13 条（标题竖线结构、文首信息块、章首核心问题、一级章节分割线、概念四步、高亮块语义与配色、关键结论红字、表格、代码块、SVG 画板、行文、写入与修改、自检），每条注明出处、对应函数和检查代码，并写明精修别人文档时只用哪几条。
-- 新增脚本（只用 Python 标准库，脱离原项目路径）：`docx_kit.py`（DocxXML 组件，一级标题和分部横幅自动带分割线）、`svg_kit.py`（画板模板，光晕收在画布内，带宽度自检）、`lint_docxml.py`（版式与违规词自检，支持回读对比）、`check_svg.py`（越界、中英粗体混排、降级元素检查，可用本机 Chrome 无头渲染）、`board_bbox.py`（核对画板外框等于 viewBox）、`diff_handedits.py`（找作者手改、核对只动了该动的地方）、`example_build.py`（可运行的新建示例）；`tests/` 21 条离线测试，接入 CI。
+- 新增脚本（只用 Python 标准库，脱离原项目路径）：`docx_kit.py`（DocxXML 组件，一级标题和分部横幅自动带分割线）、`svg_kit.py`（画板模板，光晕收在画布内，带宽度自检）、`lint_docxml.py`（版式与违规词自检，支持回读对比）、`check_svg.py`（越界、中英粗体混排、降级元素检查，可用本机 Chrome 无头渲染）、`board_bbox.py`（核对画板外框等于 viewBox）、`diff_handedits.py`（找作者手改、核对只动了该动的地方）、`example_build.py`（可运行的新建示例）；`overwrite_guard.py`（原地 overwrite 前的放行关卡）；`tests/` 37 条离线测试，接入 CI。
 - 改动：SKILL.md 改为三种入口，新增「新建流程」「原地改写」；飞书执行参考加新建、原地改写（备份、找手改、overwrite）、「插到某块前面」两步法，画板分支改为只用 SVG 并加外框核对；呈现参考的配色改为服从写作标准；display name 改为「飞书文档写作与精修」。
 - 实测（2026-12-16，CLI 1.0.96，常浩「我的空间」里的合成测试文档）：试写 21 个 emoji，callout 不支持 🧭 等 9 个（换成 💡 或被丢掉），分部横幅因此改用 📍；🚫 配色被归一；overwrite 后文档 ID 与链接不变、画板 token 换新。lint 放行旧 🧭 横幅和 🚫 归一配色。
 - 红字定为「节制使用」的默认建议（一段超过一处只提醒），不是硬性规则：常浩没有定过数量上限。
 - evals 重排为 5 条：新增 E3 新建、E4 原地改写保手改；原 E3 并入新 E3 材料，原 E4 改为 E5；另补选用回归 R4–R7。
+- ChatGPT High 第 1 轮工程审查（5 个 P1）后返修：原地改写只在用户明确要求改原文时走（删掉「本 skill 写过的文档可直接原地更新」）；备份同时记 `revision_id` 与回滚用的 `history_version_id`，回滚链路实测通过；`diff_handedits.py` 比较全部属性、行内样式和画板内部节点，画板没比较时退出码 3（未知）；新增 `overwrite_guard.py`，有评论锚点、资源块或画板没核过时拦下 overwrite；治理声明 `destructive-actions` 改为 `guarded`；新建流程接到 lark-doc 的 8 步创作工作流（init-draft、parse 实测衔接正常）；lint 增 `--profile format`（只美化不查违规词）、非 SVG 画板报错、回读对比加标题与文字块数并标明是抽检；`check_svg.py` 渲染没做成时退出码 3；命令块各自给 `SKILL_DIR` 赋值。
 - 准入：`skill-governance-audit pre-install` PASS（候选 0 错误，`RISK_SIGNAL_EXTERNAL_WRITE` 已确认：`docx_kit.Doc.save` 只写本地组装稿；3 条 `[ENVIRONMENT]` 既有错误由 #188 跟踪）。盲测第 1 轮 E3、R5 不过，返修命令块脚本路径和原地改写入口说明后整组重跑，第 2 轮 E1–E5、R4–R7 全过，见 evals.md。
 
 ## 1.0.1 - 2026-12-13

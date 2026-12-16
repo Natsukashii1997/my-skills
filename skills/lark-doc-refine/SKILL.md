@@ -6,7 +6,7 @@ metadata:
   governance:
     network: required
     external-writes: required
-    destructive-actions: none
+    destructive-actions: guarded
     credentials: required
     dependencies:
       - lark-cli
@@ -29,7 +29,7 @@ metadata:
 | --- | --- | --- | --- |
 | 新建 | 从零写成体系的长文：培训课件、手册、方案、知识库长文 | 用户指定的知识库节点或文件夹；没指定就问一次放哪 | 下文「新建流程」 |
 | 精修副本（默认） | 优化已有文档的语言、结构或排版 | 服务端复制出的副本，源文档不动 | 第 1–5 步 |
-| 原地改写 | 用户点名「直接改原文」「在原文上改」，或改的是本 skill 之前写的文档且用户要求更新 | 原文档，链接不变 | 第一步：完整回读备份并记下 revision 作回滚点，再用 `diff_handedits.py` 找出作者手改；然后按下文「原地改写」＋第 1–5 步 |
+| 原地改写 | 只在用户明确要求直接改原文（「直接改原文」「在原文上改」）时；只说「更新一下那篇」不算，本 skill 之前写的文档也不例外 | 原文档，链接不变 | 第一步：完整回读备份并记下 revision 作回滚点，再用 `diff_handedits.py` 找出作者手改；备份同时记 `revision_id` 与回滚用的 `history_version_id`，画板另存 raw 快照；然后按下文「原地改写」＋第 1–5 步 |
 
 不用本 skill：群通知、领导汇报消息、进度卡片（business-notice）；HTML 报告和经营研究（report-page）；只做审查不改；表格或多维表格里的数据。底层读写命令由 `lark-doc` 提供，本 skill 管写什么、长什么样、怎么核验。
 
@@ -50,16 +50,25 @@ metadata:
 
 ## 新建流程
 
+新建继承已安装 `lark-doc` 的从零创作工作流（`lark-doc/references/lark-doc-create-workflow.md` 的 8 步，含 genre contract、Presentation Decision、init-draft 和 Draft Profile Check），本 skill 的标准叠加在上面；两边怎么对应见飞书执行参考第 3 节。
+
 1. **定位**：读者、用途、所属系列和事实来源。同一系列先 fetch 已有篇，照它的标题格式、文首块和章节写法统一。事实只用用户给的材料、可查到的原文和检索结果，查不到的列成缺口，不编。
 2. **定骨架再写**：先写一条贯穿全文的主线，列出一级章节（名词性全称）、每章核心问题、要画的画板，自查结构没有重复、每章都扣住主线，再写正文。不按单条反馈改表面。
-3. **组装**：在独立工作目录里参照 `$SKILL_DIR/scripts/example_build.py`，用 `docx_kit.py` 写 DocxXML、`svg_kit.py` 画 SVG 画板。全文按 writing-standards 13 条写。
-4. **自检**：`lint_docxml.py doc.xml` 0 错误，统计的一级、二级标题数和画板数与骨架一致；`check_svg.py svg/*.svg --render png/` 0 错误并打开 PNG 看一遍。
+3. **初始化与组装**：按 lark-doc 执行 init-draft，再参照 `$SKILL_DIR/scripts/example_build.py`，用 `docx_kit.py` 把 DocxXML 写到 init-draft 给的 `draft_path`、`svg_kit.py` 把 SVG 画板写到它的工作区。全文按 writing-standards 13 条写。
+4. **自检**：`docs +script --command parse` 结果 `passed`；`lint_docxml.py` 0 错误，统计的一级、二级标题数和画板数与骨架一致；`check_svg.py svg/*.svg --render png/` 0 错误并打开 PNG 看一遍。
 5. **写入与回读**：`docs +create` 写到指定位置，回读后 `lint_docxml.py 回读.json --compare doc.xml --key …` 核对，逐张画板量外框、看飞书预览，保存回读快照供下次找手改。命令见飞书执行参考第 3、5、6 节。
 6. **交付**：文档链接、结构概要（几章、几张画板）、内容缺口和未验证项。
 
 ## 原地改写
 
-用户点名改原文时，在第 1–5 步之外加三件事：改前完整备份并记下 revision 作为回滚点；用 `diff_handedits.py` 对比上次写入后的快照与当前版本，作者的手改全部保留并照着统一全文；改后再 diff 一次，确认只动了该动的地方。整篇重写用 overwrite（链接不变，画板会重建），局部改动用块操作。细节见飞书执行参考第 3 节。
+只在用户明确要求直接改原文时走。在第 1–5 步之外：
+
+1. 改前完整备份，记下 `revision_id`（并发保护）和 `docs +history-list` 里对应的 `history_version_id`（回滚用，两者不是同一个号）；每张画板另存 raw 快照。
+2. 用 `diff_handedits.py` 对比上次写入后的快照与当前版本（带画板快照目录），作者的手改全部保留并照着统一全文；退出码 3（有画板没比较）按结果未知处理，不当作无差异。
+3. 局部改动用块操作。整篇重写才用 overwrite，而且先过 `overwrite_guard.py`：文档有评论锚点、图片/附件/视频/嵌入表等资源，或画板没核过、没重画时，关卡拦下，改用区间块操作绕开这些块。overwrite 是本 skill 唯一的破坏性操作（清空重建全文），只在这三项都满足时执行：用户明确要求改原文、目标文档 ID 核对一致、关卡放行。
+4. 改后再 diff 一次，确认只动了该动的地方；改坏就用 `history_version_id` 回滚并回读核对。
+
+命令见飞书执行参考第 3 节。
 
 ## 1. 读全原文，建立保真依据
 
@@ -114,6 +123,6 @@ metadata:
 3. **结构**：读者任务与章节顺序一致，段落间论证不断裂，列表/表格字段关系正确，附件与其说明仍相邻。
 4. **真实视觉**：用可用浏览器或截图工具打开优化副本，检查首屏、代表性分栏/高亮块/表格/画板、附录和末尾。关注换行、列宽、拥挤、空白、长表阅读和资源加载；检查屏幕变窄后的可读性（工具支持时）。截图只取必要区域并复用。若工具或登录限制无法看到真实页面，明确标记“视觉待验”，不能称为已完成视觉验收。
 
-用 `"$SKILL_DIR"/scripts/lint_docxml.py` 查版式（精修别人的文档加 `--profile refine`），用 `"$SKILL_DIR"/scripts/check_fidelity.py` 比较本次副本修改前后快照，必要时提供 `--protected` 原文关键短语列表。脚本只做确定性约束检查和差异提示；数字/链接/资源差异需人工判断，不能用无差异替代语义验收。具体参数查看脚本 `--help`。只美化可通过 `--mode format` 额外检查文本顺序；不同块形态造成提示时，逐项核对并记录理由。
+用 `"$SKILL_DIR"/scripts/lint_docxml.py` 查版式（精修别人的文档加 `--profile refine`，只美化加 `--profile format`），用 `"$SKILL_DIR"/scripts/check_fidelity.py` 比较本次副本修改前后快照，必要时提供 `--protected` 原文关键短语列表。脚本只做确定性约束检查和差异提示；数字/链接/资源差异需人工判断，不能用无差异替代语义验收。具体参数查看脚本 `--help`。只美化可通过 `--mode format` 额外检查文本顺序；不同块形态造成提示时，逐项核对并记录理由。
 
 交付文档链接（新建、原地改写）或优化副本链接，3–5 条确实发生的主要改动及必要的内容缺口。正常成品不附冗长自审过程；存在部分失败或视觉未验时清楚标注。用户无需运行命令，日常只需说“优化这篇文档：链接”或“按标准写一篇飞书文档：主题、材料、放哪”。
