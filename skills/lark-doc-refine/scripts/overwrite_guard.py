@@ -34,7 +34,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from collect_evidence import load_manifest  # noqa: E402
+from collect_evidence import load_manifest, load_pages  # noqa: E402
 
 PLAIN = {
     "root", "title", "p", "li", "ul", "ol", "b", "strong", "em", "i", "u", "s", "del", "span", "a",
@@ -86,21 +86,15 @@ def load_comments(m, root):
     if c.get("solved_status") != "all" or "--solved-status" not in args \
             or args[args.index("--solved-status") + 1] != "all":
         raise Incomplete("清单里的评论不是用 --solved-status all 查的")
-    if c.get("complete") is not True or not c.get("files"):
-        raise Incomplete("清单里的评论没取完")
-    items, last_has_more = [], None
-    for f in c["files"]:
-        d = json.loads((root / f).read_text(encoding="utf-8"))
-        data = d.get("data") if isinstance(d, dict) else None
-        if d.get("ok") is not True or d.get("identity") != m["identity"] or not isinstance(data, dict) \
-                or not isinstance(data.get("items"), list) or "has_more" not in data:
-            raise Incomplete("%s 不是同一身份取回的 drive +list-comments 输出" % f)
+    try:
+        pages = load_pages(m, root, "comments", "items", comments=True)
+    except ValueError as e:
+        raise Incomplete("评论清单不可信：%s" % e)
+    items = []
+    for data in pages:
         if data.get("file_token") != m["document_id"]:
-            raise Incomplete("%s 的 file_token=%s，不是这篇文档" % (f, data.get("file_token")))
+            raise Incomplete("评论页的 file_token=%s，不是这篇文档" % data.get("file_token"))
         items.extend(data["items"])
-        last_has_more = data["has_more"]
-    if last_has_more:
-        raise Incomplete("评论最后一页 has_more 仍为 true，缺页")
     return items
 
 

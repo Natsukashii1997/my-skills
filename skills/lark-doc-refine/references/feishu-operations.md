@@ -112,7 +112,7 @@ lark-cli --profile codex docs +create --as user \
 
 用户说「更新一下那篇」「再改改」而没说改原文，不走这里，走精修副本或先问一句改哪里。本 skill 之前写的文档也不因此获得原地写入权限。
 
-改前、改后、回滚后的证据都由 `collect_evidence.py` 亲自调用 lark-cli 取：完整全文（拒收 `<fragment>`）、全部历史版本页、全部评论（`--solved-status all`，每页 file_token 必须是这篇文档）、每张画板的 raw 快照，逐个核对 `ok` 与身份，取齐才写 `manifest.json`。`pick_history.py`、`overwrite_guard.py`、`diff_handedits.py` 只认这份清单，不认手工拼的文件。每次取证用新目录。新建或改写写入后也取一次（`ev-after-write`），作为下次找手改的基线。
+改前、改后、回滚后的证据都由 `collect_evidence.py` 亲自调用 lark-cli 取：完整全文（拒收 `<fragment>`）、全部历史版本页、全部评论（`--solved-status all`，每页 file_token 必须是这篇文档）、每张画板的 raw 快照，逐个核对 `ok` 与身份，取齐才写 `manifest.json`，并记下每页请求用的 page_token，下游按它核对页链（下一页请求的 token 必须是上一页返回的 page_token）。评论页另核 `count` 等于本页条数、`file_type` 为 docx。`pick_history.py`、`overwrite_guard.py`、`diff_handedits.py` 只认这份清单，不认手工拼的文件。每次取证用新目录。新建或改写写入后也取一次（`ev-after-write`），作为下次找手改的基线。
 
 ```bash
 SKILL_DIR=/本技能目录的绝对路径
@@ -125,7 +125,8 @@ python3 "$SKILL_DIR"/scripts/collect_evidence.py --doc 'DOC_URL' --out ./ev-now
 
 # 2. 选回滚用的 history_version_id（revision_id 只用于 --revision-id 并发保护，两者不是同一个号）
 python3 "$SKILL_DIR"/scripts/pick_history.py --manifest ./ev-now
-#   退出码 0：最后一行是 HVID；1：同号多条分不清或找不到，不自行选，交用户决定，此时不做原地整篇重写
+#   退出码 0：最后一行是 HVID；1：同号多条分不清或找不到，不自行选，交用户决定，此时不做原地整篇重写；
+#   2：证据不可信（页链断、has_more 不是布尔值、history_version_id 为空、身份不符），重新取证
 
 # 3. 找手改：上次写入后的证据 vs 现在的证据（全文与画板内部都比）
 python3 "$SKILL_DIR"/scripts/diff_handedits.py ./ev-after-write ./ev-now

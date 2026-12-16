@@ -274,20 +274,23 @@ def make_evidence(tmp, name, content, *, doc_id="D", rev=7, identity="user", com
     w("backup.full.json", {"ok": True, "identity": identity, "data": {"document": doc}})
     pages = comment_pages if comment_pages is not None else [(list(comments), False)]
     cm_files = [w("comments-%03d.json" % (k + 1), {"ok": True, "identity": identity, "data": {
-        "items": items, "has_more": more, "file_token": comment_token or doc_id}}) for k, (items, more) in enumerate(pages)]
+        "items": items, "has_more": more, "page_token": "c%d" % (k + 2), "count": len(items),
+        "file_type": "docx", "file_token": comment_token or doc_id}}) for k, (items, more) in enumerate(pages)]
     hist = history if history is not None else [([{"history_version_id": "H1", "revision_id": rev,
                                                     "edit_time": "2026-12-16T04:00:00Z"}], False)]
     h_files = [w("history-%03d.json" % (k + 1), {"ok": True, "identity": identity, "data": {
-        "entries": ents, "has_more": more}}) for k, (ents, more) in enumerate(hist)]
+        "entries": ents, "has_more": more, "page_token": "h%d" % (k + 2)}}) for k, (ents, more) in enumerate(hist)]
     bmap = {}
     for t, nodes in (boards or {}).items():
         bmap[t] = w("boards/%s.json" % t, {"ok": True, "identity": identity, "data": {"nodes": nodes}})
     w("manifest.json", {"kind": "lark-doc-refine-evidence", "version": 1, "doc": "URL", "document_id": doc_id,
                         "revision_id": rev, "backup_time": backup_time, "identity": identity, "profile": None,
                         "backup": "backup.full.json",
-                        "history": {"args": [], "files": h_files, "complete": True},
+                        "history": {"args": [], "files": h_files, "complete": True,
+                                    "page_tokens": [None] + ["h%d" % (k + 2) for k in range(len(h_files) - 1)]},
                         "comments": {"args": ["drive", "+list-comments", "--solved-status", solved],
-                                     "solved_status": solved, "files": cm_files, "complete": True},
+                                     "solved_status": solved, "files": cm_files, "complete": True,
+                                     "page_tokens": [None] + ["c%d" % (k + 2) for k in range(len(cm_files) - 1)]},
                         "boards": bmap})
     return str(root)
 
@@ -327,6 +330,24 @@ class OverwriteGuardTest(Tmp):
         self.assertEqual(self.guard(make_evidence(self, "b", GOOD, comment_pages=[([], True)]), n)[0], 2)
         self.assertEqual(self.guard(make_evidence(self, "c", GOOD, comment_token="OTHER"), n)[0], 2)
         self.assertEqual(self.guard(make_evidence(self, "d", GOOD, comment_pages=[([], True), ([], False)]), n)[0], 0)
+
+    def test_comment_page_count_type_and_chain_checked(self):
+        n = self.write("n.xml", GOOD)
+        for k, fn in enumerate((lambda d: d["data"].update(count=5),
+                                lambda d: d["data"].update(file_type="sheet"),
+                                lambda d: d["data"].pop("has_more"))):
+            ev = make_evidence(self, "p%d" % k, GOOD)
+            f = Path(ev) / "comments-001.json"
+            d = json.loads(f.read_text(encoding="utf-8"))
+            fn(d)
+            f.write_text(json.dumps(d), encoding="utf-8")
+            self.assertEqual(self.guard(ev, n)[0], 2, k)
+        ev = make_evidence(self, "chain", GOOD, comment_pages=[([], True), ([], False)])
+        f = Path(ev) / "comments-001.json"
+        d = json.loads(f.read_text(encoding="utf-8"))
+        d["data"]["page_token"] = "OTHER"
+        f.write_text(json.dumps(d), encoding="utf-8")
+        self.assertEqual(self.guard(ev, n)[0], 2)
 
     def test_identity_and_document_must_match(self):
         n = self.write("n.xml", GOOD)
@@ -400,7 +421,8 @@ class PickHistoryTest(Tmp):
         self.assertEqual((code, out.strip().splitlines()[-1]), (0, "12"))
 
     def test_incomplete_or_missing(self):
-        self.assertEqual(self.pick(rev=42, history=[([self.e("9", 5, "2026-06-22T12:00:00Z")], True)])[0], 3)
+        # 清单最后一页 has_more 仍为 true：页链不完整，证据不可信，退出码 2
+        self.assertEqual(self.pick(rev=42, history=[([self.e("9", 5, "2026-06-22T12:00:00Z")], True)])[0], 2)
         self.assertEqual(self.pick(rev=42, history=[([self.e("9", 5, "2026-06-22T12:00:00Z")], False)])[0], 1)
 
     def test_wrong_identity_page_fails(self):
@@ -413,6 +435,43 @@ class PickHistoryTest(Tmp):
 
     def test_bad_input(self):
         self.assertEqual(run(pick_history.main, ["--manifest", self.write("x.json", "{}")])[0], 2)
+
+    def patch_page(self, ev, name, fn):
+        f = Path(ev) / name
+        d = json.loads(f.read_text(encoding="utf-8"))
+        fn(d)
+        f.write_text(json.dumps(d), encoding="utf-8")
+
+    def test_missing_or_non_bool_has_more_fails(self):
+        ev = make_evidence(self, "a", GOOD)
+        self.patch_page(ev, "history-001.json", lambda d: d["data"].pop("has_more"))
+        self.assertEqual(run(pick_history.main, ["--manifest", ev])[0], 2)
+        ev2 = make_evidence(self, "b", GOOD)
+        self.patch_page(ev2, "history-001.json", lambda d: d["data"].update(has_more="false"))
+        self.assertEqual(run(pick_history.main, ["--manifest", ev2])[0], 2)
+
+    def test_empty_history_version_id_fails(self):
+        code, _ = self.pick(rev=10, history=[([self.e("", 10, "2026-12-16T04:44:04Z")], False)])
+        self.assertEqual(code, 2)
+
+    def test_eleven_pages_with_hit_at_tail_of_page_ten(self):
+        filler = [([self.e("f%d" % k, 1, "2026-01-01T00:00:00Z")], True) for k in range(9)]
+        hist = filler + [([self.e("10a", 42, "2026-06-22T12:20:00Z")], True),
+                         ([self.e("11a", 42, "2026-06-22T12:25:00Z")], False)]
+        code, out = self.pick(rev=42, history=hist, backup_time="2026-06-22T12:30:00Z")
+        self.assertEqual((code, out.strip().splitlines()[-1]), (0, "11a"))
+
+    def test_broken_page_chain_fails(self):
+        hist = [([self.e("9", 5, "2026-06-22T12:00:00Z")], True), ([self.e("12", 42, "2026-06-22T12:25:14Z")], False)]
+        ev = make_evidence(self, "c", GOOD, rev=42, history=hist)
+        self.patch_page(ev, "history-001.json", lambda d: d["data"].update(page_token="SOMETHING_ELSE"))
+        self.assertEqual(run(pick_history.main, ["--manifest", ev])[0], 2)
+        ev2 = make_evidence(self, "d", GOOD, rev=42, history=hist)
+        m = Path(ev2) / "manifest.json"
+        md = json.loads(m.read_text(encoding="utf-8"))
+        md["history"]["files"] = list(reversed(md["history"]["files"]))
+        m.write_text(json.dumps(md), encoding="utf-8")
+        self.assertEqual(run(pick_history.main, ["--manifest", ev2])[0], 2)
 
 
 class EvidenceDiffTest(Tmp):
@@ -433,6 +492,15 @@ class EvidenceDiffTest(Tmp):
         d["identity"] = "bot"
         f.write_text(json.dumps(d), encoding="utf-8")
         self.assertEqual(run(diff_handedits.main, [a, a])[0], 2)
+
+    def test_bot_empty_success_board_cannot_pass(self):
+        """bot 读用户画板可能返回 ok=true、nodes=[]：两边都空也不能判为无差异。"""
+        doc = self.write("d.xml", '<whiteboard token="W1"></whiteboard>')
+        for side in ("ba", "bb"):
+            self.write("%s/W1.json" % side, json.dumps({"ok": True, "identity": "bot", "data": {"nodes": []}}))
+        code, out = run(diff_handedits.main, [doc, doc, "--boards-before", str(self.d / "ba"),
+                                              "--boards-after", str(self.d / "bb")])
+        self.assertEqual(code, 2, out)
 
     def test_mixed_identity_evidence_fails(self):
         doc = GOOD + '<whiteboard token="W1"></whiteboard>'
@@ -461,8 +529,9 @@ class CollectEvidenceTest(Tmp):
             if cmd == "drive +list-comments":
                 assert "--solved-status" in args and args[args.index("--solved-status") + 1] == "all"
                 more = extra_comment_page and tok is None
-                return {"ok": True, "identity": identity, "data": {"items": [], "has_more": more,
-                                                                   "page_token": "c2", "file_token": comment_token}}
+                return {"ok": True, "identity": identity, "data": {"items": [], "has_more": more, "count": 0,
+                                                                   "file_type": "docx", "page_token": "c2",
+                                                                   "file_token": comment_token}}
             if cmd == "whiteboard +query":
                 return {"ok": True, "identity": identity, "data": {"nodes": BOARD}}
             raise AssertionError(cmd)
@@ -491,6 +560,12 @@ class CollectEvidenceTest(Tmp):
         self.assertEqual(self.run_with(self.fake(comment_token="OTHER"), "b")[0], 1)
         self.assertFalse((self.d / "b" / "manifest.json").exists())
         self.assertEqual(self.run_with(self.fake(content="<fragment><p>x</p></fragment>"), "c")[0], 1)
+
+    def test_manifest_records_page_chain(self):
+        self.assertEqual(self.run_with(self.fake(extra_comment_page=True), "d")[0], 0)
+        m = json.loads((self.d / "d" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(m["history"]["page_tokens"], [None, "p2"])
+        self.assertEqual(m["comments"]["page_tokens"], [None, "c2"])
 
 
 class BoardLayerTest(Tmp):

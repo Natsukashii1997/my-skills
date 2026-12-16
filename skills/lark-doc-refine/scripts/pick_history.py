@@ -5,17 +5,19 @@
     python3 pick_history.py --manifest ./ev-now
 
 只认 collect_evidence.py 的清单：历史页按清单记录的取回顺序读（不靠文件名排序），
-revision_id 与备份时间都取自清单，每页核对 ok 和身份。
+revision_id 与备份时间都取自清单。读之前用 collect_evidence.load_pages 核对页链：每页 ok、身份、
+has_more 必须是布尔值，非末页 has_more 为 true 且下一页请求用的正是本页返回的 page_token，
+末页 has_more 为 false；任一不符按证据不可信处理（退出码 2）。
 
 规则（照 lark-doc/references/lark-doc-history.md）：
-- 逐页找 revision_id 等于清单 revision 的记录；清单最后一页 has_more 仍为 true（不该出现，
-  collect_evidence 会取到底）就按没取完处理（退出码 3）；
+- 逐页找 revision_id 等于清单 revision 的记录；
+- 命中记录的 history_version_id 为空或不是字符串：退出码 2；
 - 只有一条：输出它的 history_version_id；
 - 多条：用清单的取证时间选 edit_time 不晚于它的最新一条；
   没有不晚于它的、或同一时刻有多条：不替用户选，列出候选（退出码 1）；
 - 翻完仍没有：退出码 1，按 lark-doc 的 fallback 处理或交用户决定。
 
-退出码：0 选定（标准输出最后一行是 history_version_id）；1 无法确定；2 输入读不了；3 还需要翻页。
+退出码：0 选定（标准输出最后一行是 history_version_id）；1 无法确定；2 证据读不了或不可信。
 """
 
 import argparse
@@ -25,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from collect_evidence import load_manifest  # noqa: E402
+from collect_evidence import load_manifest, load_pages  # noqa: E402
 
 
 def parse_time(s):
@@ -39,18 +41,11 @@ def main(argv=None):
     entries, has_more, last_page_entries = [], False, []
     try:
         m, root = load_manifest(a.manifest)
-        files = m["history"]["files"]
-        if not files or m["history"].get("complete") is not True:
-            raise ValueError("清单里的历史版本没取完")
-        for f in files:  # 按清单记录的取回顺序，不靠文件名排序
-            d = json.loads((root / f).read_text(encoding="utf-8"))
-            data = d.get("data") if isinstance(d, dict) else None
-            if d.get("ok") is not True or d.get("identity") != m["identity"] \
-                    or not isinstance(data, dict) or not isinstance(data.get("entries"), list):
-                raise ValueError("%s 不是同一身份取回的 docs +history-list 输出" % f)
+        pages = load_pages(m, root, "history", "entries")  # 按清单顺序、核对页链与 has_more
+        for data in pages:
             entries.extend(data["entries"])
             last_page_entries = data["entries"]
-            has_more = bool(data.get("has_more"))
+            has_more = data["has_more"]
         revision = m["revision_id"]
         backup = parse_time(m["backup_time"])
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -66,6 +61,10 @@ def main(argv=None):
     if not hits:
         print("翻完也没有 revision %d 的历史记录：不能用 history-revert 回到它，按 lark-doc 的 fallback 处理或交用户决定" % a.revision)
         return 1
+    bad = [h for h in hits if not isinstance(h.get("history_version_id"), str) or not h["history_version_id"].strip()]
+    if bad:
+        print("命中的历史记录里有 history_version_id 为空或无效：%s，不能用来回滚" % bad)
+        return 2
     if len(hits) == 1:
         print(hits[0]["history_version_id"])
         return 0

@@ -78,13 +78,28 @@ def save(out, name, obj):
     return name
 
 
-def paged(base, args, identity, what, items_key, out, prefix):
+def page_problem(data, items_key, comments):
+    """单页结构校验，返回问题描述或 None。has_more 必须是布尔值；评论页另核 count、file_type。"""
+    if not isinstance(data.get(items_key), list):
+        return "%s 不是列表" % items_key
+    if not isinstance(data.get("has_more"), bool):
+        return "has_more 缺失或不是布尔值"
+    if comments:
+        if data.get("count") != len(data[items_key]):
+            return "count=%r 与本页 %d 条不符" % (data.get("count"), len(data[items_key]))
+        if data.get("file_type") != "docx":
+            return "file_type=%r 不是 docx" % data.get("file_type")
+    return None
+
+
+def paged(base, args, identity, what, items_key, out, prefix, comments=False):
     files, token, tokens = [], None, []
     for i in range(1, MAX_PAGES + 1):
         resp = cli(base, args + (["--page-token", token] if token else []))
         data = check(resp, identity, "%s 第 %d 页" % (what, i))
-        if not isinstance(data.get(items_key), list) or "has_more" not in data:
-            raise Fail("%s 第 %d 页：格式不对" % (what, i))
+        problem = page_problem(data, items_key, comments)
+        if problem:
+            raise Fail("%s 第 %d 页：%s" % (what, i, problem))
         files.append(save(out, "%s-%03d.json" % (prefix, i), resp))
         tokens.append(token)
         if not data["has_more"]:
@@ -115,10 +130,10 @@ def collect(doc, out, profile, identity):
     save(out, "backup.full.json", full)
 
     hist_args = ["docs", "+history-list"] + as_ + ["--doc", doc, "--page-size", "20"]
-    hist_files, _, _ = paged(base, hist_args, identity, "历史版本", "entries", out, "history")
+    hist_files, hist_tokens, _ = paged(base, hist_args, identity, "历史版本", "entries", out, "history")
 
     cm_args = ["drive", "+list-comments"] + as_ + ["--url", doc, "--solved-status", "all", "--page-size", "100"]
-    cm_files, _, _ = paged(base, cm_args, identity, "评论", "items", out, "comments")
+    cm_files, cm_tokens, _ = paged(base, cm_args, identity, "评论", "items", out, "comments", comments=True)
     for f in cm_files:
         ft = json.loads((out / f).read_text(encoding="utf-8"))["data"].get("file_token")
         if ft != doc_id:
@@ -137,8 +152,9 @@ def collect(doc, out, profile, identity):
         "doc": doc, "document_id": doc_id, "revision_id": revision,
         "backup_time": backup_time, "identity": identity, "profile": profile,
         "backup": "backup.full.json",
-        "history": {"args": hist_args, "files": hist_files, "complete": True},
-        "comments": {"args": cm_args, "solved_status": "all", "files": cm_files, "complete": True},
+        "history": {"args": hist_args, "files": hist_files, "page_tokens": hist_tokens, "complete": True},
+        "comments": {"args": cm_args, "solved_status": "all", "files": cm_files, "page_tokens": cm_tokens,
+                     "complete": True},
         "boards": boards,
     }
     save(out, "manifest.json", manifest)
@@ -157,6 +173,41 @@ def load_manifest(path):
         if k not in m:
             raise ValueError("清单缺 %s" % k)
     return m, p.parent
+
+
+def load_pages(m, root, section, items_key, comments=False):
+    """给其他脚本用：按清单顺序读一类分页文件并核对页链，返回每页的 data 列表。
+
+    核对：清单标了 complete、文件与请求 token 数量一致、第一页请求不带 token；
+    每页 ok=true、身份等于清单、结构合规（has_more 是布尔值，评论页 count 与条数一致、file_type 为 docx）；
+    除最后一页外 has_more 都为 true，且下一页请求用的 token 正是本页返回的 page_token；最后一页 has_more 为 false。
+    任一不符抛 ValueError。
+    """
+    sec = m[section]
+    files, tokens = sec.get("files") or [], sec.get("page_tokens")
+    if sec.get("complete") is not True or not files:
+        raise ValueError("清单里的 %s 没取完" % section)
+    if not isinstance(tokens, list) or len(tokens) != len(files) or tokens[0] is not None:
+        raise ValueError("清单里的 %s 页链记录不完整" % section)
+    pages = []
+    for i, f in enumerate(files):
+        d = json.loads((root / f).read_text(encoding="utf-8"))
+        data = d.get("data") if isinstance(d, dict) else None
+        if d.get("ok") is not True or d.get("identity") != m["identity"] or not isinstance(data, dict):
+            raise ValueError("%s 不是身份 %s 取回的成功响应" % (f, m["identity"]))
+        problem = page_problem(data, items_key, comments)
+        if problem:
+            raise ValueError("%s：%s" % (f, problem))
+        last = i == len(files) - 1
+        if last and data["has_more"] is not False:
+            raise ValueError("%s 是最后一页但 has_more 仍为 true，缺页" % f)
+        if not last:
+            nxt = data.get("page_token")
+            if data["has_more"] is not True or not nxt or tokens[i + 1] != nxt:
+                raise ValueError("%s 与下一页对不上页链（has_more=%r page_token=%r 下一页请求用 %r）"
+                                 % (f, data["has_more"], nxt, tokens[i + 1]))
+        pages.append(data)
+    return pages
 
 
 def main(argv=None):
