@@ -118,7 +118,7 @@
 ### 12. 写入与修改
 
 - 新建：DocxXML，`docs +create --parent-token <wiki 节点或文件夹>`（个人空间用 `--parent-position my_library`）；
-- 改动前先完整回读并备份，记下 `revision_id` 和回滚用的 `history_version_id`；与上次写入后的回读快照 diff（`diff_handedits.py`，画板内容靠 raw 快照比较），作者的手改全部保留并照着统一全文；
+- 改动前用 `collect_evidence.py` 取证（完整全文、全部历史版本、全部评论、画板 raw 快照，逐个核对身份与文档归属），从中选回滚用的 `history_version_id`；与上次写入后的证据 diff（`diff_handedits.py`），作者的手改全部保留并照着统一全文；
 - 整篇重写：`docs +update --command overwrite`，原地覆盖，文档 ID 和链接不变。overwrite 清空并重建全部块（2026-12-16 实测：画板按新稿里的 SVG 重建，token 换新），所以先过 `overwrite_guard.py`：有评论锚点、图片/附件/视频/嵌入表等资源，或画板没核过、没重画时拦下，改用区间 `block_replace` 绕开这些块；
 - 局部改动：`block_replace`；在某个块前面插入：先 `block_insert_after` 插到目标块后面，再 `block_move_after` 把目标块移到新块之后；每步后重新 fetch 取 ID；
 - 最后用 `diff_handedits.py` 对比改前改后，确认只动了该动的地方。

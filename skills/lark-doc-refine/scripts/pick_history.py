@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """从 docs +history-list 的分页结果里，为备份时的 revision_id 选出回滚用的 history_version_id。
 
-    lark-cli docs +history-list --as user --doc DOC --page-size 20 > history-1.json
-    # has_more 为 true 时带 --page-token 继续存 history-2.json …
-    python3 pick_history.py history-1.json [history-2.json …] --revision REV --backup-time 2026-12-16T05:00:00Z
+    python3 collect_evidence.py --doc DOC --out ./ev-now     # 取全部历史页、记 revision 与取证时间
+    python3 pick_history.py --manifest ./ev-now
+
+只认 collect_evidence.py 的清单：历史页按清单记录的取回顺序读（不靠文件名排序），
+revision_id 与备份时间都取自清单，每页核对 ok 和身份。
 
 规则（照 lark-doc/references/lark-doc-history.md）：
-- 逐页找 revision_id 等于 REV 的记录；没找到且最后一页 has_more 为 true，必须继续翻页（退出码 3）；
-- 命中在最后一页的页尾且 has_more 为 true，也要翻下一页收集相邻的同号记录（退出码 3）；
+- 逐页找 revision_id 等于清单 revision 的记录；清单最后一页 has_more 仍为 true（不该出现，
+  collect_evidence 会取到底）就按没取完处理（退出码 3）；
 - 只有一条：输出它的 history_version_id；
-- 多条：用 --backup-time（备份 fetch 的时间）选 edit_time 不晚于它的最新一条；
-  没给时间、没有不晚于它的、或同一时刻有多条：不替用户选，列出候选（退出码 1）；
+- 多条：用清单的取证时间选 edit_time 不晚于它的最新一条；
+  没有不晚于它的、或同一时刻有多条：不替用户选，列出候选（退出码 1）；
 - 翻完仍没有：退出码 1，按 lark-doc 的 fallback 处理或交用户决定。
 
 退出码：0 选定（标准输出最后一行是 history_version_id）；1 无法确定；2 输入读不了；3 还需要翻页。
@@ -22,6 +24,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collect_evidence import load_manifest  # noqa: E402
+
 
 def parse_time(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
@@ -29,24 +34,29 @@ def parse_time(s):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("pages", nargs="+", help="+history-list 的输出，按翻页顺序")
-    ap.add_argument("--revision", type=int, required=True, help="备份时 fetch 得到的 revision_id")
-    ap.add_argument("--backup-time", help="备份 fetch 的时间（RFC3339），同号多条时用来消歧")
+    ap.add_argument("--manifest", required=True, help="collect_evidence.py 的证据目录或 manifest.json")
     a = ap.parse_args(argv)
     entries, has_more, last_page_entries = [], False, []
     try:
-        for p in a.pages:
-            d = json.loads(Path(p).read_text(encoding="utf-8"))
+        m, root = load_manifest(a.manifest)
+        files = m["history"]["files"]
+        if not files or m["history"].get("complete") is not True:
+            raise ValueError("清单里的历史版本没取完")
+        for f in files:  # 按清单记录的取回顺序，不靠文件名排序
+            d = json.loads((root / f).read_text(encoding="utf-8"))
             data = d.get("data") if isinstance(d, dict) else None
-            if d.get("ok") is not True or not isinstance(data, dict) or not isinstance(data.get("entries"), list):
-                raise ValueError("%s 不是 docs +history-list 的输出" % p)
+            if d.get("ok") is not True or d.get("identity") != m["identity"] \
+                    or not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+                raise ValueError("%s 不是同一身份取回的 docs +history-list 输出" % f)
             entries.extend(data["entries"])
             last_page_entries = data["entries"]
             has_more = bool(data.get("has_more"))
-        backup = parse_time(a.backup_time) if a.backup_time else None
+        revision = m["revision_id"]
+        backup = parse_time(m["backup_time"])
     except (OSError, ValueError, KeyError, TypeError) as e:
         print("输入读不了：%s" % e)
         return 2
+    a.revision = revision  # 只取自清单
 
     hits = [e for e in entries if e.get("revision_id") == a.revision]
     if has_more and (not hits or (last_page_entries and last_page_entries[-1].get("revision_id") == a.revision)):
@@ -61,9 +71,6 @@ def main(argv=None):
         return 0
     cands = "\n".join("- history_version_id=%s revision_id=%s edit_time=%s" % (
         h.get("history_version_id"), h.get("revision_id"), h.get("edit_time")) for h in hits)
-    if backup is None:
-        print("同一个 revision 有 %d 条历史记录，没给 --backup-time，不替你选：\n%s" % (len(hits), cands))
-        return 1
     try:
         timed = [(parse_time(h["edit_time"]), h) for h in hits]
     except (KeyError, ValueError) as e:

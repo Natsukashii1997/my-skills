@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """原地整篇 overwrite 前的放行关卡。不过就不许 overwrite，改用局部块操作。
 
-    python3 overwrite_guard.py backup.full.json new.xml \
-        --handedits-exit 0 \
-        --comments comments-p1.json [--comments comments-p2.json ...] \
-        [--drop-board TOKEN ...]
+    python3 collect_evidence.py --doc DOC_URL --out ./ev-now
+    python3 overwrite_guard.py --manifest ./ev-now new.xml --handedits-exit 0 [--drop-board TOKEN ...]
 
-评论清单用 `lark-cli drive +list-comments --as user --url DOC_URL --solved-status all
---page-size 100 [--page-token …]` 逐页保存，直到 has_more=false；默认只列未解决评论，
-fetch 的 reference_map 也不含已解决评论（2026-12-16 实测：某文档 reference_map 2 条、
---solved-status all 列出 7 条），所以两样都要。
+只认 collect_evidence.py 的清单：全文、全部评论（--solved-status all，逐页取到 has_more=false，
+每页 file_token 等于这篇文档）、全部画板快照都由它亲自取、核对过身份，本脚本再核一遍：
+清单与全文是同一篇文档、每个文件的 identity 与清单一致、评论查询参数确实是 --solved-status all、
+全文里的每张画板都有快照。默认只列未解决评论，fetch 的 reference_map 也不含已解决评论
+（2026-12-16 实测：某文档 reference_map 2 条、全部评论 7 条），所以必须用清单里的全量评论。
 
 overwrite 会清空并重建全文（lark-doc 说明；2026-12-16 实测画板 token 换新）。下面任何一条
 成立都拦下：
@@ -20,8 +19,8 @@ overwrite 会清空并重建全文（lark-doc 说明；2026-12-16 实测画板 t
 4. 当前文档的画板，新稿既没有对应数量的 SVG 重画，也没有用 --drop-board 声明删掉；
 5. 新稿里有画板不是带 path 的 SVG。
 
-输入不完整一律按读不了处理（退出码 2，不放行）：当前文档不是完整全文（<fragment>、
-截断或失败标记）、评论清单缺页（最后一页 has_more 仍为 true）、评论文件不是 list-comments 的输出。
+清单或其中文件读不了、对不上（文档 ID、身份、评论参数、缺页、缺画板快照、全文是 <fragment>）
+一律退出码 2，不放行。
 
 退出码：0 可以 overwrite；1 拦下；2 输入读不了或不完整。放行只说明这些机械条件满足，不代替保真核对。
 """
@@ -33,6 +32,9 @@ import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collect_evidence import load_manifest  # noqa: E402
 
 PLAIN = {
     "root", "title", "p", "li", "ul", "ol", "b", "strong", "em", "i", "u", "s", "del", "span", "a",
@@ -58,12 +60,16 @@ def flag_scan(value):
             flag_scan(v)
 
 
-def load_current(path):
+def load_current(path, identity, doc_id):
     d = json.loads(Path(path).read_text(encoding="utf-8"))
     if d.get("ok") is not True:
         raise Incomplete("当前文档 fetch 响应不是 ok=true")
+    if d.get("identity") != identity:
+        raise Incomplete("全文的身份是 %r，清单是 %r" % (d.get("identity"), identity))
     flag_scan(d.get("data"))
     doc = d["data"]["document"]
+    if doc.get("document_id") != doc_id:
+        raise Incomplete("全文的 document_id=%s 与清单 %s 不是同一篇" % (doc.get("document_id"), doc_id))
     content = doc.get("content")
     if not isinstance(content, str) or not content.strip():
         raise Incomplete("当前文档没有 content")
@@ -74,20 +80,27 @@ def load_current(path):
     return ET.fromstring("<root>%s</root>" % raw), doc.get("reference_map") or {}, anchors
 
 
-def load_comments(paths):
-    if not paths:
-        raise Incomplete("没给评论清单：用 drive +list-comments --solved-status all 逐页保存后用 --comments 传入")
+def load_comments(m, root):
+    c = m["comments"]
+    args = c.get("args") or []
+    if c.get("solved_status") != "all" or "--solved-status" not in args \
+            or args[args.index("--solved-status") + 1] != "all":
+        raise Incomplete("清单里的评论不是用 --solved-status all 查的")
+    if c.get("complete") is not True or not c.get("files"):
+        raise Incomplete("清单里的评论没取完")
     items, last_has_more = [], None
-    for p in paths:
-        d = json.loads(Path(p).read_text(encoding="utf-8"))
+    for f in c["files"]:
+        d = json.loads((root / f).read_text(encoding="utf-8"))
         data = d.get("data") if isinstance(d, dict) else None
-        if d.get("ok") is not True or not isinstance(data, dict) or not isinstance(data.get("items"), list) \
-                or "has_more" not in data:
-            raise Incomplete("%s 不是 drive +list-comments 的完整输出" % p)
+        if d.get("ok") is not True or d.get("identity") != m["identity"] or not isinstance(data, dict) \
+                or not isinstance(data.get("items"), list) or "has_more" not in data:
+            raise Incomplete("%s 不是同一身份取回的 drive +list-comments 输出" % f)
+        if data.get("file_token") != m["document_id"]:
+            raise Incomplete("%s 的 file_token=%s，不是这篇文档" % (f, data.get("file_token")))
         items.extend(data["items"])
         last_has_more = data["has_more"]
     if last_has_more:
-        raise Incomplete("评论清单最后一页 has_more 仍为 true，缺页")
+        raise Incomplete("评论最后一页 has_more 仍为 true，缺页")
     return items
 
 
@@ -98,19 +111,21 @@ def load_draft(path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("current", help="改前完整回读的 fetch JSON（--detail full）")
+    ap.add_argument("--manifest", required=True, help="collect_evidence.py 的证据目录或 manifest.json（改写前取的）")
     ap.add_argument("draft", help="准备 overwrite 的新稿 DocxXML")
     ap.add_argument("--handedits-exit", type=int, required=True,
                     help="diff_handedits.py（上次写入快照 vs 当前，带画板目录）的退出码；只有 0 放行")
-    ap.add_argument("--comments", action="append", default=[],
-                    help="drive +list-comments --solved-status all 的输出，每页一个文件，按顺序给全")
     ap.add_argument("--drop-board", action="append", default=[], help="用户同意删掉的现有画板 token，可重复")
     a = ap.parse_args(argv)
     try:
-        cur, refmap, anchors = load_current(a.current)
-        comments = load_comments(a.comments)
+        m, root = load_manifest(a.manifest)
+        cur, refmap, anchors = load_current(root / m["backup"], m["identity"], m["document_id"])
+        comments = load_comments(m, root)
+        missing = [t for t in (w.get("token") for w in cur.iter("whiteboard")) if t not in m["boards"]]
+        if missing:
+            raise Incomplete("清单缺这些画板的快照：%s" % missing)
         new = load_draft(a.draft)
-    except (OSError, ValueError, KeyError, TypeError, ET.ParseError) as e:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, ET.ParseError) as e:
         print("输入读不了或不完整：%s" % e)
         print("结果：不能 overwrite。")
         return 2

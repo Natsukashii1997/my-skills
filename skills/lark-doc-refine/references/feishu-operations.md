@@ -106,71 +106,69 @@ lark-cli --profile codex docs +create --as user \
   --parent-token 'WIKI_NODE_OR_FOLDER' --content @./WORKSPACE/draft.xml > ./create.json
 ```
 
-从响应记下 `data.document.document_id`、`url` 和 `new_blocks` 里的画板 token；结果未知先按标题在目标位置查重再决定是否重建。随后按第 6 节回读核验，并保存两样东西供下次改写找手改：回读快照 `after-write.full.json`，以及每张画板的 raw 快照 `boards-after-write/<token>.json`（命令见下）。2026-12-16 实测 init-draft、parse（`status: passed`）与这里的组装稿衔接正常。
+从响应记下 `data.document.document_id`、`url` 和 `new_blocks` 里的画板 token；结果未知先按标题在目标位置查重再决定是否重建。随后按第 6 节回读核验，并用 `collect_evidence.py --doc 新文档链接 --out ./ev-after-write` 取一次证据，作为下次改写找手改的基线（见下）。2026-12-16 实测 init-draft、parse（`status: passed`）与这里的组装稿衔接正常。
 
 ### 原地改写（只在用户明确要求直接改原文时）
 
 用户说「更新一下那篇」「再改改」而没说改原文，不走这里，走精修副本或先问一句改哪里。本 skill 之前写的文档也不因此获得原地写入权限。
 
+改前、改后、回滚后的证据都由 `collect_evidence.py` 亲自调用 lark-cli 取：完整全文（拒收 `<fragment>`）、全部历史版本页、全部评论（`--solved-status all`，每页 file_token 必须是这篇文档）、每张画板的 raw 快照，逐个核对 `ok` 与身份，取齐才写 `manifest.json`。`pick_history.py`、`overwrite_guard.py`、`diff_handedits.py` 只认这份清单，不认手工拼的文件。每次取证用新目录。新建或改写写入后也取一次（`ev-after-write`），作为下次找手改的基线。
+
 ```bash
 SKILL_DIR=/本技能目录的绝对路径
 cd "/证据目录"   # 项目约定的证据目录；没有约定时用 ~/Library/Application Support/lark-doc-refine/evidence/<日期-主题>/
+# Codex 加 --profile codex；Claude 不加
 
-# 1. 备份并记两种版本号：revision_id 用于并发保护，history_version_id 用于回滚（2026-12-16 实测两者是不同的号）
-lark-cli --profile codex docs +fetch --as user --doc 'DOC_URL' --detail full > ./backup.full.json
-BACKUP_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-#   backup.full.json 的 data.document.revision_id 记为 REV；content 以 <fragment> 开头说明不是全文，重新 fetch
-lark-cli --profile codex docs +history-list --as user --doc 'DOC_URL' --page-size 20 > ./history-1.json
-#   has_more 为 true 时带 --page-token 继续存 history-2.json …；pick_history.py 退出码 3 就再翻一页
-python3 "$SKILL_DIR"/scripts/pick_history.py ./history-*.json --revision REV --backup-time "$BACKUP_TIME"
+# 1. 改前取证（全文、历史、全部评论、画板），记下 revision 与取证时间
+python3 "$SKILL_DIR"/scripts/collect_evidence.py --doc 'DOC_URL' --out ./ev-now
+#   退出码 1：没取齐或身份、文档对不上，不写清单，查明原因再取
+
+# 2. 选回滚用的 history_version_id（revision_id 只用于 --revision-id 并发保护，两者不是同一个号）
+python3 "$SKILL_DIR"/scripts/pick_history.py --manifest ./ev-now
 #   退出码 0：最后一行是 HVID；1：同号多条分不清或找不到，不自行选，交用户决定，此时不做原地整篇重写
-# 评论清单：默认只列未解决评论，必须 --solved-status all，逐页存到 has_more=false
-lark-cli --profile codex drive +list-comments --as user --url 'DOC_URL' --solved-status all --page-size 100 > ./comments-1.json
 
-# 2. 存当前每张画板的 raw 快照（token 从 backup.full.json 的 <whiteboard token=…> 取，逐张执行）
-mkdir -p ./boards-now
-lark-cli --profile codex whiteboard +query --as user --whiteboard-token 'TOKEN' --output_as raw > ./boards-now/TOKEN.json
-
-# 3. 找手改：上次写入后的快照 vs 现在，带画板目录
-python3 "$SKILL_DIR"/scripts/diff_handedits.py ./after-write.full.json ./backup.full.json \
-  --boards-before ./boards-after-write --boards-after ./boards-now
-#   退出码 1：「+」行是作者手改，全部并入新稿；退出码 3：有画板没比较（缺上次快照），结果未知；
-#   没有上次快照时，通读全文，把与本 skill 标准不同的写法当作作者有意为之，先问或保留。
+# 3. 找手改：上次写入后的证据 vs 现在的证据（全文与画板内部都比）
+python3 "$SKILL_DIR"/scripts/diff_handedits.py ./ev-after-write ./ev-now
+#   退出码 1：「+」行是作者手改，全部并入新稿；3：有画板缺快照；2：证据读不了或身份对不上；
+#   没有上次的证据时，通读全文，把与本 skill 标准不同的写法当作作者有意为之，先问或保留。
 ```
 
-4. **整篇重写前过关卡**：手改并入新稿后，重新回读、重跑第 3 步直到退出码 0，再跑：
+4. **整篇重写前过关卡**：手改并入新稿后，重新取证（新目录）、重跑第 3 步直到退出码 0，再跑：
 
    ```bash
    SKILL_DIR=/本技能目录的绝对路径
-   python3 "$SKILL_DIR"/scripts/overwrite_guard.py ./backup.full.json ./new.xml \
-     --handedits-exit 0 --comments ./comments-1.json   # 多页就按顺序给多个 --comments
+   python3 "$SKILL_DIR"/scripts/overwrite_guard.py --manifest ./ev-now ./new.xml --handedits-exit 0
    ```
 
-   `--handedits-exit` 填第 3 步 diff_handedits.py 的真实退出码，只有 0 放行（1 有手改、2 读取失败、3 画板没比较都拦）。关卡拦下（有任何解决状态的评论或锚点、图片/附件/视频/嵌入表等资源、画板没核过或没重画、新稿画板不是带源文件的 SVG）就不用 overwrite；输入不完整（content 是 fragment、评论清单缺页）返回 2，同样不放行，改用第 2 节的区间 `block_replace`、`block_move_after` 绕开这些块。用户同意删掉的画板用 `--drop-board TOKEN` 声明。overwrite 不传 `--reference-map`：评论等引用经 overwrite 回放能否保住没有验证，所以关卡直接拦下有引用的文档。
+   `--handedits-exit` 填第 3 步的真实退出码，只有 0 放行。关卡拦下（有任何解决状态的评论或锚点、图片/附件/视频/嵌入表等资源、画板没重画、新稿画板不是带源文件的 SVG）就不用 overwrite，改用第 2 节的区间 `block_replace`、`block_move_after` 绕开这些块；清单读不了或对不上（文档 ID、身份、评论参数、缺页、缺画板快照、全文是 fragment）返回 2，同样不放行。用户同意删掉的画板用 `--drop-board TOKEN` 声明。overwrite 不传 `--reference-map`：评论等引用经 overwrite 回放能否保住没有验证，所以关卡直接拦下有引用的文档。
 5. **写入**：
 
    ```bash
    lark-cli --profile codex docs +update --as user \
-     --doc 'DOC_URL' --command overwrite --content @./new.xml --revision-id REV
+     --doc 'DOC_URL' --command overwrite --content @./new.xml --revision-id REV   # REV 取自 ev-now 清单
    ```
 
    overwrite 清空并重建全文：2026-12-16 实测画板随新稿 SVG 重建、token 换新，文档 ID 与链接不变。
-6. **核对**：回读后跑 `diff_handedits.py ./backup.full.json ./after.full.json`，确认差异只在计划改动的地方；只补分割线这类改动加 `--ignore-tag hr`，应为无差异。再按第 6 节抽检、量画板外框，并存新的 `after-write.full.json` 与画板快照。
+6. **核对并存新基线**：
+
+   ```bash
+   SKILL_DIR=/本技能目录的绝对路径
+   python3 "$SKILL_DIR"/scripts/collect_evidence.py --doc 'DOC_URL' --out ./ev-after
+   python3 "$SKILL_DIR"/scripts/diff_handedits.py ./ev-now ./ev-after     # 差异只能在计划改动处；只补线时加 --ignore-tag hr，应为 0
+   ```
+
+   再按第 6 节抽检、量画板外框。`ev-after` 就是下次改写的 `ev-after-write`。
 7. **回滚**（核对不过或改坏时）：
 
    ```bash
    SKILL_DIR=/本技能目录的绝对路径
    lark-cli --profile codex docs +history-revert --as user --doc 'DOC_URL' --history-version-id 'HVID'
    #   返回 running 时用 docs +history-revert-status 查到 done 为止；其他终态停止并报告
-   lark-cli --profile codex docs +fetch --as user --doc 'DOC_URL' --detail full > ./after-revert.full.json
-   # 回滚后的每张画板也存 raw 快照（token 从 after-revert.full.json 取）
-   mkdir -p ./boards-after-revert
-   lark-cli --profile codex whiteboard +query --as user --whiteboard-token 'TOKEN' --output_as raw > ./boards-after-revert/TOKEN.json
-   python3 "$SKILL_DIR"/scripts/diff_handedits.py ./backup.full.json ./after-revert.full.json \
-     --boards-before ./boards-now --boards-after ./boards-after-revert
+   python3 "$SKILL_DIR"/scripts/collect_evidence.py --doc 'DOC_URL' --out ./ev-after-revert
+   python3 "$SKILL_DIR"/scripts/diff_handedits.py ./ev-now ./ev-after-revert
    ```
 
-   退出码 0 才算回滚核对通过；1 照实报告差异（例如画板 token 没恢复），3 说明还有画板没存快照。2026-12-16 在测试文档上实测：追加一段后按 `history_version_id` 回滚，正文 83 块、画板 token 和画板内容都与改前一致。
+   退出码 0 才算回滚核对通过（全文与画板内部都和改前一致）；1 照实报告差异（例如画板 token 没恢复）。2026-12-16 在测试文档上实测：追加一段后按 `history_version_id` 回滚，正文 83 块、画板 token 和画板内容都与改前一致；`collect_evidence.py` 在同一文档上取证完成（历史 1 页、评论 1 页、画板 1 张）。
 
 ## 4. 原生组件语法
 
