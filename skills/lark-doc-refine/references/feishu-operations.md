@@ -112,7 +112,7 @@ lark-cli --profile codex docs +create --as user \
 
 用户说「更新一下那篇」「再改改」而没说改原文，不走这里，走精修副本或先问一句改哪里。本 skill 之前写的文档也不因此获得原地写入权限。
 
-改前、改后、回滚后的证据都由 `collect_evidence.py` 亲自调用 lark-cli 取：完整全文（拒收 `<fragment>`）、全部历史版本页、全部评论（`--solved-status all`，每页 file_token 必须是这篇文档）、每张画板的 raw 快照，逐个核对 `ok` 与身份，取齐才写 `manifest.json`，并记下每页请求用的 page_token，下游按它核对页链（下一页请求的 token 必须是上一页返回的 page_token）。评论页另核 `count` 等于本页条数、`file_type` 为 docx。`pick_history.py`、`overwrite_guard.py`、`diff_handedits.py` 只认这份清单，不认手工拼的文件。每次取证用新目录。新建或改写写入后也取一次（`ev-after-write`），作为下次找手改的基线。
+改前、改后、回滚后的证据都由 `collect_evidence.py` 以 user 身份（固定，不可改）亲自调用 lark-cli 取，每个响应都扫截断标记，分页 token 不许重复，每个证据文件记 SHA-256，下游读前逐个核对哈希（防误改、误换、混用目录，不防能同时改文件和清单的人）：完整全文（拒收 `<fragment>`）、全部历史版本页、全部评论（`--solved-status all`，每页 file_token 必须是这篇文档）、每张画板的 raw 快照，逐个核对 `ok` 与身份，取齐才写 `manifest.json`，并记下每页请求用的 page_token，下游按它核对页链（下一页请求的 token 必须是上一页返回的 page_token）。评论页另核 `count` 等于本页条数、`file_type` 为 docx。`pick_history.py`、`overwrite_guard.py`、`diff_handedits.py` 只认这份清单，不认手工拼的文件。每次取证用新目录。新建或改写写入后也取一次（`ev-after-write`），作为下次找手改的基线。
 
 ```bash
 SKILL_DIR=/本技能目录的绝对路径
@@ -138,10 +138,10 @@ python3 "$SKILL_DIR"/scripts/diff_handedits.py ./ev-after-write ./ev-now
 
    ```bash
    SKILL_DIR=/本技能目录的绝对路径
-   python3 "$SKILL_DIR"/scripts/overwrite_guard.py --manifest ./ev-now ./new.xml --handedits-exit 0
+   python3 "$SKILL_DIR"/scripts/overwrite_guard.py --baseline ./ev-after-write --manifest ./ev-now ./new.xml
    ```
 
-   `--handedits-exit` 填第 3 步的真实退出码，只有 0 放行。关卡拦下（有任何解决状态的评论或锚点、图片/附件/视频/嵌入表等资源、画板没重画、新稿画板不是带源文件的 SVG）就不用 overwrite，改用第 2 节的区间 `block_replace`、`block_move_after` 绕开这些块；清单读不了或对不上（文档 ID、身份、评论参数、缺页、缺画板快照、全文是 fragment）返回 2，同样不放行。用户同意删掉的画板用 `--drop-board TOKEN` 声明。overwrite 不传 `--reference-map`：评论等引用经 overwrite 回放能否保住没有验证，所以关卡直接拦下有引用的文档。
+   关卡自己执行一次手改比较（`--baseline` 对 `--manifest`），只有退出码 0 才继续往下查；没有上次写入后的证据就不能 overwrite。关卡拦下（有任何解决状态的评论或锚点、图片/附件/视频/嵌入表等资源、画板没重画、新稿画板不是带源文件的 SVG）就不用 overwrite，改用第 2 节的区间 `block_replace`、`block_move_after` 绕开这些块；清单读不了或对不上（哈希不符、文档 ID、身份、评论参数、缺页、页链循环、截断标记、缺画板快照、全文是 fragment）返回 2，同样不放行。用户同意删掉的画板用 `--drop-board TOKEN` 声明。overwrite 不传 `--reference-map`：评论等引用经 overwrite 回放能否保住没有验证，所以关卡直接拦下有引用的文档。
 5. **写入**：
 
    ```bash

@@ -2,7 +2,10 @@
 """原地整篇 overwrite 前的放行关卡。不过就不许 overwrite，改用局部块操作。
 
     python3 collect_evidence.py --doc DOC_URL --out ./ev-now
-    python3 overwrite_guard.py --manifest ./ev-now new.xml --handedits-exit 0 [--drop-board TOKEN ...]
+    python3 overwrite_guard.py --baseline ./ev-after-write --manifest ./ev-now new.xml [--drop-board TOKEN ...]
+
+手改比较由本脚本自己执行（diff_handedits 比较 --baseline 与 --manifest 两份证据），不接受外部传入的退出码；
+两份证据必须是同一篇文档、同一身份，哈希都对得上。没有上次写入后的证据（--baseline）就不能 overwrite。
 
 只认 collect_evidence.py 的清单：全文、全部评论（--solved-status all，逐页取到 has_more=false，
 每页 file_token 等于这篇文档）、全部画板快照都由它亲自取、核对过身份，本脚本再核一遍：
@@ -13,7 +16,7 @@
 overwrite 会清空并重建全文（lark-doc 说明；2026-12-16 实测画板 token 换新）。下面任何一条
 成立都拦下：
 
-1. diff_handedits.py 不是以退出码 0 结束（1=有手改，2=读取失败，3=画板没比较，其他=异常）；
+1. 本脚本执行的手改比较不是退出码 0（1=有手改，2=证据读不了、不是同一文档或身份、哈希不符，3=画板没比较）；
 2. 当前文档有评论（任何解决状态），或有 comment-refs 锚点，或 reference_map 不为空；
 3. 当前文档有图片、视频、附件、嵌入表格或多维表格、同步块、提及等资源块，或有本脚本不认识的块；
 4. 当前文档的画板，新稿既没有对应数量的 SVG 重画，也没有用 --drop-board 声明删掉；
@@ -26,6 +29,8 @@ overwrite 会清空并重建全文（lark-doc 说明；2026-12-16 实测画板 t
 """
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import sys
@@ -34,7 +39,8 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from collect_evidence import load_manifest, load_pages  # noqa: E402
+from collect_evidence import load_manifest, load_pages, read_evidence  # noqa: E402
+import diff_handedits  # noqa: E402
 
 PLAIN = {
     "root", "title", "p", "li", "ul", "ol", "b", "strong", "em", "i", "u", "s", "del", "span", "a",
@@ -107,8 +113,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--manifest", required=True, help="collect_evidence.py 的证据目录或 manifest.json（改写前取的）")
     ap.add_argument("draft", help="准备 overwrite 的新稿 DocxXML")
-    ap.add_argument("--handedits-exit", type=int, required=True,
-                    help="diff_handedits.py（上次写入快照 vs 当前，带画板目录）的退出码；只有 0 放行")
+    ap.add_argument("--baseline", required=True, help="上次写入后取的证据目录（ev-after-write）")
     ap.add_argument("--drop-board", action="append", default=[], help="用户同意删掉的现有画板 token，可重复")
     a = ap.parse_args(argv)
     try:
@@ -124,10 +129,13 @@ def main(argv=None):
         print("结果：不能 overwrite。")
         return 2
 
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        handedits_exit = diff_handedits.main([a.baseline, a.manifest])
     block = []
-    if a.handedits_exit != 0:
-        block.append("diff_handedits 没有以退出码 0 完成（得到 %d；1=有手改，2=读取失败，3=画板没比较）"
-                     % a.handedits_exit)
+    if handedits_exit != 0:
+        block.append("手改比较（%s → %s）退出码 %d（1=有手改，2=证据读不了或不是同一文档/身份/哈希不符，3=画板没比较）：%s"
+                     % (a.baseline, a.manifest, handedits_exit, buf.getvalue().strip().splitlines()[-1:]))
 
     if comments:
         solved = sum(1 for c in comments if c.get("is_solved"))

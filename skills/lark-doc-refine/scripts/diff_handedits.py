@@ -27,7 +27,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from collect_evidence import load_manifest  # noqa: E402
+from collect_evidence import incomplete_flag, load_manifest, read_evidence  # noqa: E402
 
 TEXT_BLOCKS = {"title", "p", "li", "th", "td", "pre", "h1", "h2", "h3", "h4", "h5", "h6",
                "checkbox"}
@@ -35,12 +35,18 @@ DROP_ATTRS = {"id", "comment-refs"}
 
 
 def resolve(path):
-    """证据目录 → (全文路径, 画板 {token: 路径}, 身份)；普通文件 → (路径, None, None)。"""
+    """证据目录 → (全文路径, 画板 {token: 路径}, 身份, document_id)；普通文件 → (路径, None, None, None)。
+
+    证据目录先由 load_manifest 核对哈希与身份，再核对全文响应的身份与 document_id 与清单一致。
+    """
     p = Path(path)
     if p.is_dir() or p.name == "manifest.json":
         m, root = load_manifest(p)
-        return root / m["backup"], {t: root / f for t, f in m["boards"].items()}, m["identity"]
-    return p, None, None
+        d = read_evidence(m, root, m["backup"])
+        if d["data"].get("document", {}).get("document_id") != m["document_id"]:
+            raise ValueError("%s 的全文 document_id 与清单不一致" % p)
+        return root / m["backup"], {t: root / f for t, f in m["boards"].items()}, m["identity"], m["document_id"]
+    return p, None, None, None
 
 
 def load(path):
@@ -104,6 +110,9 @@ def board_nodes(path, identity):
     d = json.loads(Path(path).read_text(encoding="utf-8"))
     if d.get("ok") is not True or d.get("identity") != identity:
         raise ValueError("%s 不是身份 %s 取回的画板快照（ok=%r identity=%r）" % (path, identity, d.get("ok"), d.get("identity")))
+    flag = incomplete_flag(d)
+    if flag:
+        raise ValueError("%s 带不完整标记 %s" % (path, flag))
     nodes = d.get("data", {}).get("nodes")
     if not isinstance(nodes, list):
         raise ValueError("%s 里没有 data.nodes" % path)
@@ -149,8 +158,12 @@ def main(argv=None):
     ap.add_argument("--context", type=int, default=1)
     a = ap.parse_args(argv)
     try:
-        pb, mb, ib = resolve(a.before)
-        pc, mc, ic = resolve(a.after)
+        pb, mb, ib, db = resolve(a.before)
+        pc, mc, ic, dc = resolve(a.after)
+        if (db is None) != (dc is None):
+            raise ValueError("一边是证据目录、一边是普通文件，不能比较；两边都用 collect_evidence.py 的证据目录")
+        if db is not None and db != dc:
+            raise ValueError("两份证据不是同一篇文档：%s ≠ %s" % (db, dc))
         ids = {i for i in (ib, ic) if i}
         if len(ids) > 1:
             raise ValueError("两份证据的身份不同：%s" % sorted(ids))
