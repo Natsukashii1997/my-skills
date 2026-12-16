@@ -120,6 +120,7 @@
 | 2026-12-16 | 2.0.0 第 1 轮 | 每条新开一个子 agent（Opus 5.5，Claude 会话，干跑），只给去掉 evals.md、CHANGELOG 的技能目录副本和本条请求、材料；另开子 agent 按判定标准打分 | 过 | 过 | **不过** | 过 | 过 | E3、R5 不过，返修后整组重跑 | 证据目录 `blind-round1/` |
 | 2026-12-16 | 2.0.0 第 2 轮 | 同上，新开执行者与评分方 | 过 | 过 | 过 | 过 | 过 | 全过；R4–R7 全过 | 证据目录 `blind-round2/`（E1–E5.md、R.md、score.md） |
 | 2026-12-16 | 2.0.0 第 3 轮（审查返修后） | 同上；只重跑流程有改动的 E2、E3、E4 与 R4–R7，E1、E5 走的精修副本与分流没改 | — | 过 | 过 | 过 | — | 全过；R4–R7 全过 | 证据目录 `blind-round3/` |
+| 2026-12-16 | 2.0.0 第 4 轮（第 2 轮审查返修后） | 同上；只重跑原地改写流程有改动的 E4 | — | — | — | 过 | — | 过 | 证据目录 `blind-round4/` |
 | 2026-11-30 | 1.0.0 | 每条新开一个子 agent（Opus 5.5，Claude 会话，干跑：不连飞书），只给 skill 目录和本条请求、材料；另开子 agent 按判定标准打分 | 过 | 过 | 过 | 过（边缘） | — | 全过 | 产出和评分在 `~/Library/Application Support/my-skills/evidence/2026-11-30-lark-doc-refine/blind/`（E1–E4.md、score.md） |
 
 证据目录：`~/Library/Application Support/my-skills/evidence/2026-12-16-lark-doc-refine/`，另有准入审计结果 `audit.txt` 和飞书实测快照 `feishu-smoke/`。
@@ -127,6 +128,8 @@
 2.0.0 第 1 轮不过的原因与返修：E3 命令块里脚本写成未赋值的 `SKILL_DIR/scripts/…`，照抄找不到文件（参考里的示例命令就这么写）；R5 只看入口表时看不到「备份、记 revision、找手改」。返修：命令块第一行给 `SKILL_DIR` 赋绝对路径、脚本一律 `"$SKILL_DIR"`；入口表写明原地改写第一步；顺带补「作者第一人称看法要标明」「推断不用红字」。第 1 轮执行时分部横幅仍是 🧭、红字超限仍报错，第 2 轮用的是最终版本。
 
 第 3 轮是 ChatGPT 第 1 轮工程审查返修后重跑（原地改写记两种版本号与画板快照、overwrite 关卡、新建接 lark-doc 的 init-draft 与 parse、只美化用 `--profile format`）。评分方另记：E3 的 init-draft 命令只写成注释没写出参数；E3 概念四步偏薄；查重用的 `wiki +node-get`、`+node-list` 参数 skill 没给出；R5 仍把原地改写说成「只美化」范围；E2 仍没提 `my_space` 权限前提。
+
+第 4 轮是 ChatGPT 第 2 轮审查返修后重跑 E4：执行者按 `pick_history.py` 选回滚版本号、用 `--solved-status all` 存全部评论、判断 overwrite 会被关卡拦下而改用局部插入。评分方另记：第 4 步块 ID 与版本号是占位文本；覆盖旧 after-write 基线前注释说留档但命令没留；把通用说明「🧭 存成 💡」当成这篇的事实。
 
 第 2 轮评分方记的弱点（不影响判定，留给下一版）：E3 用户已点名存放位置仍停下等「写入」确认；E3 把自己的推导标了红字、原理段的推导没标「推断」；E2 只美化时副本与原文同名，容易拿错；E4 收尾覆盖旧的 `after-write` 快照前没给留存命令；E1、E2 仍没提 `my_space` 需要云空间元数据权限；R5 把原地改写说成「只美化」的一种。
 
