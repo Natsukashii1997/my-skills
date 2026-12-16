@@ -1,6 +1,6 @@
 # 飞书执行参考
 
-进入文档读写阶段时读取。表达、模式和交付范围以主 `SKILL.md` 为准；写作与版式以 [writing-standards.md](writing-standards.md) 为准；本文件只规定原生操作路径。第 1–2 节是精修副本，第 3 节是新建与原地改写，两条路共用第 4–6 节。先读取已安装的 `lark-doc`、`lark-drive`；画板分支再读取 `lark-whiteboard`。本机这些技能位于 `/Users/nat/.agents/skills/`，路径变化时重新发现。
+进入文档读写阶段时读取。下面命令里的 `"$SKILL_DIR"` 是本技能目录的绝对路径，执行前先 `SKILL_DIR=/本技能目录的绝对路径` 赋值（主 SKILL.md 开头）。表达、模式和交付范围以主 `SKILL.md` 为准；写作与版式以 [writing-standards.md](writing-standards.md) 为准；本文件只规定原生操作路径。第 1–2 节是精修副本，第 3 节是新建与原地改写，两条路共用第 4–6 节。先读取已安装的 `lark-doc`、`lark-drive`；画板分支再读取 `lark-whiteboard`。本机这些技能位于 `/Users/nat/.agents/skills/`，路径变化时重新发现。
 
 ## 1. 身份与副本基线
 
@@ -93,7 +93,7 @@ lark-cli --profile codex docs +create --as user \
 2. **找手改**：拿上次写入后的回读快照对比现在：
 
    ```bash
-   python3 SKILL_DIR/scripts/diff_handedits.py ./after-write.full.json ./backup-revN.full.json
+   python3 "$SKILL_DIR"/scripts/diff_handedits.py ./after-write.full.json ./backup-revN.full.json
    ```
 
    「+」行是作者改过的地方，全部并入新稿，并按这些改法统一全文同类写法。没有上次快照时，通读全文，把与本 skill 标准不同的样式当作作者有意为之，先问或保留。
@@ -148,7 +148,7 @@ lark-cli --profile codex docs +create --as user \
 ```bash
 # 1. 画：参照 scripts/example_build.py 的 board()，用 svg_kit 生成 svg/NAME.svg，svg_kit.WARN 必须为空
 # 2. 本地自检并用本机 Chrome 无头渲染 PNG，打开看
-python3 SKILL_DIR/scripts/check_svg.py svg/*.svg --render png/
+python3 "$SKILL_DIR"/scripts/check_svg.py svg/*.svg --render png/
 ```
 
 写入有两种方式：
@@ -171,7 +171,7 @@ lark-cli --profile codex whiteboard +update --as user \
 # 外框必须等于 viewBox，不等说明有元素越界，飞书会把内容压小
 lark-cli --profile codex whiteboard +query --as user \
   --whiteboard-token 'BOARD_TOKEN' --output_as raw > ./board.raw.json
-python3 SKILL_DIR/scripts/board_bbox.py ./board.raw.json --svg ./svg/NAME.svg
+python3 "$SKILL_DIR"/scripts/board_bbox.py ./board.raw.json --svg ./svg/NAME.svg
 
 # 看飞书实际渲染；导出图会补成方形白底，看内容不看留白
 lark-cli --profile codex whiteboard +export --as user \
@@ -192,7 +192,7 @@ lark-cli --profile codex whiteboard +export --as user \
 ```bash
 lark-cli --profile codex docs +fetch --as user --doc 'DOC_URL' --detail full > ./after-write.full.json
 # 标题、画板数、表格数、分割线数、链接数与本地稿一致，关键段落都在，版式规则 0 错误
-python3 SKILL_DIR/scripts/lint_docxml.py ./after-write.full.json --compare ./doc.xml \
+python3 "$SKILL_DIR"/scripts/lint_docxml.py ./after-write.full.json --compare ./doc.xml \
   --key '关键段落片段一' --key '关键段落片段二'
 ```
 
