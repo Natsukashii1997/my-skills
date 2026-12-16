@@ -31,5 +31,7 @@ jobs:
             echo "== $d"
             python -B -m unittest discover -s "skills/$d/tests"
           done
+          echo "== lark-doc-refine"
+          python -B -m unittest discover -s skills/lark-doc-refine/tests
           echo "== skill-governance-audit"
           python -B -m unittest discover -s skills/skill-governance-audit/scripts -p 'test_*.py'

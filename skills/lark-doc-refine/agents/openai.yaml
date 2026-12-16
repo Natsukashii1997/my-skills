@@ -1,6 +1,6 @@
 interface:
-  display_name: "飞书文档精修"
-  short_description: "保留原意与事实，优化已有飞书文档的语言、全文结构和原生视觉呈现，生成优化副本"
-  default_prompt: "使用 $lark-doc-refine 优化这篇飞书文档，保留原文并返回优化副本："
+  display_name: "飞书文档写作与精修"
+  short_description: "按统一的写作与版式标准新建或改写飞书长文；精修已有文档时保留原意与事实并交优化副本"
+  default_prompt: "使用 $lark-doc-refine 处理这篇飞书文档（新建写明主题、材料和存放位置；优化给出文档链接）："
 policy:
   allow_implicit_invocation: true
