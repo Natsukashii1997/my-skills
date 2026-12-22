@@ -16,3 +16,4 @@
 | 2026-12-13 | skill-evolution 3.1.0 采用范围。先核旧案，待答、待核或在途满两项暂停新增，每期至多一项。例行任务只交报告，历史记录不构成授权 | 2c44256 | 无截图 | #221 | 保留 #217。采用决定，非运行验收 |
 | 2026-12-13 | 本人验收通过 #225 的首批 18 项选用简介及 skill-governance-audit 0.4.0 对自建临时目录按身份回收的精确判定。 | `70c0ea1` | 无截图 | #219、#224、#225，Codex 会话应用内问答框 | 档位：锁定。限本次交付，不含 #226 的 skill-evolution 3.1.0。 |
 | 2026-12-13 | 本人验收通过 #220 的 ui-styles 4.0.1 选用简介及自建临时工作区管理。macOS 按目录身份回收，身份不明时保留现场。 | `8e31ba6` | 无截图 | #219、#220，Codex 会话应用内问答框 | 档位：锁定。两批共 19 项，7 项非阻断建议仍保留。 |
+| 2026-12-22 | 本人验收通过 #223：仓库内 5 处无头 Chrome 启动点（ui-styles audit.mjs、shot.mjs，excel-aura aura.py，report-page browser.mjs，lark-doc-refine check_svg.py）固定带 `--use-mock-keychain --password-store=basic`，不访问 macOS 系统钥匙串，消除临时 HOME 下「找不到钥匙串」系统弹窗。今后新增的无头 Chrome 启动点同样带这两个参数。 | `18fc229` | 无截图 | #222、#223，本会话常浩回「验收」 | 版本：ui-styles 4.1.2、excel-aura 1.0.2、report-page 5.0.1、lark-doc-refine 2.0.1 |
