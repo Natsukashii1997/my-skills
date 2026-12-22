@@ -204,6 +204,124 @@ def replied(now):
     ]
 
 
+def calling(now, hours_ago, name, call_id, **given):
+    """助手的一次工具调用，带编号，好和后面的 tool_result 对上。"""
+    return {
+        "type": "assistant",
+        "timestamp": stamp(now, hours_ago),
+        "message": {"content": [{"type": "tool_use", "id": call_id, "name": name, "input": given}]},
+    }
+
+
+def result(now, hours_ago, call_id, **extra):
+    return {
+        "type": "user",
+        "timestamp": stamp(now, hours_ago),
+        "message": {"content": [{"type": "tool_result", "tool_use_id": call_id, "content": "略", **extra}]},
+    }
+
+
+# 「回过话之后，会话又问了一问」和「驿窗送来的不是他的话」的样例（my-skills#129 第 2 轮审查），全是编的，只给单元测试用。
+def reasked(now):
+    def ask(hours_ago, call_id, question):
+        return calling(now, hours_ago, "AskUserQuestion", call_id, questions=[{
+            "question": question, "header": "选一个", "options": [{"label": "甲"}, {"label": "乙"}]}])
+
+    def wrap(hours_ago, call_id, **given):
+        return calling(now, hours_ago, "mcp__ccd_turn__wrap_up", call_id, **given)
+
+    first = closing("等你决定", "先做哪一块。", "回复「按推荐」。")
+    return [
+        # 回了话，会话接着弹出选择题，还没人答。
+        ("1", "日报｜弹了选择题", "daily", False, None, [], [
+            assistant(now, 50, first),
+            relayed(now, 49, "按推荐"),
+            ask(48.9, "q1", "日报几点发？"),
+        ]),
+        # 同上，但中间干过活，提问的同一批里还有别的工具在跑。
+        ("2", "周会｜边做边问", "weekly", False, None, [], [
+            assistant(now, 50, first),
+            user(now, 49, "按推荐", turnOrigin="human"),
+            calling(now, 48.9, "Bash", "b1", description="看日程"),
+            result(now, 48.8, "b1"),
+            ask(48.7, "q2", "周会放哪天？"),
+            calling(now, 48.7, "Bash", "b2", description="查会议室"),
+            result(now, 48.6, "b2"),
+        ]),
+        # 选择题答了，会话又接着做：接走了。
+        ("3", "相册｜选择题答过了", "photos", False, None, [], [
+            assistant(now, 50, first),
+            user(now, 49, "按推荐", turnOrigin="human"),
+            ask(48.9, "q3", "封面用哪张？"),
+            result(now, 48, "q3"),
+            assistant(now, 47.9, "封面换好了。\n\n也同步到了相册首页。"),
+        ]),
+        # 收尾框里带着一问，答复没写状态行。
+        ("4", "仓库｜收尾框带一问", "stock", False, None, [], [
+            assistant(now, 50, first),
+            user(now, 49, "按推荐", turnOrigin="human"),
+            wrap(48.9, "w4", summary="略", ask="盘点表要不要归档？"),
+            result(now, 48.9, "w4"),
+            assistant(now, 48.8, "盘点做完了。"),
+        ]),
+        # 收尾框没带问题：照旧算接着做了。
+        ("5", "菜谱｜收尾框没有问题", "recipes", False, None, [], [
+            assistant(now, 50, first),
+            user(now, 49, "按推荐", turnOrigin="human"),
+            wrap(48.9, "w5", summary="略"),
+            result(now, 48.9, "w5"),
+        ]),
+        # 收尾框带着一问，后面写了新的状态行：照状态行列，不再另提。
+        ("d", "地图｜收尾框后有状态行", "maps", False, None, [], [
+            assistant(now, 50, first),
+            user(now, 49, "按推荐", turnOrigin="human"),
+            wrap(48.9, "wd", summary="略", ask="底图用哪套？"),
+            result(now, 48.9, "wd"),
+            assistant(now, 48.8, closing("等你决定", "底图用哪套。", "回复「浅色」或「深色」。")),
+        ]),
+        # 没点选择题，直接打字回了，会话接着做。
+        ("7", "天气｜打字回了选择题", "weather", False, None, [], [
+            assistant(now, 50, first),
+            user(now, 49, "按推荐", turnOrigin="human"),
+            ask(48.9, "q7", "用哪个城市？"),
+            user(now, 48, "上海", turnOrigin="human"),
+            calling(now, 47.9, "Bash", "b7", description="换成上海"),
+        ]),
+        # 刚回的话（2 小时内），但会话已经又问了一问：它不在做，在等他。
+        ("8", "提醒｜刚回又被问", "remind", False, None, [], [
+            assistant(now, 1.5, first),
+            user(now, 1, "按推荐", turnOrigin="human"),
+            ask(0.9, "q8", "提前几分钟提醒？"),
+        ]),
+        # 选择题被关掉（结果是出错），会话之后没动：不算接走。
+        ("9", "字体｜选择题被关掉", "fonts", False, None, [], [
+            assistant(now, 50, first),
+            user(now, 49, "按推荐", turnOrigin="human"),
+            ask(48.9, "q9", "正文用哪种字体？"),
+            result(now, 48.8, "q9", is_error=True),
+        ]),
+        # 之后来的全是驿窗送的：审核意见、思维评审回信、接力出错、别的 agent 的话，没有一句是他打的。
+        ("a", "发票｜只收到驿窗转话", "invoice", False, None, [], [
+            assistant(now, 50, first),
+            relayed(now, 49, "ChatGPT 对「发票｜第 1 轮」的审核意见：\n需要返修。"),
+            working(now, 48.9),
+            relayed(now, 48, "驿窗接力「发票｜第 2 轮」出错：页面没打开。"),
+            relayed(now, 47, "[Agent HUD · 来自 Codex] 进度同步。"),
+        ]),
+        # 他回了话，之后来了一条驿窗转话：他那句还在，会话没动。
+        ("b", "合同｜回话后来了审核意见", "contract", False, None, [], [
+            assistant(now, 50, first),
+            user(now, 49, "按推荐", turnOrigin="human"),
+            relayed(now, 48, "ChatGPT 对「合同｜第 1 轮」的审核意见：\n通过。"),
+        ]),
+        # 他自己打的字提到驿窗，不带外壳：还是他的话。
+        ("c", "手表｜自己打的字", "watch", False, None, [], [
+            assistant(now, 50, first),
+            user(now, 49, "ChatGPT 对「手表」的意见你看着办", turnOrigin="human"),
+        ]),
+    ]
+
+
 def build(root, now=None, cases=None):
     now = now or time.time()
     meta = os.path.join(root, "meta", "workspace")

@@ -38,6 +38,9 @@ PEER = "Another Claude session sent a message"
 STALE_REPLY_HOURS = 2
 # 驿窗转来的话外面包着一层固定说明，给人看时只留里面那句。
 RELAYED = re.compile(r"The \S+ plugin sent a message:\n(.*?)(?:\n\nThis is how Claude Code.*)?$", re.S)
+# 驿窗送来的不全是他打的字：ChatGPT 回送（审核意见、思维评审回信）、接力出错通知、别的 agent 的消息都不是。
+# 和 session-retro 的 AGENT_HUD_RELAYS 同一条规则，改一处要改两处。
+HUD_RELAYS = re.compile(r"ChatGPT 对「.*?」的|驿窗接力「.*?」出错|\[Agent HUD · 来自 ", re.S)
 
 
 def texts(message):
@@ -52,7 +55,10 @@ def texts(message):
 
 
 def acted(message):
-    """这条助手记录算不算会话动过：要有答复文字或工具调用。只有思考、空的、宿主代写的都不算。"""
+    """这条助手记录算不算会话动过：要有答复文字或工具调用。只有思考、空的、宿主代写的都不算。
+
+    弹选择题（AskUserQuestion）也不算：那是在等他答，等结果回来了才算（见 read_log）。
+    """
     if message.get("model") == "<synthetic>":
         return False
     content = message.get("content")
@@ -61,11 +67,48 @@ def acted(message):
     return any(
         isinstance(block, dict)
         and (
-            block.get("type") == "tool_use"
+            (block.get("type") == "tool_use" and block.get("name") != "AskUserQuestion")
             or (block.get("type") == "text" and str(block.get("text") or "").strip())
         )
         for block in content or []
     )
+
+
+def blocks(message, kind):
+    content = message.get("content")
+    return [
+        block
+        for block in (content if isinstance(content, list) else [])
+        if isinstance(block, dict) and block.get("type") == kind
+    ]
+
+
+def asked(block):
+    """这次工具调用是不是在问他：是就返回问的内容，不是返回 None。"""
+    given = block.get("input") if isinstance(block.get("input"), dict) else {}
+    name = str(block.get("name") or "")
+    if name == "AskUserQuestion":
+        questions = given.get("questions")
+        words = [
+            str(item.get("question") or "")
+            for item in (questions if isinstance(questions, list) else [])
+            if isinstance(item, dict)
+        ]
+        return " ".join(" ".join(words).split())[:400] or "（没读到问题内容）"
+    if name.endswith("wrap_up") and isinstance(given.get("ask"), str):
+        return " ".join(given["ask"].split())[:400] or None
+    return None
+
+
+def step_of(message):
+    """这条助手记录做了什么，一句话：答复的开头，或调用了哪个工具。"""
+    tools = blocks(message, "tool_use")
+    if tools:
+        given = tools[-1].get("input") if isinstance(tools[-1].get("input"), dict) else {}
+        about = " ".join(str(given.get("description") or "").split())[:60]
+        return f"调用 {tools[-1].get('name')}" + (f"（{about}）" if about else "")
+    words = " ".join(" ".join(texts(message)).split())
+    return f"答复「{words[:80]}{'…' if len(words) > 80 else ''}」"
 
 
 def user_words(entry):
@@ -84,10 +127,14 @@ def read_log(paths):
 
     答复里的 moved：最后一句本人的话之后，会话动过没有（助手答复或工具调用）。
     reply：状态行之后本人最后说的那句（别的会话转来的不算），peer：之后收到过几条别的会话的消息。
-    这两项看状态行之后的全部消息，不受只留最后两条的限制。
+    relay：之后收到过几条驿窗转来的消息（审核意见、出错通知、别的 agent 的话），也不算他的回复。
+    这几项看状态行之后的全部消息，不受只留最后两条的限制。
+    asking：状态行之后会话又问了、还没人答的那一问。弹选择题的，有结果就算答了；收尾框（wrap_up）里带一问的，
+    出了新状态行就照状态行算。两种都是他又说了话就不再算。
+    step：会话最后动的那一步。
     """
     last, after, bad, moved, copied = None, [], 0, False, set()
-    reply, peer = None, 0
+    reply, peer, relay, asking, step = None, 0, 0, None, None
     for path in paths:
         seen = set()
         with open(path, errors="replace") as handle:
@@ -105,24 +152,47 @@ def read_log(paths):
                 seen.add(entry.get("uuid"))
                 if entry.get("type") == "assistant":
                     # 宿主代写的答复（额度用尽之类）、只有思考或空的记录不算会话动过。
-                    moved = moved or acted(entry.get("message", {}))
-                    for text in texts(entry.get("message", {})):
+                    message = entry.get("message", {})
+                    if acted(message):
+                        moved = True
+                        step = {"at": entry.get("timestamp") or "", "text": step_of(message)}
+                    for text in texts(message):
                         # 取这条答复里最后一次出现的状态行：正文里可能先引用了别的会话的状态。
                         marks = list(STATUS.finditer(text))
                         if not marks:
                             continue
                         found = marks[-1]
-                        step = NEXT.search(text, found.end())
+                        then = NEXT.search(text, found.end())
                         last = {
                             "at": entry.get("timestamp") or "",
                             "word": found.group(1).strip(),
                             "status": found.group(2).strip()[:300],
-                            "next": (step.group(1).strip() if step else "")[:400],
+                            "next": (then.group(1).strip() if then else "")[:400],
                         }
                         after, moved, reply, peer = [], False, None, 0
+                        relay, asking, step = 0, None, None
+                    for block in blocks(message, "tool_use"):
+                        question = asked(block)
+                        if question:
+                            asking = {
+                                "at": entry.get("timestamp") or "",
+                                "text": question,
+                                "call": block.get("id") if block.get("name") == "AskUserQuestion" else None,
+                            }
+                        elif str(block.get("name") or "").endswith("wrap_up"):
+                            asking = None
                 else:
+                    for block in blocks(entry.get("message", {}), "tool_result"):
+                        if asking and asking["call"] and block.get("tool_use_id") == asking["call"]:
+                            # 他答了才算接着做；选择题被关掉或中断的（结果是出错）不算。
+                            if not block.get("is_error"):
+                                moved = True
+                                step = {"at": entry.get("timestamp") or "", "text": "他答了会话弹的选择题"}
+                            asking = None
                     words = user_words(entry)
                     if words and last:
+                        shell = RELAYED.match(words)
+                        relayed = bool(shell and HUD_RELAYS.match(shell.group(1).strip()))
                         after.append(
                             {
                                 "at": entry.get("timestamp") or "",
@@ -132,11 +202,13 @@ def read_log(paths):
                         )
                         if after[-1]["peer"]:
                             peer += 1
+                        elif relayed:
+                            relay += 1
                         else:
-                            reply, moved = after[-1], False
+                            reply, moved, asking, step = after[-1], False, None, None
         copied |= seen - {None}
     if last:
-        last.update(moved=moved, reply=reply, peer=peer)
+        last.update(moved=moved, reply=reply, peer=peer, relay=relay, asking=asking, step=step)
     return last, after, bad
 
 
@@ -252,6 +324,9 @@ def scan(meta_dir, projects_dir, days, now, only=None):
                 "movedAfter": last["moved"],
                 "reply": last["reply"],
                 "peerAfter": last["peer"],
+                "relayAfter": last["relay"],
+                "asking": last["asking"],
+                "lastStep": last["step"],
                 "prs": [
                     {"n": pr.get("prNumber"), "state": pr.get("state")}
                     for pr in meta.get("prs") or []
@@ -267,6 +342,10 @@ def scan(meta_dir, projects_dir, days, now, only=None):
     return rows, skipped
 
 
+def asked_at(row):
+    return (row.get("asking") or {}).get("at")
+
+
 def sift(rows, ignored, before, now=None):
     """去假：返回（留下的，筛掉的计数）。"""
     now = now or time.time()
@@ -278,8 +357,9 @@ def sift(rows, ignored, before, now=None):
         if row["children"]:
             dropped["已交给下游会话"] += 1
             continue
-        row["replyUnanswered"] = False
-        if row.get("reply"):
+        row["replyUnanswered"] = row["taken"] = False
+        # 回过话、但会话又问了一问还没人答的，不管隔了多久都还在等他，不按回复筛。
+        if row.get("reply") and not row.get("asking"):
             waited = days_since(row["reply"]["at"], now)
             if waited is None or waited * 24 < STALE_REPLY_HOURS:
                 dropped["你已回复、还在做"] += 1
@@ -287,10 +367,11 @@ def sift(rows, ignored, before, now=None):
             # 回的话被接走了：之后会话动过，而且没有再出「等你」的状态行（出了的话，上面这句回复就不在状态行之后了）。
             if row.get("movedAfter"):
                 dropped["你已回复、会话已接着做"] += 1
+                row["taken"] = True
                 continue
             row["replyUnanswered"] = True
         mark = ignored.get(row["id"])
-        if mark and mark.get("statusAt") == row["statusAt"]:
+        if mark and mark.get("statusAt") == row["statusAt"] and mark.get("askedAt") == asked_at(row):
             dropped["在忽略名单里"] += 1
             continue
         row["prDone"] = bool(row["prs"]) and all(
@@ -301,7 +382,7 @@ def sift(rows, ignored, before, now=None):
     return kept, dropped
 
 
-def render(kept, dropped, skipped, total_waiting, last_list):
+def render(kept, dropped, skipped, total_waiting, last_list, taken=()):
     lines = [
         f"# 拍板清单候选（{time.strftime('%Y-%m-%d %H:%M')}）",
         "",
@@ -327,12 +408,29 @@ def render(kept, dropped, skipped, total_waiting, last_list):
             f"- 状态：{row['status']}",
             f"- 下一步：{row['next']}",
         ]
+        if row.get("asking"):
+            lines.append(f"- 又问的（{local_time(row['asking']['at'])}）：{row['asking']['text']}")
     lines += ["", "## 上一份清单里已经有的（只列一行）", ""]
     for row in seen:
         lines.append(
             f"- `{row['id']}` {row['title']}｜〔{row['word']}〕｜{row['stoppedDays']} 天"
-            f"{flag_text(row)}｜{row['next'][:70]}"
+            f"{flag_text(row)}｜"
+            + (f"又问的：{row['asking']['text'][:70]}" if row.get("asking") else row["next"][:70])
         )
+    if taken:
+        lines += [
+            "",
+            "## 你已回复、会话已接着做的（已筛掉，列出来备查）",
+            "",
+            "脚本只看会话动过没有，看不出做完没有。最后一步看着像停在半路或还在等你的，去那个会话核一眼。",
+            "",
+        ]
+        for row in taken:
+            step = row.get("lastStep") or {}
+            lines.append(
+                f"- `{row['id']}` {row['title']}｜你回了「{quoted(row['reply']['text'])}」"
+                f"｜最后一步（{local_time(step.get('at', ''))}）：{step.get('text') or '没读到'}"
+            )
     return "\n".join(lines) + "\n"
 
 
@@ -348,6 +446,8 @@ def flag_text(row):
         flags.append("PR 都已合并或关闭，可能过期")
     if row["busy"]:
         flags.append("3 分钟内有写入，可能正在跑")
+    if row.get("asking"):
+        flags.append("会话又问了一问，还没人答")
     if row.get("replyUnanswered"):
         reply = row["reply"]
         flags.append(
@@ -357,6 +457,8 @@ def flag_text(row):
     if row.get("peerAfter"):
         more = "（快照里只带最后 2 条）" if row["peerAfter"] > 2 else ""
         flags.append(f"之后收到过 {row['peerAfter']} 条别的会话的消息{more}")
+    if row.get("relayAfter"):
+        flags.append(f"之后收到过 {row['relayAfter']} 条驿窗转来的消息，不是他回的话")
     if row["prs"]:
         names = {"OPEN": "开着", "MERGED": "已合并", "CLOSED": "已关闭"}
         flags.append(
@@ -381,7 +483,7 @@ def cmd_collect(args):
             indent=1,
         )
     with open(os.path.join(out, "candidates.md"), "w") as handle:
-        handle.write(render(kept, dropped, skipped, total, last_list))
+        handle.write(render(kept, dropped, skipped, total, last_list, [row for row in rows if row.get("taken")]))
     print(f"等你 {total}｜筛掉 {dropped}｜留下 {len(kept)}｜没看 {skipped}")
     print(os.path.join(out, "candidates.md"))
     return 0
@@ -407,6 +509,10 @@ def compare(args, now):
             result.append((item, old, None, "找不到了（可能已归档）"))
         elif new["statusAt"] != old["statusAt"]:
             result.append((item, old, new, "出了新状态"))
+        elif new["asking"] and asked_at(new) != asked_at(old):
+            result.append((item, old, new, "又问了新的一问"))
+        elif old.get("asking") and not new["asking"]:
+            result.append((item, old, new, "上次问的那一问已经不在等了"))
         elif new["userAfter"] and new["userAfter"][-1:] != old["userAfter"][-1:]:
             result.append((item, old, new, "收到了新消息，还没出新状态"))
         else:
@@ -424,6 +530,8 @@ def cmd_recheck(args):
             if new and new["statusAt"] != old["statusAt"]:
                 print(f"    现在〔{new['word']}〕{new['status'][:120]}")
                 print(f"    下一步：{new['next'][:200]}")
+            if new and new["asking"]:
+                print(f"    现在问的：{new['asking']['text'][:200]}")
         else:
             print(f"没变 {old['id']} {old['title']}")
     print(f"共 {len(result)} 个，变了 {changed} 个。变了的不要转达，把新问题报给常浩。")
@@ -472,6 +580,7 @@ def cmd_ignore(args):
                 "id": row["id"],
                 "title": row["title"],
                 "statusAt": row["statusAt"],
+                "askedAt": asked_at(row),
                 "addedOn": time.strftime("%Y-%m-%d"),
                 "by": args.by,
             }
