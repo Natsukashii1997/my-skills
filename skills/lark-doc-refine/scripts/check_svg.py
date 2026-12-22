@@ -120,7 +120,9 @@ def render(svg, png_dir, size):
     png_dir.mkdir(parents=True, exist_ok=True)
     out = png_dir / (Path(svg).stem + ".png")
     W, H = size
+    # --use-mock-keychain / --password-store=basic: avoid the macOS "keychain not found" dialog (issue #222).
     cmd = [chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+           "--use-mock-keychain", "--password-store=basic",
            "--window-size=%d,%d" % (W, H), "--virtual-time-budget=3000", "--screenshot=%s" % out.resolve(),
            Path(svg).resolve().as_uri()]
     try:

@@ -2,7 +2,7 @@
 name: ui-styles
 description: "为已有内容选择网页风格，制作单文件 HTML、专题页、看板或台账。七种网页风格中，双主题叙事只复用从 report-page 提炼的明暗视觉。只借视觉时保留原意，不启动报告研究。纯文字、PPT 和表格美化另走。"
 metadata:
-  version: "4.1.1"
+  version: "4.1.2"
   governance:
     network: optional
     external-writes: optional

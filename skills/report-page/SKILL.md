@@ -2,7 +2,7 @@
 name: report-page
 description: 从业务问题、访谈、台账或语料研究经营决策，也可将既定方案制成离线双主题单文件 HTML。用于经营复盘、客诉诊断、岗位价值、流程改造、方案与看板规划，支持只做命题、访谈或分析。不处理纯表格美化或幻灯片。
 metadata:
-  version: "5.0.0"
+  version: "5.0.1"
   standalone: true
   governance:
     network: none

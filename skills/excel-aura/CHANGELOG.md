@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条一致。升版本的规则见仓库 `templates/CHANGELOG.md`：改措辞升修订号，加步骤或判断点升次版本，改触发范围、输入或产出格式升主版本。改了 `scripts/aura.py` 的，除了重跑 [evals.md](evals.md)，还要用 `scripts/demo.py` 的 layout 跑一遍 `feishu`，和改前的产出对比。
 
+## 1.0.2 - 2026-12-22
+
+- `scripts/aura.py` 截图时启动无头 Chrome 加 `--use-mock-keychain --password-store=basic`，不再访问 macOS 钥匙串，避免在临时 HOME 下弹出「找不到钥匙串」系统对话框（#222）。表格产出不变。
+
 ## 1.0.1 - 2026-12-13
 
 精简选用简介，明确适用场景与排除条件。补充选用盲测，见 [evals.md](evals.md)（#219）。
