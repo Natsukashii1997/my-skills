@@ -92,7 +92,7 @@ def build(tmp):
     sh(main, "git", "merge", "-q", "--squash", "feat/squash")
     sh(main, "git", "commit", "-q", "-m", "squash feat/squash")
 
-    # 3. squash 合并，之后默认分支又改了同一个文件（只能靠 patch-id 认出来）
+    # 3. squash 合并，之后默认分支又改了同一个文件（只能靠比较整份改动认出来）
     p = add("squash后又改", "feat/squash2")
     commit(p, "a.txt", "第一行\n第二行改\n第三行\n", "edit a 1")
     commit(p, "a.txt", "第一行\n第二行改\n第三行改\n", "edit a 2")
