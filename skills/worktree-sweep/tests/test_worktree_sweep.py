@@ -92,7 +92,7 @@ def build(tmp):
     sh(main, "git", "merge", "-q", "--squash", "feat/squash")
     sh(main, "git", "commit", "-q", "-m", "squash feat/squash")
 
-    # 3. squash 合并，之后默认分支又改了同一个文件（只能靠 patch-id 认出来）
+    # 3. squash 合并，之后默认分支又改了同一个文件（只能靠比较整份改动认出来）
     p = add("squash后又改", "feat/squash2")
     commit(p, "a.txt", "第一行\n第二行改\n第三行\n", "edit a 1")
     commit(p, "a.txt", "第一行\n第二行改\n第三行改\n", "edit a 2")
@@ -335,6 +335,98 @@ class SweepTests(Fixture):
         self.assertTrue(os.path.isdir(self.w["squash合并"]))
 
 
+class MergedHowTests(unittest.TestCase):
+    """看着差不多、其实没合并的改动，不能认成已合并（#185）。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="wt-sweep-merged-")
+        self.addCleanup(tmp.cleanup)
+        self.repo = os.path.realpath(tmp.name)
+        sh(self.repo, "git", "init", "-q", "-b", "main")
+
+    def how(self, rel, base, branch, main):
+        """基线写 base，feat 上依次提交 branch 里的内容，main 上依次提交 main 里的内容，返回对 feat 的判断。"""
+        commit(self.repo, rel, base, "base")
+        sh(self.repo, "git", "checkout", "-q", "-b", "feat")
+        for i, text in enumerate(branch):
+            commit(self.repo, rel, text, f"feat {i}")
+        sh(self.repo, "git", "checkout", "-q", "main")
+        for i, text in enumerate(main):
+            commit(self.repo, rel, text, f"main {i}")
+        return WS.merged_how(self.repo, sh(self.repo, "git", "rev-parse", "feat"), ["main"])
+
+    def test_one_commit_differs_only_in_indent(self):
+        self.assertIsNone(self.how("i.py", "if x:\n    y()\n", ["if x:\n    y()\n    z()\n"], ["if x:\n    y()\nz()\n"]))
+
+    def test_squash_differs_only_in_indent(self):
+        self.assertIsNone(self.how("i.py", "if x:\n    y()\n", ["if x:\n    y()\n    z()\n", "if x:\n    y()\n    z()\n    w()\n"],
+                                   ["if x:\n    y()\nz()\nw()\n"]))
+
+    def test_textconv_does_not_hide_different_content(self):
+        sh(self.repo, "git", "config", "diff.same.textconv", "wc -l <")
+        commit(self.repo, ".gitattributes", "*.dat diff=same\n", "attributes")
+        self.assertIsNone(self.how("d.dat", "1\n", ["2\n2\n"], ["3\n3\n"]))
+
+    # a() 和 b() 里有几行一模一样：同一行插进哪一个，改动的上下文都相同，只有行号不同
+    BODY = "".join(f"    step{n}()\n" for n in range(1, 7))
+    TWINS = f"def a():\n{BODY}\ndef b():\n{BODY}"
+
+    def twin(self, *where, line="danger()"):
+        """在指定的函数中间（step3 后面）插一行。"""
+        body = {n: self.BODY.replace("    step3()\n", f"    step3()\n    {line}\n") if n in where else self.BODY for n in "ab"}
+        return f"def a():\n{body['a']}\ndef b():\n{body['b']}"
+
+    def look_alike(self):
+        return WS.look_alike(self.repo, sh(self.repo, "git", "rev-parse", "feat"), ["main"])
+
+    def test_same_line_in_another_function(self):
+        self.assertIsNone(self.how("t.py", self.TWINS, [self.twin("b")], [self.twin("a")]))
+        self.assertTrue(self.look_alike())
+
+    def test_squash_into_another_function(self):
+        self.assertIsNone(self.how("t.py", self.TWINS, [self.twin("b", line="danger(1)"), self.twin("b")], [self.twin("a")]))
+        self.assertTrue(self.look_alike())
+
+    def test_same_change_twice_but_merged_once(self):
+        self.assertIsNone(self.how("t.py", self.TWINS, [self.twin("a"), self.twin("a", "b")], [self.twin("a")]))
+        self.assertTrue(self.look_alike())
+
+    def test_moved_by_other_changes_needs_a_look(self):
+        self.assertIsNone(self.how("m.txt", "1\n2\n3\n4\n5\n", ["1\n2\n3\n4\n5\n6\n"],
+                                   ["0\n1\n2\n3\n4\n5\n", "0\n1\n2\n3\n4\n5\n6\n"]))
+        self.assertTrue(self.look_alike())
+
+    def test_unmerged_change_does_not_look_alike(self):
+        self.assertIsNone(self.how("s.txt", "1\n", ["1\n2\n"], ["0\n1\n"]))
+        self.assertIsNone(self.look_alike())
+
+    def test_manual_edit_in_merge_commit_is_not_missed(self):
+        commit(self.repo, "a.txt", "1\n", "base")
+        sh(self.repo, "git", "checkout", "-q", "-b", "feat")
+        commit(self.repo, "f.txt", "f\n", "feat")
+        sh(self.repo, "git", "checkout", "-q", "-b", "side", "main")
+        commit(self.repo, "s.txt", "s\n", "side")
+        sh(self.repo, "git", "checkout", "-q", "feat")
+        sh(self.repo, "git", "merge", "-q", "--no-commit", "--no-ff", "side")
+        commit(self.repo, "hand.txt", "手改\n", "merge side")
+        sh(self.repo, "git", "checkout", "-q", "main")
+        commit(self.repo, "s.txt", "s\n", "side on main")
+        commit(self.repo, "f.txt", "f\n", "feat on main")
+        self.assertIsNone(WS.merged_how(self.repo, sh(self.repo, "git", "rev-parse", "feat"), ["main"]))
+
+    def test_diff_context_setting_does_not_loosen(self):
+        sh(self.repo, "git", "config", "diff.context", "0")
+        self.assertIsNone(self.how("c.txt", "a\nb\nc\nd\n", ["a\nX\nb\nc\nd\n", "a\nX\nb\nc\nd\nY\n"],
+                                   ["a\nb\nX\nc\nd\n", "a\nb\nX\nc\nd\nY\n"]))
+
+    def test_binary_content_is_compared(self):
+        self.assertIsNone(self.how("b.bin", "\0one", ["\0two"], ["\0three"]))
+        self.assertIsNone(self.look_alike())
+
+    def test_same_change_is_still_recognised(self):
+        self.assertTrue(self.how("s.txt", "1\n2\n3\n", ["1\n2\n3\n4\n"], ["1\n2\n3\n4\n", "0\n1\n2\n3\n4\n"]).startswith("变基合并"))
+
+
 class RegenConfigTests(unittest.TestCase):
     def test_load_and_match(self):
         with tempfile.TemporaryDirectory() as d:
@@ -386,6 +478,14 @@ class UnitTests(unittest.TestCase):
         tier, why = WS.classify(self.base(pr={"number": 7, "state": "MERGED"}), 10**9, 24, 7)
         self.assertEqual(tier, WS.LOOK)
         self.assertIn("#7", why[0])
+
+    def test_look_alike_is_never_safe(self):
+        tier, why = WS.classify(self.base(look_alike="像", unpushed=2), 10**9, 24, 7)
+        self.assertEqual(tier, WS.LOOK)
+        self.assertIn("像", why)
+        self.assertIn("2 个提交没推到远端", why)
+        self.assertIn("PR #7 已合并", WS.classify(self.base(look_alike="像", pr={"number": 7, "state": "MERGED"}), 10**9, 24, 7)[1])
+        self.assertEqual(WS.classify(self.base(look_alike="像", last_active=10**9 - 60), 10**9, 24, 7)[0], WS.KEEP)
 
     def test_unknown_error_needs_look(self):
         tier, _ = WS.classify(self.base(error="boom", merged="x"), 10**9, 24, 7)
