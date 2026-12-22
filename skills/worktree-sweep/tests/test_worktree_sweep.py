@@ -482,7 +482,9 @@ class UnitTests(unittest.TestCase):
     def test_look_alike_is_never_safe(self):
         tier, why = WS.classify(self.base(look_alike="像", unpushed=2), 10**9, 24, 7)
         self.assertEqual(tier, WS.LOOK)
-        self.assertIn("像", "；".join(why))
+        self.assertIn("像", why)
+        self.assertIn("2 个提交没推到远端", why)
+        self.assertIn("PR #7 已合并", WS.classify(self.base(look_alike="像", pr={"number": 7, "state": "MERGED"}), 10**9, 24, 7)[1])
         self.assertEqual(WS.classify(self.base(look_alike="像", last_active=10**9 - 60), 10**9, 24, 7)[0], WS.KEEP)
 
     def test_unknown_error_needs_look(self):

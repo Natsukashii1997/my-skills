@@ -379,7 +379,7 @@ def look_alike(cwd, head, refs):
         whole = patch_ids(cwd, [patch]) if rc == 0 and patch.strip("\n") else Counter()
         own = patch_ids(cwd, commit_diffs(cwd, f"{base}..{head}"))
         if set(whole) & set(theirs) or own and set(own) <= set(theirs):
-            return "默认分支里有内容相同的改动，但位置或次数对不上，可能已合并，也可能改的是另一处"
+            return "默认分支里有内容相同的改动，但位置、次数对不上，或合并时手改过：可能已合并，也可能改的是另一处"
     return None
 
 
@@ -597,7 +597,12 @@ def classify(w, now, grace_hours, stale_days):
             note.append("按 regen.json 当作可重新生成：" + "、".join(w["regen_declared"][:3]))
         return SAFE, note
     if w.get("look_alike") and not recent:
-        return LOOK, [w["look_alike"], idle]
+        note = [w["look_alike"]]
+        if w["pr"] and w["pr"].get("state") == "MERGED":
+            note.append(f"PR #{w['pr']['number']} 已合并")
+        if w["unpushed"]:
+            note.append(f"{w['unpushed']} 个提交没推到远端")
+        return LOOK, note + [idle]
     if w["pr"] and w["pr"].get("state") == "MERGED":
         return LOOK, [f"PR #{w['pr']['number']} 已合并，但这里还有没进默认分支的改动（合并后又改过，或该先 --fetch）"]
     if w["unpushed"]:
