@@ -2,7 +2,7 @@
 name: session-retro
 description: "按要求复盘本机 Claude Code／Codex 会话中的纠正、反复和决定，或体检指定规则与记忆。只读所指定的材料，附出处、去重，只提案不写入。Codex 周期复盘和单项目复盘另走。"
 metadata:
-  version: "1.0.2"
+  version: "1.0.3"
 ---
 
 # 会话复盘

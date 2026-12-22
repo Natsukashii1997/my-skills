@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本规则见 `templates/CHANGELOG.md`；每次升版本后重跑 evals。
 
+## 3.0.2 - 2026-12-22
+
+- 改措辞：交付时的改动列表改成附 agent-kit `change-review.mjs pr` 生成的改动清单；交接卡、LESSONS 落点改指 agent-kit 的现有出处。原来指向的全局规则第 3、5、7 节 2026-12-12 已删（agent-kit#272，本次 #209）。判档、选用简介和授权范围不变。
+
 ## 3.0.1 - 2026-12-15
 
 - #197 退役 ai-landing-method，更新业务流程诊断示例和 E11a、T5。直接澄清业务需求，不再转给已退役入口。保留 3.0.0 的简介与判档范围。

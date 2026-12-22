@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本规则见 `templates/CHANGELOG.md`；每次升版本后重跑 evals。
 
+## 1.0.1 - 2026-12-22
+
+- 改措辞：三处「全局规则第 13 节」改指 Claude 的复述钩子（agent-kit `hooks/restate-guard.mjs`）和 Codex 全局指令「先校准问题」一节。全局第 13 节 2026-12-12 已删（agent-kit#272，本次 #209）。三问内容和用法不变。
+
 ## 1.0.0 - 2026-12-01
 
 首个准入版本：闸 2 的审计、盲测、审查三件都过并合并激活后才算通过准入；盲测结果见 evals.md，审计结果和审查结论见 my-skills#182（my-skills#176）。改编自 poteto（Lauren Tan）pstack 的同名技能（cursor/plugins，MIT，许可证原文见 LICENSE）；常浩 2026-12-01 选定收编。
