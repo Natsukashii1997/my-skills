@@ -19,7 +19,7 @@ md('> “群友原话”<at user_id="ou_xxx"></at>')            # 引用原话�
 json.dump({"zh_cn": {"title": "", "content": rows}}, open("post.json", "w"), ensure_ascii=False)
 ```
 
-- 发送：`lark-cli im +messages-send --as bot --user-id <open_id> --msg-type post --content "$(cat post.json)"`；读回 `+messages-mget --as bot --message-ids <id>`；改稿 `+messages-edit --as bot --message-id <id> --content ...`。
+- 发送：`lark-cli im +messages-send --as bot --user-id <open_id> --msg-type post --content "$(cat post.json)"`；读回 `+messages-mget --as bot --message-ids <id>`；改稿用同一条发送命令另发新条，不编辑旧消息。
 - 一条消息放不下时按节拆成两条，第二条从下一节标题开始，不重复首行。
 - 有序列表写 `1. **短语：** 说明`；节内细分用 `- **要点：** 说明`。
 - 汉字和数字、字母紧挨时，飞书会自动加空格；要保持原话不变（如引用群友原话）时，在两者之间插零宽空格 `​`。
