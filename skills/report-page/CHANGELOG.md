@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条一致。升版本规则见仓库 `templates/CHANGELOG.md`。
 
+## 5.0.1 - 2026-12-22
+
+- `scripts/browser.mjs` 启动无头 Chrome 时加 `--use-mock-keychain --password-store=basic`，不再访问 macOS 钥匙串，避免在临时 HOME 下弹出「找不到钥匙串」系统对话框（#222）。页面检查和截图产出不变。
+
 ## 5.0.0 - 2026-12-15
 
 采用已验收的独立包版本号。经营研究和既定方案交付由本技能直接处理，取消强制转交 ui-styles。通用页面与风格任务仍可使用 ui-styles。

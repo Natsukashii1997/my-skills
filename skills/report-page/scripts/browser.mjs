@@ -154,8 +154,11 @@ export async function withBrowser(src, run) {
   async function execute() {
     fs.writeFileSync(work.preview, asDocument(src), { flag: 'wx', mode: 0o600 });
     fs.mkdirSync(work.profile, { mode: 0o700 });
+    // --use-mock-keychain / --password-store=basic: avoid the macOS "keychain not found" dialog
+    // when run under a temporary HOME (issue #222).
     child = spawn(chrome, [
       '--headless=new', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check',
+      '--use-mock-keychain', '--password-store=basic',
       '--disable-background-networking', '--disable-component-update', '--disable-sync',
       '--disable-extensions', '--host-resolver-rules=MAP * ~NOTFOUND',
       '--user-data-dir=' + work.profile, '--remote-debugging-pipe', 'about:blank'
