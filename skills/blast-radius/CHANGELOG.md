@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本规则见 `templates/CHANGELOG.md`；每次升版本后重跑 evals。
 
+## 1.0.1 - 2026-12-23
+
+- 改措辞：去掉「这就是全局规则……的五级」半句，新的 Claude 全局规则没有这句原话（agent-kit#314）。五级本身和用法不变，没有重跑盲测。
+
 ## 1.0.0 - 2026-12-12
 
 首个准入版本：闸 2 的审计、盲测、审查三件都过并合并激活后才算通过准入；盲测结果见 evals.md，审计结果和审查结论见 my-skills#211 的 PR。改编自 poteto（Lauren Tan）pstack 的同名技能（cursor/plugins `harness/pstack/claude-code` 副本，pstack 0.15.51，MIT，许可证原文见 LICENSE）；2026-12-01 评估列为推荐加装，2026-12-12 复评后常浩回「按照你的推荐，安装claudecode版本」。
