@@ -367,6 +367,62 @@ class MergedHowTests(unittest.TestCase):
         commit(self.repo, ".gitattributes", "*.dat diff=same\n", "attributes")
         self.assertIsNone(self.how("d.dat", "1\n", ["2\n2\n"], ["3\n3\n"]))
 
+    # a() 和 b() 里有几行一模一样：同一行插进哪一个，改动的上下文都相同，只有行号不同
+    BODY = "".join(f"    step{n}()\n" for n in range(1, 7))
+    TWINS = f"def a():\n{BODY}\ndef b():\n{BODY}"
+
+    def twin(self, *where, line="danger()"):
+        """在指定的函数中间（step3 后面）插一行。"""
+        body = {n: self.BODY.replace("    step3()\n", f"    step3()\n    {line}\n") if n in where else self.BODY for n in "ab"}
+        return f"def a():\n{body['a']}\ndef b():\n{body['b']}"
+
+    def look_alike(self):
+        return WS.look_alike(self.repo, sh(self.repo, "git", "rev-parse", "feat"), ["main"])
+
+    def test_same_line_in_another_function(self):
+        self.assertIsNone(self.how("t.py", self.TWINS, [self.twin("b")], [self.twin("a")]))
+        self.assertTrue(self.look_alike())
+
+    def test_squash_into_another_function(self):
+        self.assertIsNone(self.how("t.py", self.TWINS, [self.twin("b", line="danger(1)"), self.twin("b")], [self.twin("a")]))
+        self.assertTrue(self.look_alike())
+
+    def test_same_change_twice_but_merged_once(self):
+        self.assertIsNone(self.how("t.py", self.TWINS, [self.twin("a"), self.twin("a", "b")], [self.twin("a")]))
+        self.assertTrue(self.look_alike())
+
+    def test_moved_by_other_changes_needs_a_look(self):
+        self.assertIsNone(self.how("m.txt", "1\n2\n3\n4\n5\n", ["1\n2\n3\n4\n5\n6\n"],
+                                   ["0\n1\n2\n3\n4\n5\n", "0\n1\n2\n3\n4\n5\n6\n"]))
+        self.assertTrue(self.look_alike())
+
+    def test_unmerged_change_does_not_look_alike(self):
+        self.assertIsNone(self.how("s.txt", "1\n", ["1\n2\n"], ["0\n1\n"]))
+        self.assertIsNone(self.look_alike())
+
+    def test_manual_edit_in_merge_commit_is_not_missed(self):
+        commit(self.repo, "a.txt", "1\n", "base")
+        sh(self.repo, "git", "checkout", "-q", "-b", "feat")
+        commit(self.repo, "f.txt", "f\n", "feat")
+        sh(self.repo, "git", "checkout", "-q", "-b", "side", "main")
+        commit(self.repo, "s.txt", "s\n", "side")
+        sh(self.repo, "git", "checkout", "-q", "feat")
+        sh(self.repo, "git", "merge", "-q", "--no-commit", "--no-ff", "side")
+        commit(self.repo, "hand.txt", "手改\n", "merge side")
+        sh(self.repo, "git", "checkout", "-q", "main")
+        commit(self.repo, "s.txt", "s\n", "side on main")
+        commit(self.repo, "f.txt", "f\n", "feat on main")
+        self.assertIsNone(WS.merged_how(self.repo, sh(self.repo, "git", "rev-parse", "feat"), ["main"]))
+
+    def test_diff_context_setting_does_not_loosen(self):
+        sh(self.repo, "git", "config", "diff.context", "0")
+        self.assertIsNone(self.how("c.txt", "a\nb\nc\nd\n", ["a\nX\nb\nc\nd\n", "a\nX\nb\nc\nd\nY\n"],
+                                   ["a\nb\nX\nc\nd\n", "a\nb\nX\nc\nd\nY\n"]))
+
+    def test_binary_content_is_compared(self):
+        self.assertIsNone(self.how("b.bin", "\0one", ["\0two"], ["\0three"]))
+        self.assertIsNone(self.look_alike())
+
     def test_same_change_is_still_recognised(self):
         self.assertTrue(self.how("s.txt", "1\n2\n3\n", ["1\n2\n3\n4\n"], ["1\n2\n3\n4\n", "0\n1\n2\n3\n4\n"]).startswith("变基合并"))
 
@@ -422,6 +478,12 @@ class UnitTests(unittest.TestCase):
         tier, why = WS.classify(self.base(pr={"number": 7, "state": "MERGED"}), 10**9, 24, 7)
         self.assertEqual(tier, WS.LOOK)
         self.assertIn("#7", why[0])
+
+    def test_look_alike_is_never_safe(self):
+        tier, why = WS.classify(self.base(look_alike="像", unpushed=2), 10**9, 24, 7)
+        self.assertEqual(tier, WS.LOOK)
+        self.assertIn("像", "；".join(why))
+        self.assertEqual(WS.classify(self.base(look_alike="像", last_active=10**9 - 60), 10**9, 24, 7)[0], WS.KEEP)
 
     def test_unknown_error_needs_look(self):
         tier, _ = WS.classify(self.base(error="boom", merged="x"), 10**9, 24, 7)

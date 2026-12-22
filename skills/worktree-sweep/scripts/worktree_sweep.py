@@ -27,6 +27,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+from collections import Counter
 
 SAFE, LOOK, KEEP = "可安全删除", "需要看一眼", "保留"
 TIERS = (SAFE, LOOK, KEEP)
@@ -290,22 +291,53 @@ def fetch(main):
 
 # ---------- 单个 worktree ----------
 
-# 算指纹用的差异格式：二进制文件带上完整内容编号，不套用仓库自己配的「差异转文本」和外部差异工具，免得内容不同却看着一样
-DIFF_RAW = ("--full-index", "--no-ext-diff", "--no-textconv")
+# 比较改动用的差异格式：写死会影响结果的选项，不受各仓库 git 配置左右，也不套用「差异转文本」和外部差异工具，免得内容不同却看着一样
+DIFF_RAW = ("--full-index", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "-U3",
+            "--diff-algorithm=myers", "--submodule=short", "--ignore-submodules=none")
+DIFF_NAMES = ("--name-only", "-z", "--no-renames", "--ignore-submodules=none")
+COMMIT_MARK = "@@@worktree-sweep-commit@@@"
 
 
-def patch_ids(cwd, text):
-    """每个改动的指纹，空白也算在内（--verbatim）；算不出来返回空集合。
+def exact(diff):
+    """整份差异去掉 index 行后的原文，行号、空白都留着；没有内容返回空串。
 
-    不用 git cherry 和 patch-id --stable：两者都忽略空白，只差缩进、行为不同的改动会被当成同一份（#185）。
-    git 2.39 之前没有 --verbatim，会报错，按「认不出已合并」处理，宁可多留。
+    index 行记的是整个文件的编号，文件别处改过就会不同，所以去掉。二进制文件的差异里只有这一行能看出内容，要留下。
     """
-    rc, out, _ = git(cwd, "patch-id", "--verbatim", input_text=text)
-    return {ln.split()[0] for ln in out.splitlines() if ln.split()} if rc == 0 else set()
+    out = []
+    for part in re.split(r"(?m)^(?=diff --git )", diff.strip("\n")):
+        lines = part.split("\n")
+        if not any(ln.startswith("Binary files ") for ln in lines):
+            lines = [ln for ln in lines if not ln.startswith("index ")]
+        out.append("\n".join(lines).rstrip("\n"))
+    return "\n".join(out)
+
+
+def commit_diffs(cwd, *rev_args):
+    """逐个提交的差异（不含合并提交和空提交）；git 出错返回空列表，按「认不出已合并」处理。"""
+    rc, out, _ = git(cwd, "log", "-p", f"--format=tformat:{COMMIT_MARK}", *DIFF_RAW, "--no-merges", *rev_args)
+    if rc != 0:
+        return []
+    return [d for d in re.split(rf"(?m)^{COMMIT_MARK}$", out) if d.strip("\n")]
+
+
+def patch_ids(cwd, diffs):
+    """每份差异的指纹，空白算在内（--verbatim），行号不算。只用来找「看着像」的，不能当成已合并的依据（#185）。"""
+    rc, out, _ = git(cwd, "patch-id", "--verbatim",
+                     input_text="".join(f"commit {n:040x}\n{d}\n" for n, d in enumerate(diffs, 1)))
+    return Counter(ln.split()[0] for ln in out.splitlines() if ln.split()) if rc == 0 else Counter()
+
+
+def contains(big, small):
+    """small 里的每一项在 big 里都有，重复的按次数对应。"""
+    return bool(small) and not small - big
 
 
 def merged_how(cwd, head, refs):
-    """分支内容是否已进默认分支。返回说明文字；没合并返回 None。"""
+    """分支内容是否已进默认分支。返回说明文字；没合并返回 None。
+
+    这个结果会决定删不删，所以只认逐字一样（含行号）的改动。`git patch-id` 不看行号，
+    同一行插进两个长得一样的函数也算相同，只能用在 look_alike 里提醒（#185）。
+    """
     for d in refs:
         if git(cwd, "merge-base", "--is-ancestor", head, d)[0] == 0:
             return "提交已在默认分支里"
@@ -314,24 +346,40 @@ def merged_how(cwd, head, refs):
         if rc != 0:
             continue
         base = base.strip()
-        rc, logp, _ = git(cwd, "log", "-p", *DIFF_RAW, "--no-merges", "--max-count=2000", f"{base}..{d}")
-        theirs = patch_ids(cwd, logp) if rc == 0 else set()
-        rc, own, _ = git(cwd, "log", "-p", *DIFF_RAW, "--no-merges", f"{base}..{head}")
-        commits = patch_ids(cwd, own) if rc == 0 else set()
-        if commits and commits <= theirs:
+        theirs = Counter(map(exact, commit_diffs(cwd, "--max-count=2000", f"{base}..{d}")))
+        # 分支里有合并提交时不走这条：合并时手改的内容不在任何一个普通提交里，逐个提交比会漏掉
+        rc, merges, _ = git(cwd, "rev-list", "--merges", "--count", f"{base}..{head}")
+        if rc == 0 and merges.strip() == "0" \
+                and contains(theirs, Counter(map(exact, commit_diffs(cwd, f"{base}..{head}")))):
             return "变基合并（每个提交都已在默认分支）"
-        rc, ch, _ = git(cwd, "diff", "--name-only", "-z", "--no-renames", base, head)
+        rc, ch, _ = git(cwd, "diff", *DIFF_NAMES, base, head)
         if rc != 0:
             continue
         changed = {p for p in ch.split("\0") if p}
         if not changed:
             return "分支没有净改动"
-        rc, df, _ = git(cwd, "diff", "--name-only", "-z", "--no-renames", head, d)
+        rc, df, _ = git(cwd, "diff", *DIFF_NAMES, head, d)
         if rc == 0 and not (changed & {p for p in df.split("\0") if p}):
             return "squash 合并（改过的文件在默认分支里一模一样）"
         rc, patch, _ = git(cwd, "diff", *DIFF_RAW, base, head)
-        if rc == 0 and patch_ids(cwd, patch) & theirs:
+        if rc == 0 and patch.strip("\n") and exact(patch) in theirs:
             return "squash 合并（默认分支里有同样改动的提交）"
+    return None
+
+
+def look_alike(cwd, head, refs):
+    """没认出已合并时，默认分支里有没有改动内容相同、只是位置对不上的提交。返回说明文字或 None；只提醒，不作为删除依据。"""
+    for d in refs:
+        rc, base, _ = git(cwd, "merge-base", d, head)
+        if rc != 0:
+            continue
+        base = base.strip()
+        theirs = patch_ids(cwd, commit_diffs(cwd, "--max-count=2000", f"{base}..{d}"))
+        rc, patch, _ = git(cwd, "diff", *DIFF_RAW, base, head)
+        whole = patch_ids(cwd, [patch]) if rc == 0 and patch.strip("\n") else Counter()
+        own = patch_ids(cwd, commit_diffs(cwd, f"{base}..{head}"))
+        if set(whole) & set(theirs) or own and set(own) <= set(theirs):
+            return "默认分支里有内容相同的改动，但位置或次数对不上，可能已合并，也可能改的是另一处"
     return None
 
 
@@ -473,7 +521,7 @@ def analyze(repo, e, ctx):
         "is_main": bool(main) and path == main, "branch": e["branch"], "head": e["head"],
         "locked": e["locked"], "lock_reason": e["lock_reason"],
         "prunable": e["prunable"] or not os.path.isdir(path),
-        "dirty": [], "unpushed": 0, "merged": None, "remote": None, "pr": None,
+        "dirty": [], "unpushed": 0, "merged": None, "look_alike": None, "remote": None, "pr": None,
         "occupied": [], "ignored_unique": [], "regen_declared": [], "in_progress": [], "last_active": None,
         "size_kb": None,
         "error": None,
@@ -484,6 +532,8 @@ def analyze(repo, e, ctx):
         cwd = main or repo["common"]
         if e["head"]:
             w["merged"] = merged_how(cwd, e["head"], refs)
+            if not w["merged"]:
+                w["look_alike"] = look_alike(cwd, e["head"], refs)
             rc, out, _ = git(cwd, "rev-list", "--count", e["head"], "--not", "--remotes", *refs)
             w["unpushed"] = int(out.strip()) if rc == 0 and out.strip().isdigit() else 0
         w["remote"] = remote_state(cwd, e["branch"])
@@ -546,6 +596,8 @@ def classify(w, now, grace_hours, stale_days):
         if w.get("regen_declared"):
             note.append("按 regen.json 当作可重新生成：" + "、".join(w["regen_declared"][:3]))
         return SAFE, note
+    if w.get("look_alike") and not recent:
+        return LOOK, [w["look_alike"], idle]
     if w["pr"] and w["pr"].get("state") == "MERGED":
         return LOOK, [f"PR #{w['pr']['number']} 已合并，但这里还有没进默认分支的改动（合并后又改过，或该先 --fetch）"]
     if w["unpushed"]:
@@ -878,7 +930,7 @@ def cmd_show(opts):
     print(f"{short_home(w['path'])}")
     print(f"  分档：{w['tier']} —— {'；'.join(w['reasons'])}")
     print(f"  分支：{w['branch'] or 'detached'}　{w['remote'] or ''}　HEAD {str(w['head'])[:10]}")
-    print(f"  合并：{w['merged'] or '没合并进默认分支'}")
+    print(f"  合并：{w['merged'] or w['look_alike'] or '没合并进默认分支'}")
     if w["pr"]:
         print(f"  PR：#{w['pr']['number']} {pr_state_cn(w['pr']['state'])} {w['pr']['url']}")
     if w["last_active"] is not None:
