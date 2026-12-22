@@ -17,7 +17,7 @@
 ## 分工
 
 - 以用户每轮明确授权的范围为准；授权外的不做。
-- 一次只做一件授权的事；范围外发现的问题按全局指令「代码库归你」一节（`~/.claude/CLAUDE.md` 第 3 节）处理：相关的顺手修、交付时分「要求的」「顺手改的」两栏列出；会改变已有行为或碰已定内容的先问；不相关的记进交接。
+- 一次只做一件授权的事；碰到已定内容的先问，范围外不相关的问题记进交接。
 - 并行的会话各开独立 worktree，不在同一目录改代码；做不到时照全局坑 G-04，只提交自己的改动。
 
 ## 运行
@@ -31,29 +31,6 @@ node scripts/ui-baseline.mjs compare   # 网页项目：和基线逐页对比，
 ```
 
 规则检查和设 `core.hooksPath` 那两条，各自先查本机装没装 agent-kit 共用钩子（运行目录 `h` 里 `pre-push`、`commit-msg` 可执行，`check-rules.mjs` 存在），每条都能单独在新开的 shell 里跑。没装的，装机（agent-kit 主目录 main 上 `node tools/install.mjs --apply`，它还会改全局 Claude、Codex 配置）先问用户。
-
-## 结构
-
-```
-AGENTS.md            入口（本文件）
-CURRENT.md           当前状态与唯一下一步；每轮交接写在顶部
-{{需求文件}}          需求
-.github/
-  pull_request_template.md  PR 正文模板（交接写在 PR 里）
-  workflows/ci.yml   CI：job 名 `check`，合并执行器只合检查全过的版本，main 的分支保护也要求它
-docs/
-  agents/            Matt Pocock 技能读的约定：issue 看板、分流标签、领域文档
-  DECIDED.md         已定内容登记表（用户选定、验收过的界面、交互、文案、数据格式）
-  design/            网页项目用到时再建：pages.json 页面清单、baseline/ 基线截图
-  LESSONS.md         本项目的坑（排障、改脚本前先搜）
-  OPERATIONS.md      操作手册：交接写法、报告与验收
-  templates/handoff.md  交接一节的骨架
-scripts/
-  hooks/             提交、推送前钩子：只转发到 agent-kit 共用实现（git-hooks/）
-  hooks.json         本仓库的钩子设置：推送前跑哪些测试、规则检查扫哪些目录、依赖白名单
-  ui-baseline.mjs    网页项目的基线截图：拍基线、对比（配 ui-baseline.spec.mjs）
-tests/               node:test 测试
-```
 
 ## Agent skills
 
