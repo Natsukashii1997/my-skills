@@ -3,7 +3,7 @@ name: blast-radius
 description: 「改动波及」：一个改动合并前，找出它在 diff 之外会弄坏什么，并找到「它为什么安全」所依赖的那一条事实，用跑真代码的办法证明，而不是写一段听起来对的分析。适合授权、出口、合并、数据格式这类改动小、出事代价大的改动，或常浩问「这个改了会不会弄坏别的」。只在常浩打 /blast-radius（Codex 里 $blast-radius）时用；要全面审代码规范和需求对不对的用 code-review，要找一个已发生的 bug 的原因用 diagnosing-bugs，方向和方案评审用 thinking-review。改编自 poteto（Lauren Tan）pstack 的同名技能，MIT 许可。
 disable-model-invocation: true
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   source: "https://github.com/cursor/plugins/blob/c6a1d764ee9eb0308ee099e17c04e566c76128b9/harness/pstack/claude-code/skills/blast-radius/SKILL.md (pstack 0.15.51, MIT, Lauren Tan)"
 ---
 
@@ -31,7 +31,7 @@ metadata:
 
 ### 证据停在哪一级
 
-改动安全所依赖的每一条事实，在成本不高的前提下尽量往下推，并写明停在第几级（这就是全局规则「为什么安全写明证据停在哪一级」的五级）：
+改动安全所依赖的每一条事实，在成本不高的前提下尽量往下推，并写明停在第几级：
 
 1. **口头**：你说是这样。单独出现时没有价值。
 2. **指到行号**：一个真实的 `文件:行号`，或所用库自己的源码。

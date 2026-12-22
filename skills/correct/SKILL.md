@@ -3,7 +3,7 @@ name: correct
 description: 「根除重犯」：找出 agent 在一个仓库里反复犯的错，按「架构 → 类型和检查 → 测试 → 最后才写文档」从高到低选能根除的那一层，每个新检查都要在一个真实的旧错误上跑红一次，并维护「规则 → 由谁强制」对照表。只在常浩打 /correct（Codex 里 $correct）时用；只想记一条坑、不打算根除的，按 agent-kit LESSONS 的写法记；回顾会话找纠正和决定的，用 session-retro。改编自 poteto（Lauren Tan）pstack 的同名技能，MIT 许可。
 disable-model-invocation: true
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   source: "https://github.com/cursor/plugins/tree/main/pstack/skills/correct (MIT, Lauren Tan)"
 ---
 
@@ -16,7 +16,7 @@ metadata:
 ## 0. 本机约定（常浩的项目；和下文冲突时以这一节为准）
 
 - **先查已有的坑**：`grep` agent-kit 的 `LESSONS.md`（G-xx）和项目的 `docs/LESSONS.md`（L-xx）。已经写成文字、却没有任何检查把关、又犯了的，就是下文说的「重犯」，必须往上提一层。
-- **规则文件先问**：要改 `AGENTS.md`、`CLAUDE.md`、`LESSONS.md`、agent-kit 的共用钩子或 `check-rules`，或新增命令，先按全局规则「分工与沟通」写清改什么、为什么，等常浩回话。项目里的架构、类型、检查脚本、测试属于代码改动，照常做。
+- **规则文件先问**：要改 `AGENTS.md`、`CLAUDE.md`、`LESSONS.md`、agent-kit 的共用钩子或 `check-rules`，或新增命令，先写清改什么、为什么，等常浩回话。项目里的架构、类型、检查脚本、测试属于代码改动，照常做。
 - **提交**：一类一个提交；修复类提交正文写「同类：搜了什么，命中几处，怎么处理」（提交钩子会查）。改了脚本跑项目全量测试（G-03），走项目自己的分支和合并流程。
 - **跨项目成立的**：检查若对别的仓库也成立，提议收进 agent-kit（G-xx 或共用 `check-rules`），这属于改规则文件，同样先问。
 - **回复用简体中文**。
