@@ -290,20 +290,36 @@ def fetch(main):
 
 # ---------- 单个 worktree ----------
 
+# 算指纹用的差异格式：二进制文件带上完整内容编号，不套用仓库自己配的「差异转文本」和外部差异工具，免得内容不同却看着一样
+DIFF_RAW = ("--full-index", "--no-ext-diff", "--no-textconv")
+
+
+def patch_ids(cwd, text):
+    """每个改动的指纹，空白也算在内（--verbatim）；算不出来返回空集合。
+
+    不用 git cherry 和 patch-id --stable：两者都忽略空白，只差缩进、行为不同的改动会被当成同一份（#185）。
+    git 2.39 之前没有 --verbatim，会报错，按「认不出已合并」处理，宁可多留。
+    """
+    rc, out, _ = git(cwd, "patch-id", "--verbatim", input_text=text)
+    return {ln.split()[0] for ln in out.splitlines() if ln.split()} if rc == 0 else set()
+
+
 def merged_how(cwd, head, refs):
     """分支内容是否已进默认分支。返回说明文字；没合并返回 None。"""
     for d in refs:
         if git(cwd, "merge-base", "--is-ancestor", head, d)[0] == 0:
             return "提交已在默认分支里"
     for d in refs:
-        rc, out, _ = git(cwd, "cherry", d, head)
-        lines = [ln for ln in out.splitlines() if ln.strip()]
-        if rc == 0 and lines and all(ln.startswith("-") for ln in lines):
-            return "变基合并（每个提交都已在默认分支）"
         rc, base, _ = git(cwd, "merge-base", d, head)
         if rc != 0:
             continue
         base = base.strip()
+        rc, logp, _ = git(cwd, "log", "-p", *DIFF_RAW, "--no-merges", "--max-count=2000", f"{base}..{d}")
+        theirs = patch_ids(cwd, logp) if rc == 0 else set()
+        rc, own, _ = git(cwd, "log", "-p", *DIFF_RAW, "--no-merges", f"{base}..{head}")
+        commits = patch_ids(cwd, own) if rc == 0 else set()
+        if commits and commits <= theirs:
+            return "变基合并（每个提交都已在默认分支）"
         rc, ch, _ = git(cwd, "diff", "--name-only", "-z", "--no-renames", base, head)
         if rc != 0:
             continue
@@ -313,14 +329,9 @@ def merged_how(cwd, head, refs):
         rc, df, _ = git(cwd, "diff", "--name-only", "-z", "--no-renames", head, d)
         if rc == 0 and not (changed & {p for p in df.split("\0") if p}):
             return "squash 合并（改过的文件在默认分支里一模一样）"
-        rc, patch, _ = git(cwd, "diff", base, head)
-        rc2, pid, _ = git(cwd, "patch-id", "--stable", input_text=patch)
-        mine = pid.split()[0] if rc == 0 and rc2 == 0 and pid.split() else None
-        if mine:
-            rc, logp, _ = git(cwd, "log", "-p", "--no-merges", "--max-count=2000", f"{base}..{d}")
-            rc2, pids, _ = git(cwd, "patch-id", "--stable", input_text=logp)
-            if rc == 0 and rc2 == 0 and any(line.split()[:1] == [mine] for line in pids.splitlines()):
-                return "squash 合并（默认分支里有同样改动的提交）"
+        rc, patch, _ = git(cwd, "diff", *DIFF_RAW, base, head)
+        if rc == 0 and patch_ids(cwd, patch) & theirs:
+            return "squash 合并（默认分支里有同样改动的提交）"
     return None
 
 

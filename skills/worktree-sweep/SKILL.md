@@ -2,7 +2,7 @@
 name: worktree-sweep
 description: "默认只读盘点常浩项目的 Git worktree、保留理由和可回收空间。常浩确认后才删「可安全删除」项，从不碰远端。普通磁盘问题不触发。"
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   governance:
     network: optional
     external-writes: optional
@@ -64,8 +64,8 @@ python3 $S sweep --confirm --skip <目录名或路径>   # 排除某几个（可
 「已合并」指分支的内容已经在默认分支（`origin/<默认分支>` 或本地默认分支）里，三种都认：
 
 - 普通合并、快进：分支的提交是默认分支的祖先。
-- 变基合并：`git cherry` 显示每个提交都有等价提交在默认分支里。
-- squash 合并：分支改过的每个文件，在默认分支里内容一模一样；或者默认分支里有一个提交的改动和整个分支的改动相同（`git patch-id`）。
+- 变基合并：每个提交在默认分支里都有改动相同的提交（`git patch-id --verbatim`，空白也要一致）。
+- squash 合并：分支改过的每个文件，在默认分支里内容一模一样；或者默认分支里有一个提交的改动和整个分支的改动相同（同样用 `--verbatim`，只差缩进的不算）。
 
 squash 合并后原来的提交不在远端，但内容已在默认分支里，所以不算「没推送」。
 

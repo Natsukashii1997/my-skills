@@ -335,6 +335,42 @@ class SweepTests(Fixture):
         self.assertTrue(os.path.isdir(self.w["squash合并"]))
 
 
+class MergedHowTests(unittest.TestCase):
+    """看着差不多、其实没合并的改动，不能认成已合并（#185）。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="wt-sweep-merged-")
+        self.addCleanup(tmp.cleanup)
+        self.repo = os.path.realpath(tmp.name)
+        sh(self.repo, "git", "init", "-q", "-b", "main")
+
+    def how(self, rel, base, branch, main):
+        """基线写 base，feat 上依次提交 branch 里的内容，main 上依次提交 main 里的内容，返回对 feat 的判断。"""
+        commit(self.repo, rel, base, "base")
+        sh(self.repo, "git", "checkout", "-q", "-b", "feat")
+        for i, text in enumerate(branch):
+            commit(self.repo, rel, text, f"feat {i}")
+        sh(self.repo, "git", "checkout", "-q", "main")
+        for i, text in enumerate(main):
+            commit(self.repo, rel, text, f"main {i}")
+        return WS.merged_how(self.repo, sh(self.repo, "git", "rev-parse", "feat"), ["main"])
+
+    def test_one_commit_differs_only_in_indent(self):
+        self.assertIsNone(self.how("i.py", "if x:\n    y()\n", ["if x:\n    y()\n    z()\n"], ["if x:\n    y()\nz()\n"]))
+
+    def test_squash_differs_only_in_indent(self):
+        self.assertIsNone(self.how("i.py", "if x:\n    y()\n", ["if x:\n    y()\n    z()\n", "if x:\n    y()\n    z()\n    w()\n"],
+                                   ["if x:\n    y()\nz()\nw()\n"]))
+
+    def test_textconv_does_not_hide_different_content(self):
+        sh(self.repo, "git", "config", "diff.same.textconv", "wc -l <")
+        commit(self.repo, ".gitattributes", "*.dat diff=same\n", "attributes")
+        self.assertIsNone(self.how("d.dat", "1\n", ["2\n2\n"], ["3\n3\n"]))
+
+    def test_same_change_is_still_recognised(self):
+        self.assertTrue(self.how("s.txt", "1\n2\n3\n", ["1\n2\n3\n4\n"], ["1\n2\n3\n4\n", "0\n1\n2\n3\n4\n"]).startswith("变基合并"))
+
+
 class RegenConfigTests(unittest.TestCase):
     def test_load_and_match(self):
         with tempfile.TemporaryDirectory() as d:
