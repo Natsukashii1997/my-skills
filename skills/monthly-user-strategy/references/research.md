@@ -14,8 +14,8 @@
 2. `node scripts/digest.mjs facts.json --out digest.md`，读 `digest.md`（不要整份读 `facts.json`，太大）。
 3. 记下 `inputFingerprint`、`baseRevision`、各地区覆盖率与默认优先级、背景卡哪些字段有内容、正式版本里有没有常浩手写的 Claim。
 4. 列出不确定性：推测、冲突未决、只有月份、锚点不明、`ambiguous`。这些不能当精确日期用。摘要最后一列是原格原文：同一格写了几个日期、跨年日期段被解析成「仅月份」、列名和内容对不上的，记为时间线疑点。
-   - `verification=verified` / `ruled` 而原格原文（`source.raw`）写着「推测」「AI推测」、日期还差一两天，是**正常的**：官网核实、人工裁定本来就是来纠正原表推测的，生效日期以核实结果为准，强度照常 strong，不降级、不当疑点。
-   - 核实日期与原表**差三天及以上，或跨了旬、跨了月**：强度照常（以核实结果为准），但记为时间线疑点（本 skill 的报告口径，不是规则原文）：原表可能填错，也可能核实的是另一场考试。附录和交付答复里列出，请常浩到时间线页核对；正文按核实日期写，标「待核对」。
+   - `verification=verified` / `ruled` 而原格原文（`source.raw`）写着「推测」「AI推测」、日期还差一两天、而且没跨旬跨月，是**正常的**：官网核实、人工裁定本来就是来纠正原表推测的，生效日期以核实结果为准，强度照常 strong，不降级、不当疑点。
+   - 核实日期与原表**差三天及以上，或跨了旬、跨了月（哪怕只差一天）**：强度照常（以核实结果为准），但记为时间线疑点（本 skill 的报告口径，不是规则原文）：原表可能填错，也可能核实的是另一场考试。附录和交付答复里列出，请常浩到时间线页核对；正文按核实日期写，标「待核对」。
 
 阶段要求见 `references/scout-generate.md`，窗口与覆盖率怎么读见 `references/lifecycle-bizcard.md`。
 
@@ -35,7 +35,7 @@
 - `task`：引用的事件是官网核实或人工裁定的（强度上限 strong）才能 `known + strong`；原表日期最高 `inferred + partial`；推测最高 `inferred + weak`。
 - `academic_need`：只有时间线证据时一律 `inferred + weak`（潜在需求，考试存在不等于有辅导需求），用克制写法；有业务观察、事实记录或 Voice 支撑时才到 partial 以上。不能写成已验证需求。
 - `pain`：`painKind=observed` 必须引用对应的「用户观察」条目（适用范围对得上本情境，第 4 步）或 Voice，否则只能 `typical`，且最高 `inferred + weak`。不把「有考试」写成「学生缺乏复习能力」。
-- `need_strength`：`level` 高 / 中 / 低，`rule` 写窗口规则版本（如 `lifecycle-v0.2/Final`）；覆盖率是日历推断，不是付费需求。
+- `need_strength`：`level` 高 / 中 / 低，**先照这个地区 `activity` 的档位写**；要调一档，只能因为样本很小或这个情境的窗口和地区整体不一致，理由写进 `rule`；`activity` 未知时 `status` 写 `unknown`、`level` 写 `null`。`rule` 写窗口规则版本（如 `lifecycle-v0.2/Final`）；覆盖率是日历推断，不是付费需求。
 - `text` 不超过 40 字，结论先行，不写编码。
 
 ### 第 4 步 · 决策洞察（阶段 04）
@@ -47,6 +47,8 @@
 - **没有「存量用户情况」**时：续费的 barrier、readiness 一律 `unknown`，gap「缺少存量学员下一阶段任务与续报信息」，route `{ status: available, source: SRC-bizcard }`；不从新签复制续费障碍（09 #4）。
 - 每组恰好一个 `barrierRole=primary`，理由写进 `rule`。主障碍只有 `inferred + weak` 或 `unknown` 时，`rule` 里写「暂定研究重点」，正文和答复里称它为「待验证的障碍假设」，不说成确定的主导原因（批 2 不能拿它直接定促销方向）。
 - `route` 里的 `SRC-bizcard` 只是为了和工作台服务端的校验一致，不是请常浩补背景卡：答复和报告里一律写「由企微语料分析的原声补」。
+- **这次给了原声对象、但研究层引用不了**（`assemble.mjs` 只认底稿里的证据）：研究稿照旧写弱推断或 `unknown`，`research.notes` 和答复里写「原声已收到，用在第 2 轮洞察」，不写「待原声核实」。原声的结论写进 `synthesis.md`，按那里的分档定可信程度。
+- 下面讲背景卡条目怎么当行为证据的几条，只为和服务端判法一致而留；2.2.0 起默认不引用背景卡条目。
 - `unknown` 的 route 只能指向来源登记表里的 ID：`SRC-bizcard` 可补 → `available`；`SRC-voice`、`SRC-crm` 未接入 → `unavailable`。
 - **购买准备度（readiness）和障碍同理**，是购买行为判断：没有用户决策行为证据时写 `unknown`（gap 写缺什么，route 指向 `SRC-bizcard`），最多 `inferred + weak`；有行为证据才往上提。
 - **背景卡条目没写学校时**，只套用到它描述的时间和任务对得上的情境（例：「想等 1 月考完再决定」只对 1 月考试的情境成立，不套到 12 月就考完的学校），在 limitations 写明套用理由；对不上的情境照没有证据处理。

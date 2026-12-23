@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { checkSnapshot, renderSnapshot } from '../scripts/snapshot-check.mjs';
+import { findAmount } from '../scripts/amount.mjs';
 import { buildInputs, renderInputs, allowedGradeFromInputs, loadCards, parseDay, renderCards } from '../scripts/inputs-check.mjs';
 import { baselineFile } from '../scripts/product-context.mjs';
 import { buildHandoff, checkOpportunity, DROPPED_METRIC } from '../scripts/handoff.mjs';
@@ -74,7 +75,8 @@ test('渠道主次：低转化渠道翻倍是大头，不把占比被挤小的�
   // 渠道新增：基期没有的渠道也算得出影响
   const n = verdicts({ period: '去年同学业窗口', channels: [ch('甲', 100, 80, 40)] }, { period: '本期', channels: [ch('甲', 100, 80, 40), ch('新', 100, 80, 8)] }).c.decomposition;
   assert.equal(Number((n.solo[0].effect * 100).toFixed(2)), -20);
-  assert.ok(Math.abs(n.residual + 0.2) < 1e-6);
+  // 新增渠道进结构变化：新渠道占比 50% ×（10% − 50%）= −20
+  assert.ok(Math.abs(n.mix + 0.2) < 1e-6 && Math.abs(n.churn + 0.2) < 1e-6 && n.residual === 0);
 });
 
 test('等级原因一次说全；排除的销售发言和占位的产品卡要露出来', () => {
@@ -86,6 +88,60 @@ test('等级原因一次说全；排除的销售发言和占位的产品卡要�
   assert.match(renderInputs(full({ voice: [f(load('voice-observation.json'))] })), /已排除：销售发言/);
   assert.ok(full({ cards: f([card('2026-11-20', { 服务说明: '（占位）一对一' })]) }).gaps.some(g => /占位或待补：甲/.test(g.what)));
   assert.ok(!full({ cards: f([card('2026-11-20', { 服务说明: '一对一' })]) }).gaps.some(g => /占位或待补/.test(g.what)));
+});
+
+test('R1 R2 渠道新增、消失、缺数：结论文字和数字一致，缺数不当 0 人', () => {
+  const P = '去年同学业窗口', a = ch('甲', 100, 100, 20), run2 = (x, y, base = P) => verdicts({ period: base, channels: x }, { period: '本期', channels: y });
+  // 新增：甲不变，新渠道 100/60 → 汇总 20% 变 40%，全是结构，不是渠道内部
+  let r = run2([a], [a, ch('乙', 100, 100, 60)]);
+  assert.match(r.yes, /主要来自渠道结构变化（\+20\.00 个百分点，其中渠道增减 \+20\.00 个百分点）/);
+  assert.doesNotMatch(r.yes, /主要来自渠道内部/);
+  assert.match(r.no, /只在本期有：乙/);
+  // 消失：和新增对称，20 个点都在结构里
+  r = run2([a, ch('乙', 100, 100, 60)], [a]);
+  assert.match(r.yes, /主要来自渠道结构变化（-20\.00/);
+  // 汇总跌、渠道内升：不能说跌是渠道内部造成的。甲 20%→30%，新渠道 300/15；汇总 20%→11.25%
+  r = run2([a], [ch('甲', 100, 100, 30), ch('乙', 300, 300, 15)]);
+  assert.match(r.yes, /汇总成熟转化率 -8\.75 个百分点：结构变化 -11\.25 个百分点，其中渠道增减 -11\.25 个百分点，渠道内变化 \+2\.50/);
+  assert.doesNotMatch(r.yes, /主要来自渠道内部/);
+  assert.match(r.yes, /影响从大到小：乙/);
+  assert.doesNotMatch(r.yes, /影响从大到小：.*甲（/, '和总变化反方向的渠道不排进主因');
+  // 缺数：两期都剔掉，甲没变就是没变，不许拿乙解释
+  r = run2([a, ch('乙', 100, 100, 60)], [a, ch('乙', 100, null, null)]);
+  assert.equal(r.c.decomposition.total, 0);
+  assert.deepEqual(r.c.decomposition.excluded, ['乙']);
+  assert.match(r.no, /不能用「乙」解释汇总变化/);
+  assert.doesNotMatch(r.yes, /影响从大到小/);
+  // 整月对截至同日：不排主次
+  r = run2([ch('甲', 100, 80, 24), ch('乙', 100, 80, 48)], [ch('甲', 200, 160, 48), ch('乙', 75, 60, 36)], '上月完整');
+  assert.doesNotMatch(r.yes, /影响从大到小/);
+  assert.match(r.no, /不拿这组比较排渠道主次/);
+});
+
+test('复核次要项：金额、排除项形状、占位词、供给写法', () => {
+  for (const s of ['便宜两千块', '优惠二百', '抵扣 500', '代金券 200', 'A$500', '全线降 20%', '每节 45', '每课时 120']) assert.ok(findAmount(s), `该拦：${s}`);
+  for (const s of ['优惠 2026', '减 2026 届', 'sheet!$A$3', '试做组没升，降 20% 以上就停', '抵扣 1 节', '两三块内容', '每节 45 分钟', '每小时 10 人']) assert.equal(findAmount(s), null, `不该拦：${s}`);
+  const v = load('voice-observation.json'); v.payload.excluded = ['顾问转述', { ref: 'm9' }];
+  assert.match(renderInputs(full({ voice: [f(v)] })), /已排除：顾问转述；m9/);
+  v.payload.excluded = '销售发言';
+  assert.match(renderInputs(full({ voice: [f(v)] })), /已排除：销售发言/);
+  assert.ok(!full({ cards: f([card('2026-11-20', { 服务说明: '适合等待补考成绩的学生' })]) }).gaps.some(g => /占位或待补/.test(g.what)));
+  const g = (supply, extra = {}) => allowedGradeFromInputs({ ...full({}), supply: { present: true, unknown: [], ...supply }, ...extra }, { mainSkus: ['灵活学Lite'] }).why.join();
+  for (const items of [[{ sku: ['灵活学Lite'] }], [{ sku: '安心学Max、灵活学Lite' }], [{ scope: '所有产品' }]]) assert.doesNotMatch(g({ items }), /没有主推 SKU 的记录/);
+  assert.match(g({}), /没有主推 SKU 的记录/, '旧 inputs.json 没有 items 也不崩');
+  // 真实数据里占位卡不能撑起主推，演示数据照用
+  const cards = { ...full({}).cards, hollow: ['灵活学Lite'] };
+  assert.match(g({ items: [{ scope: '全部产品' }] }, { cards, sourceMode: 'historical' }), /栏里还是占位：灵活学Lite/);
+  assert.doesNotMatch(g({ items: [{ scope: '全部产品' }] }, { cards, sourceMode: 'demo' }), /还是占位/);
+});
+
+test('同一对象给两次只计一份，和键的顺序无关；内容真不同要报错', () => {
+  const v = load('voice-observation.json'), flip = o => Array.isArray(o) ? o.map(flip) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).reverse().map(([k, x]) => [k, flip(x)])) : o;
+  const same = full({ voice: [f(v), f(flip(v))] });
+  assert.equal(same.voice.count, 1);
+  assert.deepEqual(same.errors, []);
+  const other = structuredClone(v); other.payload.uniqueCustomers += 1;
+  assert.match(full({ voice: [f(v), f(other)] }).errors.join(), /出现两份而且内容不同/);
 });
 
 test('供给里没提到主推就降级；问卷条目不显示成人数', () => {

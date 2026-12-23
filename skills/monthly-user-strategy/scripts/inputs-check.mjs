@@ -107,8 +107,11 @@ export function allowedGradeFromInputs(inputs, { mainSkus = null } = {}) {
     if (!mainSkus.length) cond.push('第五章没有主推 SKU');
     const bad = mainSkus.filter(s => !inputs.cards.verified.includes(s));
     if (bad.length) cond.push(`主推 SKU 的产品卡没核对：${bad.join('、')}`);
+    // 真实数据里，卡上还写着占位的主推等于没核对；演示数据照用
+    const empty = inputs.sourceMode === 'demo' ? [] : mainSkus.filter(s => inputs.cards.hollow?.includes(s));
+    if (empty.length) cond.push(`主推 SKU 的产品卡标了已核对，但栏里还是占位：${empty.join('、')}`);
     // 供给文件里提都没提主推，等于不知道能不能交付；按产品名对，范围写「全部产品」的算都有，别的范围（如「英国商科」）不算
-    const noSupply = inputs.supply.present ? mainSkus.filter(s => !inputs.supply.items.some(i => i?.sku === s || String(i?.scope ?? '').trim() === '全部产品')) : [];
+    const noSupply = inputs.supply.present ? mainSkus.filter(s => !(inputs.supply.items ?? []).some(i => (Array.isArray(i?.sku) ? i.sku : String(i?.sku ?? '').split(/[、,，]/)).some(x => String(x).trim() === s) || /^(全部|所有)(产品)?$/.test(String(i?.scope ?? '').trim()))) : [];
     if (noSupply.length) cond.push(`供给约束里没有主推 SKU 的记录：${noSupply.join('、')}`);
   }
   // why 是落到这一级的原因；next 是补齐 why 之后还会卡住的，一次说全，免得补一样冒一样
@@ -166,7 +169,7 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
     const p = o.payload || {};
     const people = l => new Set((l || []).map(e => e?.personId).filter(Boolean));
     const sup = people(p.supportEvidence), con = people(p.counterEvidence), both = new Set([...sup, ...con]).size; // 同一人两边都有只计一人
-    const f = { objectId: o.objectId, revision: o.revision, audience: p.audience ?? null, statement: p.statement ?? null, uniqueCustomers: p.uniqueCustomers ?? null, denominator: p.denominator ?? null, direction: p.direction ?? 'unknown', supportPersons: sup.size, counterPersons: con.size, excluded: (p.excluded ?? []).map(x => x?.reason ?? x?.ref).filter(Boolean), toVerify: p.toVerify ?? [] };
+    const f = { objectId: o.objectId, revision: o.revision, audience: p.audience ?? null, statement: p.statement ?? null, uniqueCustomers: p.uniqueCustomers ?? null, denominator: p.denominator ?? null, direction: p.direction ?? 'unknown', supportPersons: sup.size, counterPersons: con.size, supportItems: (p.supportEvidence ?? []).length, counterItems: (p.counterEvidence ?? []).length, excluded: [p.excluded ?? []].flat().map(x => typeof x === 'string' ? x : x?.reason ?? x?.ref).filter(Boolean), toVerify: p.toVerify ?? [] };
     // 有分母才能说占比；方向未知只是不能说趋势，不影响等级
     f.observationOnly = f.denominator === null;
     if (typeof f.uniqueCustomers === 'number' && both > f.uniqueCustomers) errors.push(`${o.objectId} 支持与反例去重后的人数（${both}）超过去重客户数 ${f.uniqueCustomers}`);
@@ -203,12 +206,13 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
   else if (c?.verifiedLate.length) gaps.push({ what: `产品卡核对日期晚于决策截点（或与截点同日、证明不了先后）：${c.verifiedLate.join('、')}`, affects: '这几个产品在截点那一刻还是待核对，不能主推，卖点不能用', canProceed: true, minimalFix: '按截点当时的核对状态回放；要用就把截点改到核对之后' });
   if (cards && !cardsInTime) { /* 上面已记缺口 */ } else if (!c) gaps.push({ what: '没有产品卡', affects: '第五章卖点一律写「需确认产品能力」；报告最高研究假设版', canProceed: true, minimalFix: '导出飞书「产品SKU标准档案」传给 --cards' });
   else if (!c.verified.length) gaps.push({ what: `产品卡 ${c.total} 条全是待核对`, affects: '第五章卖点一律写「需确认产品能力」；报告最高研究假设版', canProceed: true, minimalFix: '常浩逐张核对，把核对状态改为已核对' });
-  const hollow = (c?.verified ?? []).filter(v => Object.values(v.fields).some(x => /占位|待补|待填|TBD/i.test(typeof x === 'string' ? x : JSON.stringify(x)))).map(v => v.name);
+  const hollow = (c?.verified ?? []).filter(v => Object.values(v.fields).some(x => /占位|待补(?![考课习报])|待填|TBD/i.test(typeof x === 'string' ? x : JSON.stringify(x)))).map(v => v.name);
   if (hollow.length) gaps.push({ what: `产品卡标了已核对，但栏里还写着占位或待补：${hollow.join('、')}`, affects: '真实报告里这些栏不能当事实，卖点写「需确认产品能力」；演示数据里照用，但报告头要写演示', canProceed: true, minimalFix: '常浩把占位栏填实后重新核对' });
+  cardsOut.hollow = hollow;
   const supInTime = supply ? considerFile('supply', supply.data, supply.file, supply.sha) : false;
   const supUsable = supInTime && Boolean(supply.data.source) && Array.isArray(supply.data.items) && supply.data.items.length > 0;
   const sup = supUsable ? supply.data : null;
-  const unknown = (sup?.items || []).flatMap(i => Object.entries(i).filter(([k, v]) => v === 'unknown' || v === null).map(([k]) => `${i.sku ?? i.scope ?? '全部'}·${k}`));
+  const unknown = (sup?.items || []).filter(i => i && typeof i === 'object').flatMap(i => Object.entries(i).filter(([k, v]) => v === 'unknown' || v === null).map(([k]) => `${i.sku ?? i.scope ?? '全部'}·${k}`));
   const supplyOut = { present: Boolean(sup), source: sup?.source ?? null, unknown, items: sup?.items ?? [] };
   if (!sup) gaps.push({ what: supInTime ? '供给约束文件没写来源（source）或没有内容（items），当作没有' : supply ? '供给约束的截至时间晚于决策截点，没用' : '没有供给约束（师资档期、匹配时效、停售、报名期）', affects: '主推能不能接住不知道；不许对外承诺时效', canProceed: true, minimalFix: '固定约束读产品卡，当月临时约束问常浩一句，写成文件传给 --supply' });
   else if (unknown.length) gaps.push({ what: `供给关键项未知：${unknown.join('、')}`, affects: '相关机会只能写成条件性，不许承诺时效', canProceed: true, minimalFix: '供给侧给出可核实的排期记录' });
@@ -220,7 +224,7 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
   if (fetchedLate) Object.assign(items.at(-1), { used: false, reason: '截点之后现取的促销表，不能代表截点当时，未使用' });
   const b = baseInTime && !fetchedLate ? baseline.data : null;
   const baselineOut = { present: Boolean(b), month: b?.month ?? b?.baseMonth ?? null, isTargetMonth: Boolean(b) && (b.month ?? b.baseMonth) === month };
-  if (!b) gaps.push({ what: baseline ? '活动基线的截至时间晚于决策截点，没用' : '没有活动基线', affects: '第六章按「现行活动未知」写', canProceed: true, minimalFix: baseline ? '给一份截点之前存下的促销表（写明 asOf）；现在再取一次没有用' : '跑 product-context.mjs 取工作台「营销」里已录的月度促销' });
+  if (!b) gaps.push({ what: baseline ? '活动基线的截至时间晚于决策截点，没用' : '没有活动基线', affects: '第六章按「现行活动未知」写', canProceed: true, minimalFix: baseline || mode !== 'live' ? '给一份截点之前存下的促销表（写明 asOf）；现在再取一次没有用' : '跑 product-context.mjs 取工作台「营销」里已录的月度促销' });
   else if (!baselineOut.isTargetMonth) gaps.push({ what: `活动基线是 ${baselineOut.month ?? '未知月份'} 的，不是 ${month}`, affects: '它不是本月已生效的活动，第六章要写明', canProceed: true, minimalFix: `在工作台「营销」录入 ${month} 的促销` });
 
   // 6 上期假设
@@ -251,7 +255,7 @@ export function renderInputs(x) {
   for (const i of x.items) L.push(`| ${SLOT[i.slot]} | ${i.objectId ? `${i.objectId}@${i.revision}` : cell(i.file.split('/').pop())} | ${i.asOf ?? '—'} | ${i.sourceMode ?? '—'} | ${i.used ? '用了' : `**没用**：${i.reason}`} | ${i.sha256} |`);
   L.push('', '## 原声（企微语料分析）', '');
   if (!x.voice.count) L.push('- 没有。');
-  for (const f of x.voice.findings) L.push(`- ${f.objectId}@${f.revision}：${cell(f.statement)}（人群：${cell(f.audience)}）。去重客户 ${f.uniqueCustomers ?? '未知'} 人，${f.excluded?.length ? `已排除：${cell(f.excluded.join('；'))}，` : ''}支持证据 ${f.supportPersons} 条，反例 ${f.counterPersons} 条${f.uniqueCustomers > f.supportPersons + f.counterPersons ? '（条数少于客户数：一条可能是一份问卷或汇总，不能当人数，人数看原声正文）' : ''}；分母 ${f.denominator ?? '无'}，方向 ${f.direction}${f.observationOnly ? '。**只作观察，不写占比和趋势**' : f.direction === 'unknown' ? '。可以写占比，**不写趋势**' : ''}`);
+  for (const f of x.voice.findings) L.push(`- ${f.objectId}@${f.revision}：${cell(f.statement)}（人群：${cell(f.audience)}）。去重客户 ${f.uniqueCustomers ?? '未知'} 人，${f.excluded?.length ? `已排除：${cell(f.excluded.join('；'))}，` : ''}支持证据 ${f.supportItems} 条，反例 ${f.counterItems} 条${f.uniqueCustomers > f.supportItems + f.counterItems ? '（条数少于客户数：一条可能是一份问卷或汇总，不能当人数，人数看原声正文）' : ''}；分母 ${f.denominator ?? '无'}，方向 ${f.direction}${f.observationOnly ? '。**只作观察，不写占比和趋势**' : f.direction === 'unknown' ? '。可以写占比，**不写趋势**' : ''}`);
   L.push('', '## 经营快照', '', x.snapshot.present ? `- ${x.snapshot.objectId ?? ''}：详见 snapshot.md。${x.snapshot.comparisons.map(c => `「${c.base}」${({ comparable: '可比', 'reference-only': '只作参考', 'not-comparable': '不可比' })[c.level]}`).join('；')}` : '- 没有。');
   L.push('', '## 产品卡与供给', '', x.cards.present ? `- 产品卡 ${x.cards.total} 条：已核对 ${x.cards.verified.length} 条（${x.cards.verified.join('、') || '无'}），待核对 ${x.cards.unverified.length} 条。详见 product-cards.md。` : '- 没有产品卡。',
     x.supply.present ? `- 供给约束来源：${x.supply.source ?? '没写'}；未知项：${x.supply.unknown.join('、') || '无'}` : '- 没有供给约束。');
