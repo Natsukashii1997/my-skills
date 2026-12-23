@@ -26,7 +26,7 @@
     "gaps": [
       {
         "what": "工作台没有智能体可用的新建项目入口，这份计划只有本地临时编号",
-        "affects": "计划进不了工作台，S07 只能离线读",
+        "affects": "计划进不了工作台，下游只能离线读",
         "canProceed": true,
         "minimalFix": "本人在页面新建项目后，把 projectId 换成工作台编号并升修订"
       },
@@ -486,6 +486,35 @@
       "cost": "结论晚 5 个工作日，跨元旦。12-30、12-31 两个档期一个都不能丢，丢一个再晚一周。",
       "patch": {
         "setDeadline": "2027-01-04"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "S1",
+      "label": "设计 12-23 这个周三来不了",
+      "patch": {
+        "people": {
+          "design": {
+            "unavailableDates": [
+              "2026-12-23"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "S2",
+      "label": "假设 A2 不成立：设计周三之外也能做书面返修（按 12-25 能改算）",
+      "assumptionId": "A2",
+      "patch": {
+        "people": {
+          "design": {
+            "extraDates": [
+              "2026-12-25"
+            ]
+          }
+        }
       }
     }
   ],

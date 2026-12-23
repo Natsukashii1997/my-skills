@@ -1,4 +1,4 @@
-// 计划交付分支的排期与校验脚本测试。跑法：node --test skills/business-project-router/tests/
+// 计划交付分支的排期与校验脚本测试。跑法（仓库根目录）：node --test skills/business-project-router/tests/plan.test.mjs
 // 样本全是合成数据（tests/fixtures/），没有真实人名、项目或日期承诺。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -241,8 +241,17 @@ test('对照拦住：没写理由的改动、跳号、编号挪作他用', () =>
   const neu = fixture('pm1.replay');
   neu.plan.revision = 3;
   neu.changeLog.push({ revision: 3, reason: '测试', changes: [{ itemId: 'DEMO-PM1-T04', why: '测试' }] });
-  Object.assign(item(neu, 'DEMO-PM1-T04'), { type: 'milestone' });
-  assert.ok(diffPlans(old, neu).errors.length > 0);
+  // 把原来的返修任务 T04 改成一个合法的里程碑：两份都过 check，才轮得到「编号挪作他用」这条
+  delete neu.options;
+  neu.charter.deadline = '2027-03-31';
+  item(neu, 'DEMO-PM1-M1').reworkWaiver = '测试';
+  const t04 = item(neu, 'DEMO-PM1-T04');
+  for (const k of Object.keys(t04)) if (!['itemId', 'dependsOnItems'].includes(k)) delete t04[k];
+  Object.assign(t04, { type: 'milestone', name: '测试里程碑', owner: 'colleague-a', preconditions: '无', deliverable: '测试', acceptanceBy: 'biz-owner', acceptanceCriteria: ['测试'], reworkWaiver: '测试' });
+  neu.items.push({ itemId: 'DEMO-PM1-T06', type: 'task', milestoneId: 'DEMO-PM1-T04', name: '测试任务', owner: 'colleague-a', durationDays: 1 });
+  neu.changeLog[neu.changeLog.length - 1].changes.push({ itemId: 'DEMO-PM1-T06', why: '测试' }, { itemId: 'DEMO-PM1-M1', why: '测试' }, { itemId: 'charter', why: '测试' }, { itemId: 'options', why: '测试' });
+  assert.deepEqual(check(neu).errors, []);
+  assert.deepEqual(diffPlans(old, neu).errors.map((e) => e.code), ['ID_REUSED']);
 });
 
 test('导出的交接对象：本人决定为 none，下一步、日期、三方案都带上', () => {
@@ -313,4 +322,211 @@ test('命令行：check、render、export、diff 的退出码', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---------- 独立审查（2026-12-23）和盲测暴露的问题，各留一条回归 ----------
+const roomy = () => { const p = fixture('np1.r1'); p.charter.deadline = '2027-01-15'; delete p.options; return p; };
+
+test('手工定了日期的任务：上游晚一天会撞上它，余量是 0，不是 10', () => {
+  const p = roomy();
+  Object.assign(item(p, T(3)), { pinned: true, planStart: '2026-12-22', planEnd: '2026-12-22' });
+  const r = check(p);
+  assert.deepEqual(r.errors, []);
+  const x = r.computed.impact.get(T(1));
+  assert.equal(x.slackDays, 0);
+  assert.deepEqual(x.pinnedClash, [T(3)]);
+  assert.match(renderRoadmap(p, r), /会撞上已经定死日期或排满的 DEMO-NP1-T03/);
+});
+
+test('手工定了日期的任务：自己晚一天是整段平移，不会缩成一天', () => {
+  const p = roomy();
+  const t2 = item(p, T(2));
+  delete t2.durationDays;
+  Object.assign(t2, { pinned: true, planStart: '2026-12-21', planEnd: '2026-12-25' });
+  const r = check(p);
+  assert.deepEqual(r.errors, []);
+  assert.ok(warns(r).includes('PINNED_NO_DURATION'));
+  assert.equal(r.computed.dates.get(T(2)).end, '2026-12-25');
+  assert.equal(r.computed.impact.get(T(2)).selfNewEnd, '2026-12-28'); // 12-22 起 5 个工作日
+});
+
+test('不能把 5 天的活钉成 1 天', () => {
+  const p = roomy();
+  Object.assign(item(p, T(1)), { durationDays: 5, pinned: true, planStart: '2026-12-21', planEnd: '2026-12-21' });
+  assert.ok(codes(check(p)).includes('PINNED_TOO_SHORT'));
+});
+
+test('日历和日期写坏：报错，不死循环、不崩、不悄悄算出假日期', () => {
+  const bad = (mutate) => { const p = fixture('np1.r1'); mutate(p); return codes(check(p)); };
+  assert.ok(bad((p) => { p.calendar.workdays = []; delete p.plan.startOn; }).includes('CALENDAR_INVALID'));
+  assert.ok(bad((p) => { p.calendar.workdays = ['1', '2']; }).includes('CALENDAR_INVALID'));
+  assert.ok(bad((p) => { p.calendar.holidays = '2027-01-01'; }).includes('CALENDAR_INVALID'));
+  assert.ok(bad((p) => { p.plan.startOn = 'soon'; }).includes('DATE_FORMAT'));
+  assert.ok(bad((p) => { p.plan.startOn = 123; }).includes('DATE_FORMAT'));
+  assert.ok(bad((p) => { item(p, T(1)).notBefore = 'abc'; }).includes('DATE_FORMAT'));
+  assert.ok(bad((p) => { item(p, T(1)).notBefore = 20270101; }).includes('DATE_FORMAT'));
+  assert.ok(bad((p) => { delete p.plan.startOn; p.plan.asOf = '2026-02-31T10:00:00+08:00'; }).includes('ASOF_FORMAT'));
+  assert.ok(bad((p) => { delete p.plan.startOn; p.plan.asOf = '2026-13-45T10:00:00+08:00'; }).includes('ASOF_FORMAT'));
+  assert.ok(bad((p) => { p.plan.startOn = '2020-01-06'; }).includes('START_BEFORE_ASOF'));
+  assert.ok(bad((p) => { p.people[2].onlyDates = ['2026-12-32']; }).includes('DATE_FORMAT'));
+});
+
+test('字段类型写错：一律 TYPE_INVALID，不抛异常', () => {
+  const bad = (mutate) => { const p = fixture('np1.r1'); mutate(p); return codes(check(p)); };
+  for (const mutate of [
+    (p) => { p.items = {}; }, (p) => { p.items = [null]; }, (p) => { p.people = {}; }, (p) => { item(p, T(3)).dependsOnItems = T(1); },
+    (p) => { item(p, T(3)).dependsOnItems = [null]; }, (p) => { item(p, T(6)).needs = 'design'; }, (p) => { p.options = {}; }, (p) => { p.options = [null]; },
+    (p) => { p.options[0].patch.addItems = {}; }, (p) => { p.charter.assumptions = [null]; }, (p) => { p.charter = null; },
+  ]) assert.deepEqual([...new Set(bad(mutate))], ['TYPE_INVALID']);
+  assert.deepEqual(codes(check(null)), ['TYPE_INVALID']);
+  assert.deepEqual(codes(check([])), ['TYPE_INVALID']);
+});
+
+test('越权状态换个写法也拦：同义词、带空格、嵌套、布尔值、说明书和计划头', () => {
+  const forgedAt = (mutate) => { const p = fixture('np1.r1'); mutate(p); return codes(check(p)).includes('STATE_FORGED'); };
+  const m3 = (p) => item(p, 'DEMO-NP1-M3');
+  for (const v of ['已确认', '已验收 ', '已验收通过', '已采纳', 'confirmed', 'Accepted']) assert.ok(forgedAt((p) => { m3(p).status = v; }), v);
+  assert.ok(forgedAt((p) => { m3(p).acceptance = { state: '已验收' }; }));
+  assert.ok(forgedAt((p) => { m3(p).confirmed = true; }));
+  assert.ok(forgedAt((p) => { p.charter.status = '已验收'; }));
+  assert.ok(forgedAt((p) => { p.plan.status = '已确认'; }));
+  assert.ok(forgedAt((p) => { m3(p).note = '已定稿'; })); // 整值相等：任何字段都拦
+  // 不该误伤：未开始、未确认，以及验收标准里的描述性文字
+  assert.ok(!forgedAt((p) => { m3(p).status = 'not-started'; }));
+  assert.ok(!forgedAt((p) => { m3(p).status = '未确认'; }));
+  assert.ok(!forgedAt((p) => { m3(p).acceptanceCriteria.push('业务负责人已确认两张验收单'); }));
+});
+
+test('假设不能自己写成已确认：要带来源', () => {
+  const p = fixture('np1.r1');
+  p.charter.assumptions[0].status = 'confirmed';
+  assert.ok(codes(check(p)).includes('ASSUMPTION_STATUS'));
+  p.charter.assumptions[0].source = '本人在对话里回复（合成样本）';
+  const r = check(p);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.computed.unconfirmedAssumptions, p.charter.assumptions.length - 1);
+});
+
+test('参与人编号写错不能悄悄忽略档期', () => {
+  const p = fixture('np1.r1');
+  item(p, T(4)).owner = 'desgin';
+  assert.ok(codes(check(p)).includes('PERSON_UNKNOWN'));
+});
+
+test('返修余量要真能用：排在被返修的活之后，审核后的返修要有原来做的人', () => {
+  const p1 = fixture('np1.r1');
+  delete item(p1, T(3)).dependsOnItems;
+  assert.ok(codes(check(p1)).includes('BUFFER_NOT_AFTER_WORK'));
+  // 审核审的是设计出的稿，返修却只排了「本人」：谁来改？
+  const p2 = fixture('np1.r1');
+  item(p2, T(7)).owner = 'me';
+  assert.ok(codes(check(p2)).includes('REWORK_WITHOUT_MAKER'));
+  item(p2, T(6)).reworkWaiver = '返修只改验收单措辞，不动物料（测试）';
+  const r2 = check(p2);
+  assert.ok(!codes(r2).includes('REWORK_WITHOUT_MAKER'));
+  assert.ok(warns(r2).includes('REVIEW_REWORK_WAIVED'));
+  // 审核后完全不排返修，也没写理由
+  const p3 = fixture('np1.r1');
+  p3.items = p3.items.filter((i) => ![T(7), T(8)].includes(i.itemId));
+  delete p3.options;
+  const c3 = codes(check(p3));
+  assert.ok(c3.includes('REVIEW_NO_REWORK'));
+  assert.ok(c3.includes('NO_REWORK_BUFFER'));
+});
+
+test('半天的返修余量按半天算', () => {
+  const p = roomy();
+  item(p, T(3)).load = 0.5;
+  assert.equal(check(p).computed.milestoneInfo.get('DEMO-NP1-M1').reworkBufferDays, 0.5);
+});
+
+test('方案和情景的补丁不能指向不存在的条目；方案编号不能重复', () => {
+  const p1 = fixture('np1.r1');
+  p1.options[0].patch = { removeItems: ['DEMO-NP1-T99'] };
+  assert.ok(check(p1).errors.some((e) => e.code === 'OPTION_INVALID' && e.msg.includes('T99')));
+  const p2 = fixture('np1.r1');
+  p2.options.push({ ...p2.options[0] });
+  assert.ok(codes(check(p2)).includes('ID_DUPLICATE'));
+  const p3 = roomy();
+  p3.scenarios = [{ id: 'S1', label: '测试', patch: { items: { 'DEMO-NP1-T98': { durationDays: 2 } } } }];
+  assert.ok(codes(check(p3)).includes('SCENARIO_INVALID'));
+});
+
+test('情景：某条假设不成立时，脚本重排给出完成日', () => {
+  const p = roomy();
+  p.scenarios = [{ id: 'S1', label: '设计 12-23 来不了', assumptionId: p.charter.assumptions[0].id, patch: { people: { design: { unavailableDates: ['2026-12-23'] } } } }];
+  const r = check(p);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.computed.scenarios.map((x) => [x.finish, x.finishShiftDays, x.meetsDeadline]), [['2027-01-08', 4, true]]);
+  // 样本自带的两个情景：丢一个周三晚 4 个工作日；设计能提前返修也没用，复审还得等周四
+  assert.deepEqual(check(fixture('np1.r1')).computed.scenarios.map((x) => [x.id, x.finish, x.finishShiftDays]), [['S1', '2027-01-08', 4], ['S2', '2027-01-04', 0]]);
+  assert.match(renderRoadmap(p, r), /假设不成立会怎样/);
+});
+
+test('刚好排进、全部零余量、又没有任何备选：要提醒', () => {
+  const src = fixture('np1.r1');
+  const p = applyPatch(src, src.options.find((o) => o.id === 'O1').patch); // 不留返修闭环，12-25 刚好排进
+  const r = check(p);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.computed.meetsDeadline, true);
+  assert.equal(r.computed.criticalItems.length, p.items.filter((i) => i.type === 'task').length);
+  assert.ok(warns(r).includes('ZERO_SLACK_NO_FALLBACK'));
+});
+
+test('错过最后一个档期：说「再也排不上」，不显示假日期', () => {
+  const p = roomy();
+  p.people.find((q) => q.id === 'review').onlyDates = ['2026-12-24', '2026-12-31'];
+  delete p.people.find((q) => q.id === 'review').availableWeekdays;
+  const r = check(p);
+  assert.deepEqual(r.errors, []);
+  const x = r.computed.impact.get(T(8));
+  assert.equal(x.unschedulable, true);
+  assert.equal(x.selfNewEnd, null);
+  assert.match(renderRoadmap(p, r), /再也排不上/);
+  assert.equal(toHandoff(p, r, { runId: 'S06-TEST-06' }).payload.items.find((i) => i.itemId === T(8)).ifSlipsOneSlot.unschedulable, true);
+  // 样本自带的情景 S1（设计 12-23 来不了）在这里会让复审排不上：这是情景的结果，不是报错
+  const s1 = r.computed.scenarios.find((x) => x.id === 'S1');
+  assert.deepEqual([s1.finish, s1.blockedItems], [null, [T(8)]]);
+});
+
+test('余量封顶时，最晚决策日标成「不早于」', () => {
+  const p = roomy();
+  p.charter.deadline = '2027-06-30';
+  const r = check(p);
+  assert.equal(r.computed.milestoneInfo.get('DEMO-NP1-M1').latestDecisionCapped, true);
+  assert.match(renderRoadmap(p, r), /不早于 /);
+});
+
+test('对照：改日历、改开工日也要理由；只写编号不写理由不算', () => {
+  const base = () => { const p = fixture('np1.r1'); p.plan.revision = 2; p.changeLog = [{ revision: 2, reason: '测试', changes: [] }]; return p; };
+  const p1 = base();
+  p1.calendar.holidays = [];
+  assert.ok(diffPlans(fixture('np1.r1'), p1).errors.some((e) => e.code === 'CHANGE_UNEXPLAINED' && e.msg.startsWith('calendar')));
+  const p2 = base();
+  p2.plan.startOn = '2026-12-22';
+  assert.ok(diffPlans(fixture('np1.r1'), p2).errors.some((e) => e.code === 'CHANGE_UNEXPLAINED' && e.msg.startsWith('startOn')));
+  p2.changeLog[0].changes = [{ itemId: 'startOn' }];
+  assert.ok(diffPlans(fixture('np1.r1'), p2).errors.some((e) => e.code === 'CHANGE_UNEXPLAINED'));
+  p2.changeLog[0].changes = [{ itemId: 'startOn', why: '测试：周一请假' }];
+  assert.deepEqual(diffPlans(fixture('np1.r1'), p2).errors, []);
+  assert.match(diffPlans(fixture('todo'), fixture('todo')).errors[0].msg, /分流结论/);
+});
+
+test('命令行：文件读不了、JSON 写坏，给一行错误，不甩堆栈', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bpr-plan-test-'));
+  try {
+    const missing = run('check', path.join(dir, 'none.json'));
+    assert.equal(missing.status, 2);
+    assert.match(missing.stdout, /INPUT_UNREADABLE/);
+    assert.equal(missing.stderr, '');
+    fs.writeFileSync(path.join(dir, 'broken.json'), '{ "plan": ');
+    const broken = run('check', path.join(dir, 'broken.json'));
+    assert.equal(broken.status, 1);
+    assert.equal(broken.stderr, '');
+    fs.writeFileSync(path.join(dir, 'null.json'), 'null');
+    assert.equal(run('render', path.join(dir, 'null.json'), '--out-dir', dir, '--baseline-state', 'test-baseline').status, 1);
+    const noDir = run('export', path.join(HERE, 'fixtures', 'np1.r1.json'), '--out', path.join(dir, 'no', 'such', 'x.json'), '--run-id', 'S06-TEST-07');
+    assert.equal(noDir.status, 1);
+    assert.equal(noDir.stderr, '');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
