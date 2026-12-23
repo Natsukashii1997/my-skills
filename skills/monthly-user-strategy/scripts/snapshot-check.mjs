@@ -126,7 +126,10 @@ export function checkSnapshot(input, opts = {}) {
   if (typeof payload !== 'object') return { meta, metricDefinition: null, fulfillment: null, periods: [], comparisons: [], notes: [], errors: ['快照不是对象'], ok: false };
   if (!Array.isArray(payload.periods) || !payload.periods.length) errors.push('没有 periods');
   if (!payload.metricDefinition) errors.push('没有 metricDefinition（指标口径说明）');
-  const periods = (payload.periods || []).map(p => periodStats(p, opts));
+  const rawPeriods = Array.isArray(payload.periods) ? payload.periods : [];
+  const goodPeriods = rawPeriods.filter(p => p && typeof p === 'object' && (p.channels === undefined || (Array.isArray(p.channels) && p.channels.every(c => c && typeof c === 'object'))));
+  if (goodPeriods.length !== rawPeriods.length) errors.push('periods 或 channels 里有不是对象的项');
+  const periods = goodPeriods.map(p => periodStats(p, opts));
   for (const p of periods) errors.push(...p.errors);
   const cur = periods.find(p => p.type === 'current-to-date') || null;
   if (periods.length && !cur) errors.push('没有「本期截至同日」这一期（type=current-to-date），没法做比较');
@@ -144,6 +147,8 @@ export function checkSnapshot(input, opts = {}) {
       const small = v => Math.abs(v) < TOL;
       const mainly = d.onlyBase.length || d.onlyCur.length ? '主要' : '全部';
       if (small(d.total) && small(d.mix) && small(d.within) && !moved.length) verdicts.push({ allow: true, text: `汇总成熟转化率基本没变（${pp(d.total)}）${hedge}` });
+      else if (small(d.total) && small(d.mix) && small(d.within) && !(moved.some(x => x.rateCur > x.rateBase) && moved.some(x => x.rateCur < x.rateBase))) verdicts.push(
+        { allow: true, text: `汇总成熟转化率基本没变（${pp(d.total)}）。个别渠道有变化，但占比小，没有影响汇总：${moved.map(x => `${x.channel} ${pct(x.rateBase)} → ${pct(x.rateCur)}（占已成熟 ${pct(x.shareCur)}）`).join('；')}${hedge}` });
       else if (small(d.total)) verdicts.push(
         { allow: true, text: `汇总成熟转化率合计基本没变（${pp(d.total)}），但这是抵消出来的：结构变化 ${pp(d.mix)}，渠道内变化 ${pp(d.within)}${moved.length ? `；渠道内转化率变了的有：${list}` : ''}${hedge}` },
         { allow: false, text: '不能说「转化没有变化」：合计不动，下面的结构或渠道在动' });

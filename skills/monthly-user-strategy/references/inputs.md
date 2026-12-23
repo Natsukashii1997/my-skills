@@ -43,6 +43,8 @@ node scripts/inputs-check.mjs --month <月份> --cutoff <截点> --out-dir <工�
   --supply <供给约束.json> --baseline <工作目录>/baseline.json [--prior <上期假设>] [--cycle <周期编号>] [--mode historical|live]
 ```
 
+`--cycle` 不给时取原声和快照对象里的 `cycleId`；上游自己不一致或和给的对不上，记进缺口，先和来源确认。
+
 产出：`inputs.md`（先读它）、`inputs.json`、`product-cards.md`、`snapshot.md`、`snapshot-calc.json`。退出码 2 是输入自己有错（没有时间线、快照数字自相矛盾、支持与反例去重后的人数超过去重客户数、对象没写截至时间），先让来源修，不要自己改上游文件。
 
 ## 4. 报告等级

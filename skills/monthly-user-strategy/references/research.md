@@ -46,6 +46,7 @@
 - **没有用户决策行为证据**（背景卡的事实记录、业务观察，或 Voice）时：`BR-M2`、`BR-M5` 只能 `unknown`；其他障碍最高 `inferred + weak`，limitations 写「缺少用户决策行为证据」；任何障碍都不能 `known`（09 #2）。
 - **没有「存量用户情况」**时：续费的 barrier、readiness 一律 `unknown`，gap「缺少存量学员下一阶段任务与续报信息」，route `{ status: available, source: SRC-bizcard }`；不从新签复制续费障碍（09 #4）。
 - 每组恰好一个 `barrierRole=primary`，理由写进 `rule`。主障碍只有 `inferred + weak` 或 `unknown` 时，`rule` 里写「暂定研究重点」，正文和答复里称它为「待验证的障碍假设」，不说成确定的主导原因（批 2 不能拿它直接定促销方向）。
+- `route` 里的 `SRC-bizcard` 只是为了和工作台服务端的校验一致，不是请常浩补背景卡：答复和报告里一律写「由企微语料分析的原声补」。
 - `unknown` 的 route 只能指向来源登记表里的 ID：`SRC-bizcard` 可补 → `available`；`SRC-voice`、`SRC-crm` 未接入 → `unavailable`。
 - **购买准备度（readiness）和障碍同理**，是购买行为判断：没有用户决策行为证据时写 `unknown`（gap 写缺什么，route 指向 `SRC-bizcard`），最多 `inferred + weak`；有行为证据才往上提。
 - **背景卡条目没写学校时**，只套用到它描述的时间和任务对得上的情境（例：「想等 1 月考完再决定」只对 1 月考试的情境成立，不套到 12 月就考完的学校），在 limitations 写明套用理由；对不上的情境照没有证据处理。

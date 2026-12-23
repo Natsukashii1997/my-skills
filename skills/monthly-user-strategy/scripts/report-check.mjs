@@ -413,7 +413,7 @@ if (isMain(import.meta.url)) {
   const text = read(file);
   const inputs = Object.fromEntries(Object.entries(paths).filter(([, f]) => f).map(([k, f]) => [k, read(f)]));
   for (const [k, f] of Object.entries(jsonPaths)) if (f) { try { inputs[k] = JSON.parse(read(f)); } catch (e) { process.stderr.write(`${f} 不是合法 JSON：${e.message}\n`); process.exit(1); } }
-  if (inputs.inputs !== undefined && !(inputs.inputs?.grade && inputs.inputs.cards && inputs.inputs.voice)) { process.stderr.write(`${jsonPaths.inputs} 不是 inputs-check.mjs 产出的 inputs.json\n`); process.exit(1); }
+  if (inputs.inputs !== undefined && !(inputs.inputs?.grade?.grade && Array.isArray(inputs.inputs.grade.why) && Array.isArray(inputs.inputs.cards?.verified) && Array.isArray(inputs.inputs.voice?.findings) && inputs.inputs.supply && inputs.inputs.snapshot && inputs.inputs.baseline)) { process.stderr.write(`${jsonPaths.inputs} 不是 inputs-check.mjs 产出的 inputs.json\n`); process.exit(1); }
   const r = checkReport(text, { month, ...inputs });
   const lines = [
     r.errors.length ? `拦截 ${r.errors.length} 条：` : '机械检查通过。',

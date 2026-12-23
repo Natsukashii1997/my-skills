@@ -11,6 +11,7 @@ import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { isMain } from './is-main.mjs';
 import { GRADES, allowedGradeFromInputs } from './inputs-check.mjs';
+import { findAmount } from './amount.mjs';
 
 export const SCHEMA = 'nmh-handoff/1.0';
 export const CONFIDENCE = ['〔已验证〕', '〔有依据的判断〕', '〔待验证假设〕'];
@@ -20,19 +21,15 @@ const ID_RE = /^(DEMO-)?OPP-\d{4}-\d{2}-\d{2}$/;
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,79}$/; // 和协议校验器一致
 const ISO_TZ_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 export const DROPPED_METRIC = '不设：本期主动放弃，重开条件见放弃原因';
-// 金额和具体优惠归价格试算（S03），机会里只写方向。这是按关键词的绊线，会漏，漏掉的由审核和下游兜底。
-const N = '[\\d一二两三四五六七八九十]+';
-// 带数字的优惠：除了「不许写什么」的字段，哪里都不能写
-const MONEY_RE = new RegExp([
-  '[¥￥£$€]\\s*\\d', '(RMB|CNY|GBP|USD)\\s*\\d', '\\d+(\\.\\d+)?\\s*万?元(?!旦|宵)', '\\d{2,}\\s*块', '\\d\\s*块钱',
-  '\\d+(\\.\\d+)?\\s*折(?!页|叠)', '[一二三四五六七八九]五?\\s*折(?!页|叠)',
-  `买\\s*${N}\\s*(个)?\\s*(节|课时|次|堂)?\\s*送`, `(赠送?|送)\\s*${N}\\s*(个)?\\s*(节|课时|次|堂)`,
-  '(立减|满减|直降|立省|减免|返现|优惠|让利|降价|折扣)\\s*\\d', `满\\s*\\d+\\s*减`, '\\d+(\\.\\d+)?\\s*[%％]\\s*(off|的?(优惠|折扣))',
-].join('|'), 'i');
-// 不带数字但已经是具体优惠形式：取舍和放弃原因里要能谈到它，其余字段不写
-const OFFER_RE = /半价|对折|免费送|赠课|立减|满减|到手价/;
-const SKIP_MONEY = /constraints|doNot|forbidden|notPushSku|counterEvidence|alternativeExplanations|gaps|note/i;
-const SKIP_OFFER = /dropReason|tradeoff|questions|^name$/i; // 问题里可以提现行活动（「现行赠课要不要动」），写数字仍拦
+// 金额和具体优惠归价格试算（S03），机会里只写方向。判法见 amount.mjs：只拦带数字的，机制名字可以提。
+// 「不许写什么」和替代解释要能引用原话，不扫；证据备注要扫，内部报价容易从那里带出去
+const SKIP_MONEY = /constraints|doNot|forbidden|notPushSku|alternativeExplanations|gaps/i;
+export function scanAmounts(v, path) {
+  if (SKIP_MONEY.test(path)) return [];
+  if (typeof v === 'string') { const m = findAmount(v); return m ? [`${path} 写了金额或具体优惠「${m.trim()}」：只写方向和机制名字，数字交价格模块`] : []; }
+  if (v && typeof v === 'object') return Object.entries(v).flatMap(([k, x]) => scanAmounts(x, Array.isArray(v) ? `${path}[${k}]` : `${path}.${k}`));
+  return [];
+}
 
 const filled = v => Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && String(typeof v === 'object' ? JSON.stringify(v) : v).trim() !== '' && (typeof v !== 'object' || Object.keys(v).length > 0);
 const text = v => typeof v === 'string' ? v : JSON.stringify(v ?? '');
@@ -76,13 +73,7 @@ export function checkOpportunity(o, { inputs, asOf }) {
   else if (asOf && o.reviewAt <= asOf.slice(0, 10)) e.push(`${id} 复查日 ${o.reviewAt} 不晚于本稿截至日 ${asOf.slice(0, 10)}`);
   if (!filled(o.evidenceRefs) && !filled(o.gaps)) e.push(`${id} 没有证据指针也没有缺口：没证据就写缺口`);
   for (const r of o.evidenceRefs || []) if (!filled(r?.ref) || !filled(r?.locator) || !filled(r?.at)) e.push(`${id} 证据指针每项要有 ref、locator、at`);
-  const walk = (v, path) => {
-    if (SKIP_MONEY.test(path)) return;
-    if (typeof v === 'string') { const m = v.match(MONEY_RE) || (SKIP_OFFER.test(path) ? null : v.match(OFFER_RE)); if (m) e.push(`${id} 的 ${path} 写了金额或具体优惠「${m[0]}」：机会里只写方向，金额和试算交价格模块`); }
-    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`));
-    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`);
-  };
-  for (const [k, v] of Object.entries(o)) walk(v, k);
+  for (const [k, v] of Object.entries(o)) e.push(...scanAmounts(v, k).map(x => `${id} 的 ${x}`));
   return e;
 }
 
@@ -114,6 +105,7 @@ export function buildHandoff(doc, { inputs, report, reportFile }) {
     if (GRADES.indexOf(r.reportLevel) > GRADES.indexOf(g.grade)) errors.push(`报告等级写成「${r.reportLevel}」，带上主推后只够「${g.grade}」：${g.why.join('；')}`);
   }
   for (const [k, label] of Object.entries(CHAPTER_ONE)) if (!filled(r.chapterOne?.[k])) errors.push(`report.chapterOne 缺「${label}」（${k}）`);
+  errors.push(...scanAmounts(r.chapterOne ?? {}, 'report.chapterOne'));
   if (!filled(r.objectId)) errors.push('report.objectId 没写');
   else if (!CODE_RE.test(String(r.objectId))) errors.push(`report.objectId「${r.objectId}」只能用字母、数字和 . _ : -，不能用标题`);
   else if ((inputs.sourceMode === 'demo') !== String(r.objectId).startsWith('DEMO-')) errors.push(inputs.sourceMode === 'demo' ? 'report.objectId 要以 DEMO- 开头：依赖里有演示数据' : 'report.objectId 不能以 DEMO- 开头：不是演示数据');

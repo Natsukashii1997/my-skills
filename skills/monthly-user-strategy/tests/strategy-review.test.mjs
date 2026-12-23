@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { checkSnapshot, renderSnapshot } from '../scripts/snapshot-check.mjs';
 import { buildInputs, loadCards, parseDay, renderCards } from '../scripts/inputs-check.mjs';
+import { baselineFile } from '../scripts/product-context.mjs';
 import { buildHandoff, checkOpportunity, DROPPED_METRIC } from '../scripts/handoff.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -92,7 +93,11 @@ test('I3 现取的活动基线：实时生成照用；历史回放不能代表�
   assert.equal(x.baseline.present, false);
   assert.match(x.items.find(i => i.slot === 'baseline').reason, /不能代表截点当时/);
   assert.match(x.gaps.find(g => /活动基线/.test(g.what)).minimalFix, /现在再取一次没有用/);
-  assert.match(readFileSync(join(ROOT, 'scripts/product-context.mjs'), 'utf8'), /fetchedAt: new Date/);
+  assert.equal(full({ baseline: f({ month: '2026-12', fetchedAt: '昨天' }) }).baseline.present, false);
+  const written = baselineFile({ month: '2026-12', targetMonth: '2026-12' }); // product-context.mjs 写的就是这个
+  assert.equal('asOf' in written, false);
+  assert.equal(full({ baseline: f(written), mode: 'live' }).baseline.present, true);
+  assert.equal(full({ baseline: f(written), cutoff: '2020-01-01T00:00:00+08:00' }).baseline.present, false);
 });
 
 test('I4 M2 M6 M7 输入：缺时间线报错；空供给不算有来源；同一份只计一次；协议对象缺截至时间报错', () => {
@@ -112,7 +117,7 @@ test('M1 产品卡：核心价值、用户评价、性价比不当价格栏；�
   const c = loadCards([card('2026-11-20', { 核心价值: '讲透错题', 用户评价摘要: '老师耐心', 性价比说明: '按需排课', 正价: 1, 活动价: 2, 单价: 3, 服务说明: '每节 £45' })]);
   assert.deepEqual(Object.keys(c.verified[0].fields).filter(k => /价/.test(k)).sort(), ['性价比说明', '核心价值', '用户评价摘要'].sort());
   assert.doesNotMatch(renderCards(c), /£45/);
-  assert.match(renderCards(c), /写了金额，没有带出/);
+  assert.match(renderCards(c), /写了金额或具体优惠，没有带出/);
 });
 
 test('同一客户既支持又相反只计一人，不误报超过去重客户数', () => {
@@ -142,15 +147,39 @@ test('B1 最小写法的放弃项也带齐协议九个必有字段', () => {
   assert.equal(opps[0].payload.metric, '补齐率');
 });
 
-test('I5 金额绊线：该拦的拦，元旦、转化率、页码不误拦；取舍里能谈降价、不能写数字', () => {
+test('I5 N1 N2 金额：带数字的价格、折扣、赠送量要拦；光提机制名字、日期、次数、人数不拦', () => {
   const hit = (k, v) => checkOpportunity(OPP({ [k]: v }), { inputs: full() }).some(e => /写了金额/.test(e));
-  for (const t of ['免费送 3 节课', '买 10 送 2', '每课时 £45', '到手价 500 块', '直降 300', '首单优惠 20%', 'RMB 3000 以内', '全线 8 折', '八五折', '赠 2 课时', '满 1000 减 100', '总价 4000 元']) assert.ok(hit('forPromotion', { direction: t }), `漏拦：${t}`);
-  for (const t of ['2027 元旦后返校', '2026元旦', '转化率降 10% 就停', '8 折页', '维持原价方向']) assert.ok(!hit('node', t), `误拦：${t}`);
+  for (const t of ['免费送 3 节课', '买 10 送 2', '每课时 £45', '到手价 500 块', '直降 300', '首单优惠 20%', 'RMB 3000 以内', '3000 RMB 以内', '4000 人民币封顶', '每课时 45 镑', 'AUD 60 一节', '三千元以内', '便宜 300', '减 300', '2999 起', '定价 2999', '一口价 3999', '降 20%', '价格降 10%', '100 刀', '送一小时', '全线 8 折', '八五折', '半价', '赠 2 课时', '满 1000 减 100', '总价 4000 元', '¥4000'])
+    assert.ok(hit('forPromotion', { direction: t }), `漏拦：${t}`);
+  for (const t of ['2027 元旦后返校', '2026元旦', '2027 元月初开学', '转化率降 10% 就停', '8 折页', '维持原价方向', '企微推送 3 次提醒', '发送 2 次课表确认', '现行优惠 12 月底到期后不续', '不做立减', '候选机制：赠课类优先于直接降价（数量交试算）', '对到手价敏感，但更卡匹配时效', '想先知道满减规则是否适用', '折扣 3 类人群', '周五折返', '分成 12 块内容', '不做半价', '加减 20 人', '2026 起', '减少 30 个无效动作', '优惠 3 天后到期'])
+    for (const k of ['node', 'barrier']) assert.ok(!hit(k, t), `误拦：${t}`);
+  assert.ok(!hit('forPromotion', { direction: '候选机制：赠课类优先', questions: ['现行新签赠课要不要动'] }));
   assert.ok(hit('tradeoff', '全线 8 折，立减 ¥500'));
-  assert.ok(!hit('forPromotion', { direction: '不动价', questions: ['现行新签赠课要不要动'] }));
-  assert.ok(hit('forPromotion', { direction: '不动价', questions: ['赠 2 课时行不行'] }));
-  assert.ok(hit('forPromotion', { direction: '做赠课' }));
-  assert.ok(!hit('tradeoff', '不做立减，卡价格的人会继续流失'));
+  // 证据备注会带出内部报价，要扫；禁区要能写「不许 8 折」，不扫
+  assert.ok(hit('supportEvidence', [{ ref: 'a', note: '报价 ¥4000 后流失' }]));
+  assert.ok(!hit('forPromotion', { direction: '维持原价', doNot: ['不许 8 折'] }));
+  const c1 = DOC(); c1.report.chapterOne = { ...c1.report.chapterOne, why: '全线 8 折，立减 ¥500' };
+  assert.match(errs(c1), /report\.chapterOne\.why 写了金额/);
+});
+
+test('N3 产品卡里的折扣和赠课数量不带出，「分成 12 块内容」照常带出', () => {
+  const v = loadCards([card('2026-11-20', { 服务说明: '续费 8 折，另送 2 课时', 交付: '分成 12 块内容' })]).verified[0].fields;
+  assert.match(v.服务说明, /没有带出/);
+  assert.equal(v.交付, '分成 12 块内容');
+});
+
+test('N4 小渠道波动、汇总没动：不说成抵消', () => {
+  const { yes, no } = verdicts({ period: '去年同学业窗口', channels: [ch('大', 1000, 800, 320), ch('小', 40, 31, 10)] }, { period: '本期', channels: [ch('大', 1000, 800, 320), ch('小', 40, 31, 12)] });
+  assert.doesNotMatch(yes + no, /抵消|不能说「转化没有变化」/);
+  assert.match(yes, /个别渠道有变化.*小 32\.26% → 38\.71%/);
+  assert.match(checkSnapshot(snap([null, { period: '本期', channels: [null] }])).errors.join(), /不是对象的项/);
+});
+
+test('周期编号跟上游走：没给就取上游的；对不上写进缺口', () => {
+  const up = load('snapshot-e12.json').cycleId;
+  assert.equal(full({ cycleId: undefined }).cycleId, up);
+  assert.ok(!full({ cycleId: undefined }).gaps.some(g => /周期编号/.test(g.what)));
+  assert.ok(full({ cycleId: 'other' }).gaps.some(g => /周期编号对不上/.test(g.what)));
 });
 
 test('I6 交接：编号月份、报告编号、样稿的主推未核对都要拦；异常形状给人话报错', () => {
@@ -194,7 +223,11 @@ test('命令行：缺时间线退出 2；参数没值退出 1；文件内容不�
   const d = run('inputs-check.mjs', [...BASE, '--out-dir', join(dir, 'o3'), '--voice']);
   assert.equal(d.status, 1); assert.match(d.stderr, /--voice 后面没有写值/);
   const e = run('inputs-check.mjs', [...BASE, '--out-dir', join(dir, 'o4'), '--facts', put('f.json', {}), '--voice', put('null.json', 'null'), '--cards', put('n2.json', 'null'), '--snapshot', put('n3.json', 'null')]);
+  assert.equal(e.status, 2);
+  assert.match(e.stderr, /不是对象或数组/);
   assert.doesNotMatch(e.stderr + e.stdout, /Cannot read|at file:/);
+  const h = run('report-check.mjs', [put('r2.md', '# x\n'), '--inputs', put('half.json', { grade: {}, cards: {}, voice: {} })]);
+  assert.equal(h.status, 1); assert.doesNotMatch(h.stderr, /at file:/);
   const g = run('report-check.mjs', [put('r.md', '# x\n'), '--inputs', put('empty.json', {})]);
   assert.equal(g.status, 1); assert.match(g.stderr, /不是 inputs-check\.mjs 产出/);
 });

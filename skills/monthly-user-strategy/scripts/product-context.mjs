@@ -76,6 +76,9 @@ export function parsePlaybookCard(text, file = '') {
 }
 
 // 活动基线：目标月有录入就用目标月，否则用不晚于目标月的最近一个月
+// 只写取数时间，不写 asOf：现在取的促销表不能冒充截点当时的
+export const baselineFile = ({ month, targetMonth }) => ({ month, targetMonth, source: 'workdesk /api/promos', fetchedAt: new Date().toISOString() });
+
 export function baseMonth(promos, month) {
   const months = [...new Set((promos || []).filter(p => p.line === LINE).map(p => p.month))].filter(m => m <= month).sort();
   return months.at(-1) ?? null;
@@ -170,6 +173,6 @@ if (isMain(import.meta.url)) {
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'products.json'), JSON.stringify({ month, baseMonth: bm, promos, plan: plan && { month: plan.month, line: plan.line, special: plan.special, savedAt: plan.savedAt }, skus, card, cardExtras, playbook, errors }, null, 2) + '\n');
   writeFileSync(join(outDir, 'products.md'), text);
-  writeFileSync(join(outDir, 'baseline.json'), JSON.stringify({ month: bm, targetMonth: month, source: 'workdesk /api/promos', fetchedAt: new Date().toISOString() }, null, 2) + '\n');
+  writeFileSync(join(outDir, 'baseline.json'), JSON.stringify(baselineFile({ month: bm, targetMonth: month }), null, 2) + '\n');
   process.stdout.write(`已写入 ${join(outDir, 'products.md')}${Object.keys(errors).length ? `（取不到：${Object.keys(errors).join('、')}）` : ''}\n`);
 }

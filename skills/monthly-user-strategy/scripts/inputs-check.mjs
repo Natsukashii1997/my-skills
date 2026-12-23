@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, existsSy
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { isMain } from './is-main.mjs';
+import { findAmount } from './amount.mjs';
 import { checkSnapshot, renderSnapshot } from './snapshot-check.mjs';
 
 export const GRADES = ['研究假设版', '条件性策略版', '可执行策略版'];
@@ -25,7 +26,6 @@ const cell = v => String(v ?? '').replace(/\n/g, ' ').replace(/\|/g, '／');
 // 只留「核对状态＝已核对」；「待定事项」和栏名带价格含义的栏不带出（价格不进产品卡，待定事项不许对外提）。
 // 「价」字单用会误伤「核心价值」「用户评价」「性价比」，排除这几种
 const DROP_FIELD = /待定事项|(?<![评性])价(?!值)|金额|费用|折扣|price|amount/i;
-const AMOUNT = /[¥￥£$€]\s*\d|\d+(\.\d+)?\s*万?元(?!旦|宵)|\d{2,}\s*块/;
 
 // 核对日期：认 YYYY-MM-DD、YYYY/M/D、YYYY.M.D、YYYY年M月D日，以及飞书导出的秒或毫秒时间戳。认不出返回 null
 export function parseDay(v) {
@@ -49,7 +49,7 @@ export function loadCards(raw, { notAfter = null } = {}) {
     if (isVerified && notAfter && notAfter(r['核对日期'])) { verifiedLate.push(name); unverified.push(name); continue; }
     if (isVerified) {
       const fields = Object.fromEntries(Object.entries(r).filter(([k, v]) => !DROP_FIELD.test(k) && k !== '核对状态' && v !== null && v !== undefined && String(v).trim() !== '')
-        .map(([k, v]) => [k, AMOUNT.test(typeof v === 'string' ? v : JSON.stringify(v)) ? '（这一栏里写了金额，没有带出；要用请回产品卡核对）' : v]));
+        .map(([k, v]) => [k, findAmount(typeof v === 'string' ? v : JSON.stringify(v)) ? '（这一栏里写了金额或具体优惠，没有带出；要用请回产品卡核对）' : v]));
       verified.push({ name, verifiedAt: parseDay(r['核对日期']) ?? (r['核对日期'] ? String(r['核对日期']) : null), fields });
     } else unverified.push(name);
   }
@@ -86,6 +86,8 @@ function readJson(file) {
   if (!data || typeof data !== 'object') throw new Error(`${file} 里不是对象或数组`);
   return { data, sha: sha(text) };
 }
+// 键的顺序不同不算内容不同
+const canonical = v => Array.isArray(v) ? `[${v.map(canonical).join()}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().map(k => `${k}:${canonical(v[k])}`).join()}}` : JSON.stringify(v);
 const objectsOf = d => (Array.isArray(d) ? d : Array.isArray(d?.objects) ? d.objects : [d]).filter(o => o && typeof o === 'object');
 const ISO_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -117,11 +119,11 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
   const consider = (slot, o, file, fileSha) => {
     // 协议对象必须有带时区的截至时间：没有就判断不了是不是事后才有的，不用
     if (!ISO_TZ.test(String(o.asOf ?? ''))) { errors.push(`${o.objectId ?? file} 的截至时间 asOf ${o.asOf ? `「${o.asOf}」不是带时区的 ISO 时间` : '没写'}：判断不了是否晚于截点`); return false; }
-    const key = `${o.kind}:${o.objectId}@${o.revision}`, body = JSON.stringify(o);
+    const key = `${o.kind}:${o.objectId}@${o.revision}`, body = canonical(o);
     if (o.objectId && seen.has(key)) { if (seen.get(key) !== body) errors.push(`${key} 出现两份而且内容不同：先确认用哪一份`); return false; } // 同一份给了两次，只计一次
     seen.set(key, body);
     const late = o.asOf && new Date(o.asOf).getTime() > cut;
-    const it = { slot, kind: o.kind ?? null, objectId: o.objectId ?? null, revision: o.revision ?? null, asOf: o.asOf ?? null, sourceMode: o.sourceMode ?? null, visibility: o.visibility ?? 'work', file, sha256: fileSha, used: !late, reason: late ? '截至时间晚于决策截点，未使用' : '' };
+    const it = { slot, kind: o.kind ?? null, objectId: o.objectId ?? null, revision: o.revision ?? null, asOf: o.asOf ?? null, sourceMode: o.sourceMode ?? null, visibility: o.visibility ?? 'work', cycleId: o.cycleId ?? null, file, sha256: fileSha, used: !late, reason: late ? '截至时间晚于决策截点，未使用' : '' };
     items.push(it);
     return !late;
   };
@@ -208,7 +210,7 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
   // 5 活动基线
   const baseInTime = baseline ? considerFile('baseline', baseline.data, baseline.file, baseline.sha) : false;
   // 现取的活动基线只有取数时间（fetchedAt）。实时生成照用；历史回放时它是现在的促销表，不能代表截点当时，不用
-  const fetchedLate = baseInTime && !baseline.data.asOf && mode !== 'live' && Boolean(baseline.data.fetchedAt) && new Date(baseline.data.fetchedAt).getTime() > cut;
+  const fetchedLate = baseInTime && !baseline.data.asOf && mode !== 'live' && baseline.data.fetchedAt !== undefined && !(new Date(baseline.data.fetchedAt).getTime() <= cut); // 认不出的取数时间也证明不了，不用
   if (fetchedLate) Object.assign(items.at(-1), { used: false, reason: '截点之后现取的促销表，不能代表截点当时，未使用' });
   const b = baseInTime && !fetchedLate ? baseline.data : null;
   const baselineOut = { present: Boolean(b), month: b?.month ?? b?.baseMonth ?? null, isTargetMonth: Boolean(b) && (b.month ?? b.baseMonth) === month };
@@ -224,7 +226,11 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
   const sourceMode = used.some(i => i.sourceMode === 'demo') ? 'demo' : mode;
   const visibility = used.reduce((a, i) => (VIS_RANK[i.visibility] ?? 0) > VIS_RANK[a] ? i.visibility : a, 'work');
   const dependsOn = used.filter(i => i.kind && i.objectId && Number.isInteger(i.revision)).map(i => ({ kind: i.kind, objectId: i.objectId, revision: i.revision }));
-  const out = { generatedBy: 'inputs-check.mjs 2.2.0', month, cycleId: cycleId ?? null, cutoff, sourceMode, visibility, items, dependsOn, timeline, voice: voiceOut, snapshot: snapOut, cards: cardsOut, supply: supplyOut, baseline: baselineOut, prior: priors, gaps, errors };
+  // 周期编号跟上游走：没给就取原声和快照的；对不上就写进缺口，不替来源改
+  const cycles = [...new Set(used.filter(i => ['voice', 'snapshot'].includes(i.slot) && i.cycleId).map(i => i.cycleId))];
+  const cycle = cycleId ?? (cycles.length === 1 ? cycles[0] : null);
+  if (cycles.length > 1 || (cycleId && cycles.length && !cycles.includes(cycleId))) gaps.push({ what: `周期编号对不上：上游是 ${cycles.join('、')}${cycleId ? `，--cycle 给的是 ${cycleId}` : ''}`, affects: '下游按周期编号归集时会找不到上游', canProceed: true, minimalFix: '和来源确认本期用哪个周期编号，再用 --cycle 指定' });
+  const out = { generatedBy: 'inputs-check.mjs 2.2.0', month, cycleId: cycle, cutoff, sourceMode, visibility, items, dependsOn, timeline, voice: voiceOut, snapshot: snapOut, cards: cardsOut, supply: supplyOut, baseline: baselineOut, prior: priors, gaps, errors };
   out.grade = allowedGradeFromInputs(out);
   return { inputs: out, snapCalc, cards: c };
 }
