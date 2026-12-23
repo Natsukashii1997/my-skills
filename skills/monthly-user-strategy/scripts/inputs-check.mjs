@@ -96,7 +96,6 @@ export function allowedGradeFromInputs(inputs, { mainSkus = null } = {}) {
   const hold = [], cond = [];
   if (!inputs.voice.used) hold.push('截点内没有任何企微语料分析的原声观察');
   if (!inputs.cards.verified.length) hold.push(inputs.cards.present ? `产品卡 ${inputs.cards.total} 条全是待核对` : '没有产品卡');
-  if (hold.length) return { grade: GRADES[0], why: hold };
   if (inputs.voice.observationOnly) cond.push('原声都没有分母，只能作观察，不能判趋势');
   if (!inputs.snapshot.present) cond.push('没有经营快照，差距和结构变化不知道');
   else if (!inputs.snapshot.comparable) cond.push('经营快照没有一期和本期可比');
@@ -108,8 +107,13 @@ export function allowedGradeFromInputs(inputs, { mainSkus = null } = {}) {
     if (!mainSkus.length) cond.push('第五章没有主推 SKU');
     const bad = mainSkus.filter(s => !inputs.cards.verified.includes(s));
     if (bad.length) cond.push(`主推 SKU 的产品卡没核对：${bad.join('、')}`);
+    // 供给文件里提都没提主推，等于不知道能不能交付；按产品名对，范围写「全部产品」的算都有，别的范围（如「英国商科」）不算
+    const noSupply = inputs.supply.present ? mainSkus.filter(s => !inputs.supply.items.some(i => i?.sku === s || String(i?.scope ?? '').trim() === '全部产品')) : [];
+    if (noSupply.length) cond.push(`供给约束里没有主推 SKU 的记录：${noSupply.join('、')}`);
   }
-  return cond.length ? { grade: GRADES[1], why: cond } : { grade: GRADES[2], why: [] };
+  // why 是落到这一级的原因；next 是补齐 why 之后还会卡住的，一次说全，免得补一样冒一样
+  if (hold.length) return { grade: GRADES[0], why: hold, next: cond };
+  return cond.length ? { grade: GRADES[1], why: cond, next: [] } : { grade: GRADES[2], why: [], next: [] };
 }
 
 export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts, voice = [], snapshot, cards, supply, baseline, prior = [], opts = {} }) {
@@ -162,7 +166,7 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
     const p = o.payload || {};
     const people = l => new Set((l || []).map(e => e?.personId).filter(Boolean));
     const sup = people(p.supportEvidence), con = people(p.counterEvidence), both = new Set([...sup, ...con]).size; // 同一人两边都有只计一人
-    const f = { objectId: o.objectId, revision: o.revision, audience: p.audience ?? null, statement: p.statement ?? null, uniqueCustomers: p.uniqueCustomers ?? null, denominator: p.denominator ?? null, direction: p.direction ?? 'unknown', supportPersons: sup.size, counterPersons: con.size, toVerify: p.toVerify ?? [] };
+    const f = { objectId: o.objectId, revision: o.revision, audience: p.audience ?? null, statement: p.statement ?? null, uniqueCustomers: p.uniqueCustomers ?? null, denominator: p.denominator ?? null, direction: p.direction ?? 'unknown', supportPersons: sup.size, counterPersons: con.size, excluded: (p.excluded ?? []).map(x => x?.reason ?? x?.ref).filter(Boolean), toVerify: p.toVerify ?? [] };
     // 有分母才能说占比；方向未知只是不能说趋势，不影响等级
     f.observationOnly = f.denominator === null;
     if (typeof f.uniqueCustomers === 'number' && both > f.uniqueCustomers) errors.push(`${o.objectId} 支持与反例去重后的人数（${both}）超过去重客户数 ${f.uniqueCustomers}`);
@@ -199,6 +203,8 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
   else if (c?.verifiedLate.length) gaps.push({ what: `产品卡核对日期晚于决策截点（或与截点同日、证明不了先后）：${c.verifiedLate.join('、')}`, affects: '这几个产品在截点那一刻还是待核对，不能主推，卖点不能用', canProceed: true, minimalFix: '按截点当时的核对状态回放；要用就把截点改到核对之后' });
   if (cards && !cardsInTime) { /* 上面已记缺口 */ } else if (!c) gaps.push({ what: '没有产品卡', affects: '第五章卖点一律写「需确认产品能力」；报告最高研究假设版', canProceed: true, minimalFix: '导出飞书「产品SKU标准档案」传给 --cards' });
   else if (!c.verified.length) gaps.push({ what: `产品卡 ${c.total} 条全是待核对`, affects: '第五章卖点一律写「需确认产品能力」；报告最高研究假设版', canProceed: true, minimalFix: '常浩逐张核对，把核对状态改为已核对' });
+  const hollow = (c?.verified ?? []).filter(v => Object.values(v.fields).some(x => /占位|待补|待填|TBD/i.test(typeof x === 'string' ? x : JSON.stringify(x)))).map(v => v.name);
+  if (hollow.length) gaps.push({ what: `产品卡标了已核对，但栏里还写着占位或待补：${hollow.join('、')}`, affects: '真实报告里这些栏不能当事实，卖点写「需确认产品能力」；演示数据里照用，但报告头要写演示', canProceed: true, minimalFix: '常浩把占位栏填实后重新核对' });
   const supInTime = supply ? considerFile('supply', supply.data, supply.file, supply.sha) : false;
   const supUsable = supInTime && Boolean(supply.data.source) && Array.isArray(supply.data.items) && supply.data.items.length > 0;
   const sup = supUsable ? supply.data : null;
@@ -238,13 +244,14 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
 export function renderInputs(x) {
   const L = [`# 输入清单 · ${x.month}`, '', `周期：${x.cycleId ?? '—'}｜决策截点：${x.cutoff}｜数据性质：${x.sourceMode === 'demo' ? '**演示（含合成数据）**' : x.sourceMode}｜可见范围：${x.visibility}`, '',
     `**报告最高等级：${x.grade.grade}**${x.grade.why.length ? `（${x.grade.why.join('；')}）` : ''}。写完报告后 report-check.mjs 会带着主推 SKU 再判一次。`, ''];
+  if (x.grade.next?.length) L.push(`补齐上面的只能升到${GRADES[1]}；要到${GRADES[2]}还得补：${x.grade.next.join('；')}。`, '');
   if (x.errors.length) L.push('## 输入本身的错误（先修）', '', ...x.errors.map(e => `- ${e}`), '');
   L.push('## 用了哪些、没用哪些', '', '| 类别 | 对象 | 截至 | 性质 | 用了吗 | 文件指纹 |', '|---|---|---|---|---|---|');
   const SLOT = { timeline: '时间线', voice: '原声', snapshot: '经营快照', cards: '产品卡', supply: '供给约束', baseline: '活动基线', prior: '上期假设' };
   for (const i of x.items) L.push(`| ${SLOT[i.slot]} | ${i.objectId ? `${i.objectId}@${i.revision}` : cell(i.file.split('/').pop())} | ${i.asOf ?? '—'} | ${i.sourceMode ?? '—'} | ${i.used ? '用了' : `**没用**：${i.reason}`} | ${i.sha256} |`);
   L.push('', '## 原声（企微语料分析）', '');
   if (!x.voice.count) L.push('- 没有。');
-  for (const f of x.voice.findings) L.push(`- ${f.objectId}@${f.revision}：${cell(f.statement)}（人群：${cell(f.audience)}）。去重客户 ${f.uniqueCustomers ?? '未知'} 人，支持 ${f.supportPersons} 人，反例 ${f.counterPersons} 人；分母 ${f.denominator ?? '无'}，方向 ${f.direction}${f.observationOnly ? '。**只作观察，不写占比和趋势**' : f.direction === 'unknown' ? '。可以写占比，**不写趋势**' : ''}`);
+  for (const f of x.voice.findings) L.push(`- ${f.objectId}@${f.revision}：${cell(f.statement)}（人群：${cell(f.audience)}）。去重客户 ${f.uniqueCustomers ?? '未知'} 人，${f.excluded?.length ? `已排除：${cell(f.excluded.join('；'))}，` : ''}支持证据 ${f.supportPersons} 条，反例 ${f.counterPersons} 条${f.uniqueCustomers > f.supportPersons + f.counterPersons ? '（条数少于客户数：一条可能是一份问卷或汇总，不能当人数，人数看原声正文）' : ''}；分母 ${f.denominator ?? '无'}，方向 ${f.direction}${f.observationOnly ? '。**只作观察，不写占比和趋势**' : f.direction === 'unknown' ? '。可以写占比，**不写趋势**' : ''}`);
   L.push('', '## 经营快照', '', x.snapshot.present ? `- ${x.snapshot.objectId ?? ''}：详见 snapshot.md。${x.snapshot.comparisons.map(c => `「${c.base}」${({ comparable: '可比', 'reference-only': '只作参考', 'not-comparable': '不可比' })[c.level]}`).join('；')}` : '- 没有。');
   L.push('', '## 产品卡与供给', '', x.cards.present ? `- 产品卡 ${x.cards.total} 条：已核对 ${x.cards.verified.length} 条（${x.cards.verified.join('、') || '无'}），待核对 ${x.cards.unverified.length} 条。详见 product-cards.md。` : '- 没有产品卡。',
     x.supply.present ? `- 供给约束来源：${x.supply.source ?? '没写'}；未知项：${x.supply.unknown.join('、') || '无'}` : '- 没有供给约束。');

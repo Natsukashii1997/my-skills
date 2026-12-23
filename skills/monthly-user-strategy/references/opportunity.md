@@ -42,7 +42,7 @@
 | `priorityReason`、`tradeoff` | 是 | 为什么排这个位置；做它挤掉什么、不做损失什么 |
 | `constraints` | 候选必填 | 不许承诺什么、供给限制、价格状态 |
 | `ownerRole` | 是 | 牵头部门。**不编人名**，写「负责人待指定」|
-| `metric`、`metricDetail` | 候选必填；放弃项不用写，脚本补「不设：本期主动放弃」| `metricDetail`：`indicators`（看什么）、`comparison`（对照谁、基线多少）、`readAt`（读数日）|
+| `metric`、`metricDetail` | 候选必填；放弃项不用写，脚本补「不设：本期主动放弃」| `metricDetail`：`indicators`（看什么）、`comparison`（对照谁、基线多少）、`readAt`（读数日，不早于最后一批人的成熟日；成熟天数不知道就写「查清成熟天数后定」）。试做按 `design.md` 第 5 节六件事写 |
 | `reviewAt` | 是 | 复查日 `YYYY-MM-DD`，晚于本稿截至日 |
 | `falsifiers` | 候选必填 | 什么结果会推翻这条机会，以及推翻后下一步 |
 | `confidence` | 是 | 〔已验证〕〔有依据的判断〕〔待验证假设〕 |

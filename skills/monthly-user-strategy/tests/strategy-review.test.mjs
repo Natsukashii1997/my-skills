@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { checkSnapshot, renderSnapshot } from '../scripts/snapshot-check.mjs';
-import { buildInputs, loadCards, parseDay, renderCards } from '../scripts/inputs-check.mjs';
+import { buildInputs, renderInputs, allowedGradeFromInputs, loadCards, parseDay, renderCards } from '../scripts/inputs-check.mjs';
 import { baselineFile } from '../scripts/product-context.mjs';
 import { buildHandoff, checkOpportunity, DROPPED_METRIC } from '../scripts/handoff.mjs';
 
@@ -61,6 +61,41 @@ test('原声时间窗晚于截至日：标出来请来源说明，不当采集�
   assert.equal(win({ from: '2026-12-01', to: '2027-01-10' }), true);
   assert.equal(win({ from: '2026-11-01', to: '2026-11-25' }), false);
   assert.equal(win(undefined), false);
+});
+
+test('渠道主次：低转化渠道翻倍是大头，不把占比被挤小的渠道说成主因；加总仍等于总变化', () => {
+  // 独立手算：只变咨询池 (48+48)/(160+80)−45% = −5.00；只变主动转介 (24+36)/(80+60)−45% = −2.14
+  const { c, yes } = verdicts({ period: '去年同学业窗口', channels: [ch('咨询池', 100, 80, 24), ch('主动转介', 100, 80, 48)] }, { period: '本期', channels: [ch('咨询池', 200, 160, 48), ch('主动转介', 75, 60, 36)] });
+  const d = c.decomposition;
+  assert.deepEqual(d.solo.map(x => [x.channel, Number((x.effect * 100).toFixed(2))]), [['咨询池', -5], ['主动转介', -2.14]]);
+  assert.ok(d.rows.every(x => x.mix < 0), '两个渠道的结构贡献都该是拖累，不能一正一负');
+  assert.ok(Math.abs(d.mix + d.within + d.residual - d.total) < 1e-5);
+  assert.match(yes, /咨询池（已成熟 80 → 160 人）-5\.00 个百分点；主动转介（已成熟 80 → 60 人）-2\.14/);
+  // 渠道新增：基期没有的渠道也算得出影响
+  const n = verdicts({ period: '去年同学业窗口', channels: [ch('甲', 100, 80, 40)] }, { period: '本期', channels: [ch('甲', 100, 80, 40), ch('新', 100, 80, 8)] }).c.decomposition;
+  assert.equal(Number((n.solo[0].effect * 100).toFixed(2)), -20);
+  assert.ok(Math.abs(n.residual + 0.2) < 1e-6);
+});
+
+test('等级原因一次说全；排除的销售发言和占位的产品卡要露出来', () => {
+  const x = full({ cards: undefined, snapshot: undefined });
+  assert.equal(x.grade.grade, '研究假设版');
+  assert.deepEqual(x.grade.why, ['没有产品卡']);
+  assert.ok(x.grade.next.some(n => /没有经营快照/.test(n)));
+  assert.match(renderInputs(x), /要到可执行策略版还得补：.*没有经营快照/);
+  assert.match(renderInputs(full({ voice: [f(load('voice-observation.json'))] })), /已排除：销售发言/);
+  assert.ok(full({ cards: f([card('2026-11-20', { 服务说明: '（占位）一对一' })]) }).gaps.some(g => /占位或待补：甲/.test(g.what)));
+  assert.ok(!full({ cards: f([card('2026-11-20', { 服务说明: '一对一' })]) }).gaps.some(g => /占位或待补/.test(g.what)));
+});
+
+test('供给里没提到主推就降级；问卷条目不显示成人数', () => {
+  const e13 = full({ voice: [f(load('voice-e13.json'))], cards: f(load('cards-e13.json')), supply: f(load('supply-e13.json')) });
+  assert.match(allowedGradeFromInputs(e13, { mainSkus: ['灵活学Lite'] }).why.join(), /供给约束里没有主推 SKU 的记录：灵活学Lite/);
+  assert.ok(!/没有主推 SKU 的记录/.test(allowedGradeFromInputs(e13, { mainSkus: ['安心学Max'] }).why.join()));
+  assert.ok(!/没有主推 SKU 的记录/.test(allowedGradeFromInputs(full({}), { mainSkus: ['灵活学Lite'] }).why.join()), '范围写「全部产品」的算都有记录');
+  const md = renderInputs(e13);
+  assert.match(md, /DEMO-OBS-E13-2.*支持证据 1 条，反例 1 条（条数少于客户数/);
+  assert.doesNotMatch(md, /DEMO-OBS-E13-1.*条数少于客户数/);
 });
 
 // ---------- 输入核对 ----------
