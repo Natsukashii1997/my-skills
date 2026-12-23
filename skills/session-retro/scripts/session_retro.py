@@ -3,7 +3,8 @@
 
 - 只用 Python 标准库，不联网、不调用任何外部服务或模型。
 - 只读会话文件，不修改、不复制原始记录；输出只含截断后的片段，并统一脱敏。
-- 三个子命令：scan（抽信号）、context（看某条出处的上下文）、match（拿提案草稿对照现有规则）。
+- 五个子命令：scan（抽信号）、context（看某条出处的上下文）、match（拿提案草稿对照现有规则）、check（查提案的写法）、
+  decide（用户定完之后，把每条的结论写回提案）。
 兼容 macOS 自带的 Python 3.9。
 """
 
@@ -1915,6 +1916,16 @@ def loose_counts(text, quoted_name, count, taken):
 
 D_FIELDS = ("重复信号", "常浩在替 AI 做什么", "建议做法", "落点", "怎么量")
 D_HEADING = re.compile(r"(?m)^#{2,4}\s*(D\d+)\b")
+SESSION_CITE = re.compile(r"\.jsonl(?:\.\w+)?:\d+")  # 会话出处「文件:行号」；应用日志、规则文件的行号不算
+
+
+def d_items(text):
+    """D 类各条：[(编号, 标题在第几行, 标题下面的正文)]。"""
+    found = []
+    for m in D_HEADING.finditer(text):
+        end = re.compile(r"(?m)^#{1,4}\s").search(text, m.end())
+        found.append((m.group(1), text.count("\n", 0, m.start()) + 1, text[m.end():end.start() if end else len(text)]))
+    return found
 
 
 def check_total(signal, shorts):
@@ -1989,11 +2000,7 @@ def check_d_items(text, shorts=()):
     """D 类每条要有五项；重复信号要列 S / L 编号，有 S 组的，等于按钮、等于推荐都要写出次数（为 0 也写）；
     合组的合计要能由列出的各组相加核对。"""
     problems = []
-    heads = list(D_HEADING.finditer(text))
-    for m in heads:
-        end = re.compile(r"(?m)^#{1,4}\s").search(text, m.end())
-        body = text[m.end():end.start() if end else len(text)]
-        line = text.count("\n", 0, m.start()) + 1
+    for id_, line, body in d_items(text):
         fields = {}
         # 只认没有缩进的顶层字段；缩进子项里的「- 落点：」是说明，不算主字段
         found = list(re.finditer(r"(?m)^[-*][ \t]*\**(%s)\**[ \t]*[：:]" % "|".join(re.escape(x) for x in D_FIELDS), body))
@@ -2002,24 +2009,130 @@ def check_d_items(text, shorts=()):
             fields.setdefault(f.group(1), body[f.end():found[i + 1].start() if i + 1 < len(found) else len(body)])
         missing = [x for x in D_FIELDS if x not in fields]
         if missing:
-            problems.append({"id": m.group(1), "line": line, "problem": "缺「%s」" % "」「".join(missing),
+            problems.append({"id": id_, "line": line, "problem": "缺「%s」" % "」「".join(missing),
                              "expected": "五项都写：" + "、".join(D_FIELDS)})
         signal = fields.get("重复信号")
         if signal is None:
             continue
         if not ANY_ID.search(signal):
-            problems.append({"id": m.group(1), "line": line, "problem": "重复信号没列 S / L 编号",
+            problems.append({"id": id_, "line": line, "problem": "重复信号没列 S / L 编号",
                              "expected": "列出涉及的每个 S / L 编号"})
         elif S_ID.search(signal):
             # 等于按钮、等于推荐后面（或前面）要有数字，为 0 也写
             lack = [x for x in ("等于按钮", "等于推荐")
                     if not re.search(r"%s\s*[:：]?\s*\d+|\d+\s*次?\s*%s" % (x, x), signal)]
             if lack:
-                problems.append({"id": m.group(1), "line": line, "problem": "重复信号没写「%s」几次" % "」「".join(lack),
+                problems.append({"id": id_, "line": line, "problem": "重复信号没写「%s」几次" % "」「".join(lack),
                                  "expected": "重复信号里写等于按钮几次、等于推荐几次，为 0 也写"})
             for problem, expected in check_total(signal, shorts):
-                problems.append({"id": m.group(1), "line": line, "problem": problem, "expected": expected})
+                problems.append({"id": id_, "line": line, "problem": problem, "expected": expected})
     return problems
+
+
+def check_d_sources(text):
+    """D 类每条也要有会话出处，用户才能顺着找回原话。"""
+    return [{"id": id_, "line": line, "problem": "没写会话出处",
+             "expected": "加一行「- 依据：」，从 signals.md 第四节这几个编号下面照抄出处，文件:行号（时间）"}
+            for id_, line, body in d_items(text) if not SESSION_CITE.search(body)]
+
+
+# 提案的标题和结论怎么写。每周的「待决提案」卡（digital-twin hermes/scripts/proposal_digest.py）按同样的写法认：三级标题、
+# 编号后面空一格的才是一条提案，标题下面有「- 结论：采纳 / 否决」的才算定了。改这里的写法，那边要一起改。
+ITEM_HEAD = re.compile(r"^### ([A-Z]\d+) .")
+# 像提案标题的写法：别的级别、编号后面没空格、一行粗体当标题。S、L、U、R、F 是信号自己的编号，不是提案
+ITEM_LIKE = re.compile(r"^(?:#{2,6}\s*\**|\*\*)((?![SLURF])[A-Z]\d+)(?![A-Za-z0-9])")
+NOT_ITEMS = ("已覆盖", "筛掉")  # 这两节里的不是提案
+VERDICT_LINE = "- 结论："
+VERDICTS = (("adopt", "采纳"), ("reject", "否决"), ("defer", "延期"))
+
+
+def item_headings(text, pattern):
+    """逐行找提案标题，返回 [(行下标, 编号)]。"""
+    found, skip = [], False
+    for index, line in enumerate(text.split("\n")):
+        if line.startswith("## "):
+            skip = any(word in line for word in NOT_ITEMS)
+        match = pattern.match(line)
+        if match and not skip:
+            found.append((index, match.group(1)))
+    return found
+
+
+def verdict_lines(lines, head):
+    """标题下面、下一个标题之前，以「- 结论：」开头的各行下标。"""
+    found = []
+    for index in range(head + 1, len(lines)):
+        if lines[index].startswith("#"):
+            break
+        if lines[index].startswith(VERDICT_LINE):
+            found.append(index)
+    return found
+
+
+def check_headings(text):
+    """像提案标题、但写法认不出的：结论写不回去，「待决提案」卡也列不出这一条。已有正经标题的编号，别处再提到不算。"""
+    good = {id_ for _, id_ in item_headings(text, ITEM_HEAD)}
+    return [{"id": id_, "line": index + 1, "problem": "标题写法认不出，结论写不回去，「待决提案」卡也列不出这一条",
+             "expected": "### %s 标题（三级标题，编号后面空一格；不是提案就别用编号开头）" % id_}
+            for index, id_ in item_headings(text, ITEM_LIKE) if id_ not in good]
+
+
+def cmd_decide(args):
+    """用户定完之后，把每条的结论写到它的标题下面第一行。先全部核对，有一处不对就一条都不写。"""
+    def refuse(why):
+        sys.stderr.write("%s。一条都没写\n" % why)
+        return 2
+
+    path, picks = Path(args.proposal).expanduser(), {}
+    for key, word in VERDICTS:
+        for id_ in re.split(r"[\s,，、]+", " ".join(getattr(args, key) or []).upper()):
+            if id_ and picks.setdefault(id_, word) != word:
+                return refuse("%s 既写了%s又写了%s" % (id_, picks[id_], word))
+    if not picks:
+        return refuse("没给编号：--adopt、--reject、--defer 至少写一个")
+    said = clip(redact(args.said)).replace("「", "『").replace("」", "』")
+    if not said:
+        return refuse("--said 要写用户的原话")
+    try:
+        day = (date.fromisoformat(args.day) if args.day else date.today()).isoformat()
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        return refuse("日期或文件不对：%s" % error)
+    heads = item_headings(text, ITEM_HEAD)
+    ids = [id_ for _, id_ in heads]
+    wrong = [id_ for id_ in picks if ids.count(id_) != 1]
+    if wrong:
+        return refuse("提案里没有 %s，或同一编号出现了几次。认得出的编号：%s；标题要写成「### A1 标题」"
+                      % ("、".join(wrong), "、".join(ids) or "无"))
+    lines, replaced, state = text.split("\n"), [], []
+    for index, id_ in reversed(heads):  # 从后往前写，前面的行号不变
+        old = verdict_lines(lines, index)
+        if id_ not in picks:
+            now = lines[old[-1]][len(VERDICT_LINE):] if old else ""  # 和卡片一样：几行都有时看最后一行
+            state.append((id_, next((word for _, word in VERDICTS if now.startswith(word)), "")))
+            continue
+        state.append((id_, picks[id_]))
+        if len(old) > 1 or (old and not lines[old[0]].startswith(tuple(VERDICT_LINE + word for _, word in VERDICTS))):
+            return refuse("%s 下面第 %s 行以「- 结论：」开头，但不是单独一行采纳、否决或延期，分不清是旧结论还是正文。"
+                          "先看清楚改掉，再跑" % (id_, "、".join(str(number + 1) for number in old)))
+        line = "%s%s（%s，常浩在会话里回「%s」）" % (VERDICT_LINE, picks[id_], day, said)
+        if not old:
+            lines.insert(index + 1, line)
+        elif lines[old[0]] != line:
+            replaced.append("%s 原来是：%s，已换掉" % (id_, lines[old[0]][len(VERDICT_LINE):]))
+            lines[old[0]] = line
+    try:
+        write_private(path, "\n".join(lines))
+    except OSError as error:
+        return refuse("写不进 %s：%s" % (path, error))
+    done = ["%s %s" % (word, "、".join(id_ for id_ in ids if picks.get(id_) == word)) for _, word in VERDICTS if word in picks.values()]
+    out = ["已写回 %d 条：%s" % (len(picks), "；".join(done))] + replaced[::-1]
+    for label, ids in (("还没有结论的 %d 条：%s", [id_ for id_, word in state[::-1] if not word]),
+                       ("延期的 %d 条，还算没定：%s", [id_ for id_, word in state[::-1] if word == "延期"])):
+        if ids:
+            out.append(label % (len(ids), "、".join(ids)))
+    sys.stdout.write("\n".join(out) + "\n")
+    return 0
 
 
 def cmd_check(args):
@@ -2033,6 +2146,8 @@ def cmd_check(args):
         return 2
     seen, problems = check_proposal(text, shorts)
     problems += check_d_items(text, shorts)
+    if proposal.name == "提案.md":  # 卡片只读这个文件；对话回复里的标题随便写，也不用带出处
+        problems += check_headings(text) + check_d_sources(text)
     lines = ["提到的 S 组：%s" % ("、".join(seen) or "无")]
     for item in problems:
         lines.append("- 第 %d 行 %s：%s。应写成：%s" % (item["line"], item["id"], item["problem"], item["expected"]))
@@ -2087,10 +2202,18 @@ def build_parser():
     add_rule_args(match)
     match.set_defaults(func=cmd_match)
 
-    check = sub.add_parser("check", help="查提案或对话回复草稿：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有、合组合计能不能由列出的各组相加得到")
+    check = sub.add_parser("check", help="查提案或对话回复草稿：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有、合组合计能不能由列出的各组相加得到；提案.md 的标题「待决提案」卡认不认得出，D 类有没有写会话出处（只查有没有，不核对是哪一条）")
     check.add_argument("proposal", help="提案.md 路径")
     check.add_argument("--signals", help="signals.json 路径，默认和提案同目录")
     check.set_defaults(func=cmd_check)
+
+    decide = sub.add_parser("decide", help="用户定完之后，把每条的结论（采纳、否决、延期）写到提案.md 里它的标题下面")
+    decide.add_argument("proposal", help="提案.md 路径")
+    for key, word in VERDICTS:
+        decide.add_argument("--" + key, action="append", metavar="编号", help="%s的编号，几条用逗号隔开，例如 A1,B2" % word)
+    decide.add_argument("--said", required=True, help="用户的原话（照抄；会脱敏，太长的截断）")
+    decide.add_argument("--day", help="用户回话那天 YYYY-MM-DD，默认今天")
+    decide.set_defaults(func=cmd_decide)
     return parser
 
 
