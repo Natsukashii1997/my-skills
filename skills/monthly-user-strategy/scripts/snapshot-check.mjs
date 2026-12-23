@@ -12,7 +12,7 @@
 // 产出：snapshot-calc.json、snapshot.md。退出码：0 可用；2 快照本身有错（数字自相矛盾）；1 参数或文件错误。
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMain } from './is-main.mjs';
 
 export const PERIOD_TYPES = {
   'last-full-month': '上月完整',
@@ -51,11 +51,12 @@ export function periodStats(p, { minMaturity = 0.7, minN = 30 } = {}) {
     if (isNum(c.mature) && isNum(c.inquiries) && c.mature > c.inquiries) errors.push(`「${p.period}」「${name}」已成熟 ${c.mature} 大于咨询 ${c.inquiries}`);
     const usable = !missing.includes('mature') && !missing.includes('converted') && c.mature > 0;
     const rate = usable ? c.converted / c.mature : null;
-    if (missing.length) flags.push({ code: 'MISSING', channel: name, text: `「${name}」缺 ${missing.join('、')}（缺数，不是零）：这一渠道不进转化率` });
-    else if (c.mature === 0) flags.push({ code: 'ZERO_DENOMINATOR', channel: name, text: `「${name}」已成熟为 0：没有可算的转化率` });
-    else if (c.mature < minN) flags.push({ code: 'SMALL_N', channel: name, text: `「${name}」已成熟只有 ${c.mature} 人（低于 ${minN}）：转化率波动大，只作参考` });
+    if (missing.length) flags.push({ code: usable ? 'MISSING_INQUIRIES' : 'MISSING', channel: name, text: `「${name}」缺 ${missing.join('、')}（缺数，不是零）：${usable ? '转化率照算，但成熟比例算不出' : '这一渠道不进转化率'}` });
+    if (c.mature === 0) flags.push({ code: 'ZERO_DENOMINATOR', channel: name, text: `「${name}」已成熟为 0：没有可算的转化率` });
+    else if (usable && c.mature < minN) flags.push({ code: 'SMALL_N', channel: name, text: `「${name}」已成熟只有 ${c.mature} 人（低于 ${minN}）：转化率波动大，只作参考` });
     return { channel: name, inquiries: c.inquiries ?? null, mature: c.mature ?? null, converted: c.converted ?? null, rate: round(rate), usable };
   });
+  if (!channels.length) errors.push(`「${p.period}」没有任何渠道数据`);
   const ok = channels.filter(c => c.usable);
   const sum = k => ok.reduce((a, c) => a + c[k], 0);
   const mature = sum('mature'), converted = sum('converted');
@@ -63,6 +64,7 @@ export function periodStats(p, { minMaturity = 0.7, minN = 30 } = {}) {
   const inqOk = ok.every(c => isNum(c.inquiries)) ? sum('inquiries') : null;
   const maturity = inqOk ? mature / inqOk : null;
   if (maturity !== null && maturity < minMaturity) flags.push({ code: 'IMMATURE', text: `已成熟只占咨询的 ${pct(maturity)}（低于 ${pct(minMaturity)}）：这一期的转化率只代表已成熟的人，不判趋势` });
+  if (ok.length && maturity === null) flags.push({ code: 'MATURITY_UNKNOWN', text: '有渠道缺咨询数：成熟比例算不出，不知道这一期成熟没有' });
   const type = p.type || inferType(p.period);
   if (!type) errors.push(`「${p.period}」没写口径 type，标签里也认不出（${Object.keys(PERIOD_TYPES).join(' / ')}）`);
   else if (!PERIOD_TYPES[type]) errors.push(`「${p.period}」的 type 不认识：${type}`);
@@ -97,11 +99,14 @@ export function decompose(base, cur) {
 export function comparability(base, cur) {
   const blocking = [], caution = [];
   if (base.metricVersion && cur.metricVersion && base.metricVersion !== cur.metricVersion) blocking.push(`口径版本不同（${base.metricVersion} / ${cur.metricVersion}）：先做同口径重算，否则不可比`);
+  else if (Boolean(base.metricVersion) !== Boolean(cur.metricVersion)) caution.push('只有一期写了口径版本：是不是同一口径核实不了');
+  if (base.type === 'same-stage-last-year' && base.stage && cur.stage && base.stage !== cur.stage) blocking.push(`标签写「同一学业阶段」，两期写的阶段却不同（「${base.stage}」 / 「${cur.stage}」）：先核对阶段`);
   if (base.type === 'same-month-last-year') {
     if (base.stage && cur.stage && base.stage !== cur.stage) blocking.push(`校历错位：去年同月处在「${base.stage}」，本期处在「${cur.stage}」，同月同比不能直接比，改用去年同一学业阶段`);
     else if (!base.stage || !cur.stage) caution.push('没写两期各自的学业阶段：同月同比可能校历错位，只作参考');
   }
   if (base.type === 'last-full-month' && cur.type === 'current-to-date') caution.push('整月和截至同日的时间长度不同：只能比转化率，不能比人数');
+  if ([base, cur].some(p => p.flags.some(f => f.code === 'MATURITY_UNKNOWN'))) caution.push('有一期成熟比例算不出：转化率只作参考');
   if (base.immature || cur.immature) caution.push('有一期未成熟：转化率只作参考');
   if (base.maturity !== null && cur.maturity !== null && Math.abs(base.maturity - cur.maturity) > 0.1) caution.push(`两期成熟比例差 ${pp(cur.maturity - base.maturity)}：分母成熟度不一致，转化率只作参考`);
   const small = [...base.flags, ...cur.flags].filter(f => f.code === 'SMALL_N').map(f => f.channel);
@@ -118,6 +123,7 @@ export function checkSnapshot(input, opts = {}) {
   const payload = input?.payload ?? input ?? {};
   const meta = input?.payload ? { objectId: input.objectId, revision: input.revision, asOf: input.asOf, sourceMode: input.sourceMode } : {};
   const errors = [];
+  if (typeof payload !== 'object') return { meta, metricDefinition: null, fulfillment: null, periods: [], comparisons: [], errors: ['快照不是对象'], ok: false };
   if (!Array.isArray(payload.periods) || !payload.periods.length) errors.push('没有 periods');
   if (!payload.metricDefinition) errors.push('没有 metricDefinition（指标口径说明）');
   const periods = (payload.periods || []).map(p => periodStats(p, opts));
@@ -132,12 +138,26 @@ export function checkSnapshot(input, opts = {}) {
     if (comp.level === 'not-comparable') verdicts.push({ allow: false, text: `「${base.period}」和本期不可比，不能据此下任何变化结论：${comp.blocking.join('；')}` });
     else if (d) {
       const hedge = comp.level === 'reference-only' ? '（只作参考）' : '';
-      if (Math.abs(d.total) < TOL) verdicts.push({ allow: true, text: `汇总成熟转化率基本没变（${pp(d.total)}）${hedge}` });
-      else if (Math.abs(d.within) < TOL && Math.abs(d.mix) >= TOL) verdicts.push(
-        { allow: true, text: `汇总成熟转化率 ${pp(d.total)}，全部来自渠道结构变化（${pp(d.mix)}），各渠道内部转化率基本没变（${pp(d.within)}）${hedge}` },
+      // 渠道内变化的合计会互相抵消，「渠道内没变」必须逐个渠道看
+      const moved = d.rows.filter(x => Math.abs(x.rateCur - x.rateBase) >= TOL);
+      const list = moved.map(x => `${x.channel} ${pct(x.rateBase)} → ${pct(x.rateCur)}`).join('；');
+      const small = v => Math.abs(v) < TOL;
+      const mainly = d.onlyBase.length || d.onlyCur.length ? '主要' : '全部';
+      if (small(d.total) && small(d.mix) && small(d.within) && !moved.length) verdicts.push({ allow: true, text: `汇总成熟转化率基本没变（${pp(d.total)}）${hedge}` });
+      else if (small(d.total)) verdicts.push(
+        { allow: true, text: `汇总成熟转化率合计基本没变（${pp(d.total)}），但这是抵消出来的：结构变化 ${pp(d.mix)}，渠道内变化 ${pp(d.within)}${moved.length ? `；渠道内转化率变了的有：${list}` : ''}${hedge}` },
+        { allow: false, text: '不能说「转化没有变化」：合计不动，下面的结构或渠道在动' });
+      else if (!moved.length && !small(d.mix)) verdicts.push(
+        { allow: true, text: `汇总成熟转化率 ${pp(d.total)}，${mainly}来自渠道结构变化（${pp(d.mix)}），各渠道内部转化率基本没变（${pp(d.within)}）${hedge}` },
         { allow: false, text: '不能把汇总转化率的变化说成「用户更难成交了」或「转化变差了」：同一渠道里的转化率没有变' });
-      else if (Math.abs(d.mix) < TOL) verdicts.push({ allow: true, text: `汇总成熟转化率 ${pp(d.total)}，主要来自渠道内部转化率变化（${pp(d.within)}），结构影响很小（${pp(d.mix)}）${hedge}` });
-      else verdicts.push({ allow: true, text: `汇总成熟转化率 ${pp(d.total)}：结构变化 ${pp(d.mix)}，渠道内变化 ${pp(d.within)}${hedge}` });
+      else {
+        verdicts.push({ allow: true, text: small(d.mix)
+          ? `汇总成熟转化率 ${pp(d.total)}，主要来自渠道内部转化率变化（${pp(d.within)}），结构影响很小（${pp(d.mix)}）${hedge}`
+          : `汇总成熟转化率 ${pp(d.total)}：结构变化 ${pp(d.mix)}，渠道内变化 ${pp(d.within)}${hedge}` });
+        if (moved.length) verdicts.push({ allow: true, text: `渠道内转化率变了的有：${list}${hedge}` });
+        if (small(d.within) && moved.length) verdicts.push({ allow: false, text: '不能说「各渠道转化率没变」：渠道内合计接近零是几个渠道互相抵消的结果' });
+      }
+      if (moved.some(x => x.rateCur > x.rateBase) && moved.some(x => x.rateCur < x.rateBase)) verdicts.push({ allow: false, text: '各渠道方向不一致，不能用一句「转化变好了」或「转化变差了」概括，要分渠道说' });
       if (d.onlyBase.length || d.onlyCur.length) verdicts.push({ allow: false, text: `渠道有增减（只在基期：${d.onlyBase.join('、') || '无'}；只在本期：${d.onlyCur.join('、') || '无'}），这部分影响 ${pp(d.residual)} 没法归到结构或渠道内` });
       if (base.type === 'last-full-month' && cur.type === 'current-to-date') verdicts.push({ allow: false, text: '不能拿整月人数和截至同日的人数比多少' });
     } else verdicts.push({ allow: false, text: `「${base.period}」和本期没有共同的、算得出转化率的渠道，分解不了` });
@@ -179,7 +199,7 @@ export function renderSnapshot(r) {
   return L.join('\n');
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const flag = k => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : null; };
   const outDir = flag('--out-dir'), minMaturity = Number(flag('--min-maturity') ?? 0.7), minN = Number(flag('--min-n') ?? 30);

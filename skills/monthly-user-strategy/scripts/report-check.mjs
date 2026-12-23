@@ -16,7 +16,7 @@
 //
 // 退出码：0 通过（可能带提示）；2 有拦截项；1 读不了输入。
 import { readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isMain } from './is-main.mjs';
 import { allowedGradeFromInputs } from './inputs-check.mjs';
 
 export const CHAPTERS = [
@@ -204,7 +204,7 @@ export function checkReport(text, { month, synthesis, design, digest, products, 
   const head = text.split('\n').slice(0, 8).filter(l => l.startsWith('>')).join('\n');
   const grade = (head.match(/报告等级[：:]\s*(研究假设版|条件性策略版|可执行策略版)/) || [])[1] || null;
   if (!grade) errors.push(`报告头（标题下的「>」引用行）要写「报告等级：${GRADES.join(' / ')}」`);
-  if (inputs?.sourceMode === 'demo' && !/演示|合成/.test(head)) errors.push('输入里有演示数据，报告头（标题下的「>」引用行）必须写明「演示」或「合成」，不能当成真实或历史回放');
+  if (inputs?.sourceMode === 'demo' && !/演示|合成/.test(head.replace(/(非|不是|没有|不含|无)\s*(演示|合成)/g, ''))) errors.push('输入里有演示数据，报告头（标题下的「>」引用行）必须写明「演示」或「合成」，不能当成真实或历史回放');
   if (inputs?.cutoff && !/截点/.test(head)) warnings.push('报告头没写决策截点：历史回放要写清只用了截点之前的材料');
 
   const sections = splitSections(text);
@@ -365,7 +365,7 @@ export function checkReport(text, { month, synthesis, design, digest, products, 
     for (const o of opps) {
       const id = o.opportunityId || '（没写编号）';
       if (!body.includes(id)) errors.push(`机会 ${id} 没有出现在报告正文：报告和机会清单要用同一个编号`);
-      else if (o.disposition === 'candidate' && !ch4body.includes(id)) errors.push(`候选机会 ${id} 没有写进第四章 4.2 的机会主题`);
+      else if (o.disposition === 'candidate' && !ch4body.includes(id)) errors.push(`候选机会 ${id} 没有写进第四章（机会主题在 4.2）`);
       if (o.disposition === 'candidate') {
         const off = (o.pushSku || []).filter(x => !mainSkus.includes(x));
         if (off.length) errors.push(`机会 ${id} 的主推 ${off.join('、')} 在第五章角色表里不是「主推」：两边要一致`);
@@ -401,7 +401,7 @@ export function checkReport(text, { month, synthesis, design, digest, products, 
   return { errors, warnings, stats: { total, shares, hedgesPerThousand: Number(density.toFixed(1)), confidenceLabels: labels, repeatShare: Number(rep.share.toFixed(3)), grade, mainSkus } };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const flag = name => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
   const out = flag('--out'), month = flag('--month');
@@ -413,6 +413,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const text = read(file);
   const inputs = Object.fromEntries(Object.entries(paths).filter(([, f]) => f).map(([k, f]) => [k, read(f)]));
   for (const [k, f] of Object.entries(jsonPaths)) if (f) { try { inputs[k] = JSON.parse(read(f)); } catch (e) { process.stderr.write(`${f} 不是合法 JSON：${e.message}\n`); process.exit(1); } }
+  if (inputs.inputs !== undefined && !(inputs.inputs?.grade && inputs.inputs.cards && inputs.inputs.voice)) { process.stderr.write(`${jsonPaths.inputs} 不是 inputs-check.mjs 产出的 inputs.json\n`); process.exit(1); }
   const r = checkReport(text, { month, ...inputs });
   const lines = [
     r.errors.length ? `拦截 ${r.errors.length} 条：` : '机械检查通过。',

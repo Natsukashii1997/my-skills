@@ -9,26 +9,42 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { isMain } from './is-main.mjs';
+import { GRADES, allowedGradeFromInputs } from './inputs-check.mjs';
 
 export const SCHEMA = 'nmh-handoff/1.0';
 export const CONFIDENCE = ['〔已验证〕', '〔有依据的判断〕', '〔待验证假设〕'];
-export const GRADES = ['研究假设版', '条件性策略版', '可执行策略版'];
+export { GRADES };
 export const CHAPTER_ONE = { target: '本期争取谁', keyChange: '最重要的变化', why: '为什么', giveUp: '主动放弃什么', resources: '需要调哪些资源', falsifiers: '什么事实会改变判断' };
 const ID_RE = /^(DEMO-)?OPP-\d{4}-\d{2}-\d{2}$/;
-// 金额和具体优惠归价格试算（S03），机会里只写方向。「不许写什么」的字段不扫。
-const MONEY_RE = /[¥￥$]\s*\d|\d+(\.\d+)?\s*元|\d(\.\d)?\s*折|[一二三四五六七八九]\s*折|半价|赠送?\s*[\d一二两三四五六七八九十]+\s*(个)?\s*课时|立减|满减|返现\s*\d/;
-const SKIP_MONEY = /constraints|doNot|forbidden|notPushSku|counterEvidence|alternativeExplanations|dropReason|tradeoff|gaps|note/i;
+const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,79}$/; // 和协议校验器一致
+const ISO_TZ_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+export const DROPPED_METRIC = '不设：本期主动放弃，重开条件见放弃原因';
+// 金额和具体优惠归价格试算（S03），机会里只写方向。这是按关键词的绊线，会漏，漏掉的由审核和下游兜底。
+const N = '[\\d一二两三四五六七八九十]+';
+// 带数字的优惠：除了「不许写什么」的字段，哪里都不能写
+const MONEY_RE = new RegExp([
+  '[¥￥£$€]\\s*\\d', '(RMB|CNY|GBP|USD)\\s*\\d', '\\d+(\\.\\d+)?\\s*万?元(?!旦|宵)', '\\d{2,}\\s*块', '\\d\\s*块钱',
+  '\\d+(\\.\\d+)?\\s*折(?!页|叠)', '[一二三四五六七八九]五?\\s*折(?!页|叠)',
+  `买\\s*${N}\\s*(个)?\\s*(节|课时|次|堂)?\\s*送`, `(赠送?|送)\\s*${N}\\s*(个)?\\s*(节|课时|次|堂)`,
+  '(立减|满减|直降|立省|减免|返现|优惠|让利|降价|折扣)\\s*\\d', `满\\s*\\d+\\s*减`, '\\d+(\\.\\d+)?\\s*[%％]\\s*(off|的?(优惠|折扣))',
+].join('|'), 'i');
+// 不带数字但已经是具体优惠形式：取舍和放弃原因里要能谈到它，其余字段不写
+const OFFER_RE = /半价|对折|免费送|赠课|立减|满减|到手价/;
+const SKIP_MONEY = /constraints|doNot|forbidden|notPushSku|counterEvidence|alternativeExplanations|gaps|note/i;
+const SKIP_OFFER = /dropReason|tradeoff|^name$/i;
 
 const filled = v => Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && String(typeof v === 'object' ? JSON.stringify(v) : v).trim() !== '' && (typeof v !== 'object' || Object.keys(v).length > 0);
 const text = v => typeof v === 'string' ? v : JSON.stringify(v ?? '');
 
 export function checkOpportunity(o, { inputs, asOf }) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return ['机会清单里有一项不是对象'];
   const e = [], id = o.opportunityId || '（没写编号）';
   const need = (k, label) => { if (!filled(o[k])) e.push(`${id} 缺「${label}」（${k}）`); };
   if (!ID_RE.test(o.opportunityId || '')) e.push(`${id} 编号格式不对：要 OPP-<月份>-<两位序号>，演示数据前加 DEMO-`);
   else if (inputs.sourceMode === 'demo' && !o.opportunityId.startsWith('DEMO-')) e.push(`${id} 依赖里有演示数据，编号要以 DEMO- 开头`);
   else if (inputs.sourceMode !== 'demo' && o.opportunityId.startsWith('DEMO-')) e.push(`${id} 不是演示数据，编号不能以 DEMO- 开头`);
+  if (ID_RE.test(o.opportunityId || '') && inputs.month && !o.opportunityId.replace(/^DEMO-/, '').startsWith(`OPP-${inputs.month}-`)) e.push(`${id} 编号里的月份不是本期（${inputs.month}）`);
   if (!['candidate', 'dropped'].includes(o.disposition)) e.push(`${id} 的 disposition 只能是 candidate（候选）或 dropped（主动放弃）`);
   for (const k of ['decision', 'adopted', 'decisionRef', 'selected']) if (k in o) e.push(`${id} 不能自己写「${k}」：采纳只在牛马之家页面，本技能只交候选`);
   need('name', '名称'); need('audience', '目标用户'); need('node', '学业节点'); need('observedChange', '可观察的变化'); need('keyNeed', '关键需求');
@@ -38,7 +54,7 @@ export function checkOpportunity(o, { inputs, asOf }) {
   if (o.confidence && !CONFIDENCE.includes(o.confidence)) e.push(`${id} 可信程度只能是 ${CONFIDENCE.join(' / ')}`);
   if (!filled(o.supportEvidence)) e.push(`${id} 没有支持证据`);
   if (!filled(o.counterEvidence)) e.push(`${id} 没有反例：找过没找到也要写「找过哪里、没找到」，不能留空`);
-  const alts = o.alternativeExplanations || [];
+  const alts = Array.isArray(o.alternativeExplanations) ? o.alternativeExplanations : [];
   if (alts.length < 2) e.push(`${id} 可替代解释不足 2 个`);
   for (const [i, a] of alts.entries()) if (!filled(a?.explanation) || !filled(a?.wouldSee) || !filled(a?.status)) e.push(`${id} 第 ${i + 1} 个可替代解释要写全：explanation（是什么）、wouldSee（如果是它应该看到什么）、status（现在的证据怎么说）`);
   if (!Array.isArray(o.pushSku)) e.push(`${id} pushSku 要是数组`);
@@ -62,7 +78,7 @@ export function checkOpportunity(o, { inputs, asOf }) {
   for (const r of o.evidenceRefs || []) if (!filled(r?.ref) || !filled(r?.locator) || !filled(r?.at)) e.push(`${id} 证据指针每项要有 ref、locator、at`);
   const walk = (v, path) => {
     if (SKIP_MONEY.test(path)) return;
-    if (typeof v === 'string') { const m = v.match(MONEY_RE); if (m) e.push(`${id} 的 ${path} 写了金额或具体优惠「${m[0]}」：机会里只写方向，金额和试算交价格模块`); }
+    if (typeof v === 'string') { const m = v.match(MONEY_RE) || (SKIP_OFFER.test(path) ? null : v.match(OFFER_RE)); if (m) e.push(`${id} 的 ${path} 写了金额或具体优惠「${m[0]}」：机会里只写方向，金额和试算交价格模块`); }
     else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`));
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`);
   };
@@ -71,22 +87,36 @@ export function checkOpportunity(o, { inputs, asOf }) {
 }
 
 export function buildHandoff(doc, { inputs, report, reportFile }) {
-  const errors = [], opps = doc.opportunities || [];
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { ok: false, errors: ['机会清单要是一个对象：{ runId, asOf, report, opportunities }'] };
+  if (!inputs?.grade?.grade || !inputs.cards || !inputs.voice) return { ok: false, errors: ['--inputs 不是 inputs-check.mjs 产出的 inputs.json'] };
+  const errors = [], all = Array.isArray(doc.opportunities) ? doc.opportunities : [], opps = all.filter(o => o && typeof o === 'object');
+  if (all.length !== opps.length) errors.push('机会清单里有一项不是对象');
   for (const k of ['runId', 'asOf']) if (!filled(doc[k])) errors.push(`缺 ${k}`);
-  if (doc.asOf && !/(Z|[+-]\d{2}:\d{2})$/.test(doc.asOf)) errors.push('asOf 要是带时区的 ISO 时间');
+  const asOf = typeof doc.asOf === 'string' && ISO_TZ_RE.test(doc.asOf) ? doc.asOf : null;
+  if (filled(doc.asOf) && !asOf) errors.push('asOf 要是带时区的 ISO 时间');
+  if (filled(doc.runId) && !CODE_RE.test(String(doc.runId))) errors.push('runId 只能用字母、数字和 . _ : -');
+  for (const g of inputs.gaps || []) if (g.canProceed === false) errors.push(`输入清单写明做不下去：${g.what}`);
   if (inputs.errors?.length) errors.push(`输入清单里还有 ${inputs.errors.length} 条错误没修，先修输入`);
   if (!opps.length) errors.push('没有机会');
   if (!opps.some(o => o.disposition === 'dropped')) errors.push('至少写一条主动放弃的机会（disposition: "dropped"），说清放弃它损失什么');
   if (!opps.some(o => o.disposition === 'candidate') && !filled(doc.noCandidateReason)) errors.push('没有候选机会：要写 noCandidateReason 说明为什么本期一条都不建议做');
   const ids = opps.map(o => o.opportunityId);
   for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) errors.push(`机会编号重复：${id}`);
-  for (const o of opps) errors.push(...checkOpportunity(o, { inputs, asOf: doc.asOf }));
+  for (const o of opps) errors.push(...checkOpportunity(o, { inputs, asOf }));
 
   const r = doc.report || {};
   if (!GRADES.includes(r.reportLevel)) errors.push(`report.reportLevel 只能是 ${GRADES.join(' / ')}`);
   else if (GRADES.indexOf(r.reportLevel) > GRADES.indexOf(inputs.grade.grade)) errors.push(`报告等级写成「${r.reportLevel}」，输入只够「${inputs.grade.grade}」：${inputs.grade.why.join('；')}`);
+  else {
+    // 带着候选机会的主推再判一次：样稿不带报告，report-check.mjs 管不到
+    const mains = [...new Set(opps.filter(o => o.disposition === 'candidate').flatMap(o => Array.isArray(o.pushSku) ? o.pushSku : []))];
+    const g = allowedGradeFromInputs(inputs, { mainSkus: mains });
+    if (GRADES.indexOf(r.reportLevel) > GRADES.indexOf(g.grade)) errors.push(`报告等级写成「${r.reportLevel}」，带上主推后只够「${g.grade}」：${g.why.join('；')}`);
+  }
   for (const [k, label] of Object.entries(CHAPTER_ONE)) if (!filled(r.chapterOne?.[k])) errors.push(`report.chapterOne 缺「${label}」（${k}）`);
   if (!filled(r.objectId)) errors.push('report.objectId 没写');
+  else if (!CODE_RE.test(String(r.objectId))) errors.push(`report.objectId「${r.objectId}」只能用字母、数字和 . _ : -，不能用标题`);
+  else if ((inputs.sourceMode === 'demo') !== String(r.objectId).startsWith('DEMO-')) errors.push(inputs.sourceMode === 'demo' ? 'report.objectId 要以 DEMO- 开头：依赖里有演示数据' : 'report.objectId 不能以 DEMO- 开头：不是演示数据');
   let chapters = [], reportSha = null;
   if (report !== undefined && report !== null) {
     reportSha = createHash('sha256').update(report).digest('hex');
@@ -120,13 +150,13 @@ export function buildHandoff(doc, { inputs, report, reportFile }) {
       ...shell, kind: 'strategy_opportunity', objectId: opportunityId, revision: revision ?? 1,
       dependsOn: dependsOn ?? upstream, evidenceRefs: evidenceRefs || [], gaps: gaps || [],
       status: { maturity: 'draft', decision: 'none' }, reviewAt: o.reviewAt, owner: o.ownerRole,
-      payload: { opportunityId, month: inputs.month, reportObjectId: r.objectId, reportRevision: r.revision ?? 1, ...payload },
+      payload: { opportunityId, month: inputs.month, reportObjectId: r.objectId, reportRevision: r.revision ?? 1, ...payload, metric: filled(payload.metric) ? payload.metric : DROPPED_METRIC },
     });
   }
   return { ok: true, errors: [], handoff: { objects } };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const flag = k => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : null; };
   const inputsPath = flag('--inputs'), reportPath = flag('--report'), out = flag('--out'), file = args[0];

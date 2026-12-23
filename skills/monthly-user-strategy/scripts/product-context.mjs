@@ -15,7 +15,7 @@
 import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { isMain } from './is-main.mjs';
 import { SKUS } from './report-check.mjs';
 import { loadCards, renderCards } from './inputs-check.mjs';
 
@@ -142,7 +142,7 @@ async function get(base, path) {
   return res.json();
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const flag = name => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
   const month = flag('--month'), outDir = flag('--out-dir'), cardPath = flag('--card'), cardsPath = flag('--cards'), playbookDir = flag('--playbook');
@@ -170,6 +170,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'products.json'), JSON.stringify({ month, baseMonth: bm, promos, plan: plan && { month: plan.month, line: plan.line, special: plan.special, savedAt: plan.savedAt }, skus, card, cardExtras, playbook, errors }, null, 2) + '\n');
   writeFileSync(join(outDir, 'products.md'), text);
-  writeFileSync(join(outDir, 'baseline.json'), JSON.stringify({ month: bm, targetMonth: month, source: 'workdesk /api/promos', asOf: new Date().toISOString() }, null, 2) + '\n');
+  writeFileSync(join(outDir, 'baseline.json'), JSON.stringify({ month: bm, targetMonth: month, source: 'workdesk /api/promos', fetchedAt: new Date().toISOString() }, null, 2) + '\n');
   process.stdout.write(`已写入 ${join(outDir, 'products.md')}${Object.keys(errors).length ? `（取不到：${Object.keys(errors).join('、')}）` : ''}\n`);
 }

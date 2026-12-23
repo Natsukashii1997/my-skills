@@ -73,7 +73,7 @@
 3. `node scripts/assemble.mjs facts.json draft.json --out-dir <工作目录>`。
    - 脚本每次先删掉目录里旧的 `document.json`、`submit-args.json`；全部通过才写新的 `document.json`，失败只写 `assemble-errors.txt`。**默认不写 `submit-args.json`**（试写期默认不提交，目录里不留能直接提交的参数）；要提交时按 `submit.md` 加 `--submit-args` 重跑，目录里有 `submit-args.json` 就一定是最近一次通过的那份。
    - 退出码 2：按「拦截」逐条改研判稿，重跑，直到通过。「提示」逐条看，能改就改。拦截项包括：每个情境缺四类需求 Claim 之一、缺该人群的 readiness（判断不了写 unknown）、购买判断没有行为证据却超过 inferred + weak、observed 痛点没引用用户观察、业务证据的适用范围（`countries`、`relation`）没填或对不上本处、弱证据主障碍没标「暂定研究重点」、自检缺某个有情境地区的 `regionCheck`。
-   - 提示「背景卡待补范围」：研判稿引用了没填范围的事实记录、业务观察。脚本已把它们写进 `research.notes`；相关判断照「范围不明」写（最高 `inferred + weak`），自检「购买障碍论证」判「待确认」，`fix` 写「待常浩在背景卡补适用范围」。
+   - 提示「背景卡待补范围」：研判稿引用了旧背景卡条目。2.2.0 起不引用，去掉引用、相关判断按没有行为证据写，重跑；不请常浩去补卡。
    - 退出码 1：输入读不了或不是合法 JSON（原因写在 `assemble-errors.txt`），修好文件后重跑；旧的 document.json、submit-args.json 同样已删除。
    - 通过后得到 `document.json` 和 `idempotencyKey`（由月份、输入指纹和内容哈希决定：内容不变，键就不变）；带 `--submit-args` 时另有 `submit-args.json`。
 4. 组装通过即完成第 1 轮。要提交结构化版本时（默认不提交），按 `submit.md`：提交前重取底稿比 `inputFingerprint`，变了按其中「底稿变了」处理。

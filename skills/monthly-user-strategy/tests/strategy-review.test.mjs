@@ -1,0 +1,198 @@
+// 2.2.0 独立审查（2026-12-23）指出的问题，每条一组回归。全部用合成数据。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, existsSync, rmSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { checkSnapshot } from '../scripts/snapshot-check.mjs';
+import { buildInputs, loadCards, parseDay, renderCards } from '../scripts/inputs-check.mjs';
+import { buildHandoff, checkOpportunity, DROPPED_METRIC } from '../scripts/handoff.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const V22 = join(ROOT, 'evals/fixtures/v22');
+const ch = (channel, inquiries, mature, converted) => ({ channel, inquiries, mature, converted });
+const snap = periods => ({ kind: 'business_snapshot', objectId: 'DEMO-S', revision: 1, asOf: '2026-11-25T18:00:00+08:00', sourceMode: 'demo', payload: { metricDefinition: '转正÷已成熟', periods } });
+const verdicts = (base, cur) => { const r = checkSnapshot(snap([base, cur])); return { r, c: r.comparisons[0], yes: r.comparisons[0].verdicts.filter(v => v.allow).map(v => v.text).join('\n'), no: r.comparisons[0].verdicts.filter(v => !v.allow).map(v => v.text).join('\n') }; };
+
+test('B2 渠道一升一降抵消：不许说各渠道没变，要点名哪个渠道变了', () => {
+  // 咨询池 30%→40%，转介 60%→33.3%，渠道内合计恰好为零
+  const { c, yes, no } = verdicts({ period: '去年同学业窗口', channels: [ch('咨询池', 100, 80, 24), ch('主动转介', 100, 80, 48)] }, { period: '本期', channels: [ch('咨询池', 200, 160, 64), ch('主动转介', 75, 60, 20)] });
+  assert.ok(Math.abs(c.decomposition.within) < 0.005);
+  assert.doesNotMatch(yes, /各渠道内部转化率基本没变/);
+  assert.match(yes, /主动转介 60\.00% → 33\.33%/);
+  assert.match(no, /不能说「各渠道转化率没变」/);
+  assert.match(no, /各渠道方向不一致/);
+  assert.doesNotMatch(no, /同一渠道里的转化率没有变/);
+});
+
+test('B2 结构和渠道内互相抵消：合计没变也要写明是抵消出来的', () => {
+  const { yes, no } = verdicts({ period: '去年同学业窗口', channels: [ch('咨询池', 100, 80, 24), ch('主动转介', 100, 80, 48)] }, { period: '本期', channels: [ch('咨询池', 50, 40, 8), ch('主动转介', 150, 120, 64)] });
+  assert.match(yes, /这是抵消出来的/);
+  assert.match(yes, /咨询池 30\.00% → 20\.00%/);
+  assert.match(no, /不能说「转化没有变化」/);
+});
+
+test('I7 M3 M4 快照：同一学业阶段标签和阶段矛盾不可比；缺咨询数、单边口径版本只作参考；空渠道报错', () => {
+  const A = [ch('咨询池', 100, 80, 24)];
+  assert.equal(verdicts({ period: '去年同一学业阶段', stage: '考后', channels: A }, { period: '本期', stage: '考前', channels: A }).c.level, 'not-comparable');
+  assert.equal(verdicts({ period: '去年同一学业阶段', metricVersion: 'v1', channels: A }, { period: '本期', channels: A }).c.level, 'reference-only');
+  const miss = verdicts({ period: '去年同一学业阶段', channels: A }, { period: '本期', channels: [ch('咨询池', null, 10, 3)] });
+  assert.equal(miss.c.level, 'reference-only');
+  const flags = miss.r.periods[1].flags.map(f => f.code);
+  for (const k of ['MISSING_INQUIRIES', 'SMALL_N', 'MATURITY_UNKNOWN']) assert.ok(flags.includes(k), k);
+  assert.match(miss.r.periods[1].flags[0].text, /转化率照算/);
+  assert.match(checkSnapshot(snap([{ period: '本期', channels: [] }])).errors.join(), /没有任何渠道数据/);
+});
+
+// ---------- 输入核对 ----------
+const f = (data, name = 'x.json') => ({ file: `/tmp/${name}`, sha: 'abc', data });
+const load = n => JSON.parse(readFileSync(join(V22, n), 'utf8'));
+const full = (over = {}) => buildInputs({ month: '2026-12', cycleId: 'c', cutoff: '2026-11-26T00:00:00+08:00', facts: f({ inputFingerprint: 'fp', generatedAt: '2026-11-25T18:00:00+08:00' }),
+  voice: [f(load('voice-e12.json'))], snapshot: f(load('snapshot-e12.json')), cards: f(load('cards-all-verified.json')), supply: f(load('supply-known.json')), baseline: f(load('baseline-2026-12.json')), ...over }).inputs;
+const card = (d, extra = {}) => ({ 标准简称: '甲', 核对状态: '已核对', ...(d === undefined ? {} : { 核对日期: d }), ...extra });
+
+test('I2 核对日期：斜杠、时间戳都认；没写或认不出的，历史回放要靠导出时间证明', () => {
+  assert.equal(parseDay('2026/12/3'), '2026-12-03');
+  assert.equal(parseDay('2026年12月3日'), '2026-12-03');
+  assert.equal(parseDay(Date.parse('2026-12-03T00:00:00+08:00')), '2026-12-03');
+  assert.equal(parseDay('上周'), null);
+  const v = (d, over = {}, top = {}) => full({ cards: f({ ...top, records: [card(d)] }), ...over }).cards.verified.length;
+  assert.equal(v('2026/12/30'), 0);
+  assert.equal(v(Date.parse('2026-12-30T00:00:00+08:00')), 0);
+  assert.equal(v('2026/11/20'), 1);
+  for (const d of [undefined, '上周']) {
+    assert.equal(v(d), 0);
+    assert.equal(v(d, { mode: 'live' }), 1);
+    assert.equal(v(d, {}, { asOf: '2026-11-24T10:00:00+08:00' }), 1);
+  }
+});
+
+test('I3 现取的活动基线：实时生成照用；历史回放不能代表截点当时，不用，也不让人再取一次', () => {
+  const now = f({ month: '2026-12', fetchedAt: '2026-12-23T11:00:00.000Z' });
+  assert.equal(full({ baseline: now, mode: 'live' }).baseline.isTargetMonth, true);
+  const x = full({ baseline: now });
+  assert.equal(x.baseline.present, false);
+  assert.match(x.items.find(i => i.slot === 'baseline').reason, /不能代表截点当时/);
+  assert.match(x.gaps.find(g => /活动基线/.test(g.what)).minimalFix, /现在再取一次没有用/);
+  assert.match(readFileSync(join(ROOT, 'scripts/product-context.mjs'), 'utf8'), /fetchedAt: new Date/);
+});
+
+test('I4 M2 M6 M7 输入：缺时间线报错；空供给不算有来源；同一份只计一次；协议对象缺截至时间报错', () => {
+  assert.match(full({ facts: undefined }).errors.join(), /没有时间线底稿/);
+  for (const s of [{}, { source: '教务', items: [] }, { items: [{ sku: '甲', slots: 3 }] }]) assert.equal(full({ supply: f(s) }).supply.present, false);
+  const one = full(), two = full({ voice: [f(load('voice-e12.json')), f(load('voice-e12.json'))] });
+  assert.equal(two.voice.count, one.voice.count);
+  assert.deepEqual(two.dependsOn, one.dependsOn);
+  const v = load('voice-observation.json'); delete v.asOf;
+  const x = full({ voice: [f(v)] });
+  assert.match(x.errors.join(), /没写：判断不了是否晚于截点/);
+  assert.equal(x.voice.used, false);
+  assert.match(full({ voice: [f({ ...load('voice-observation.json'), asOf: '2026-11-25T18:00:00' })] }).errors.join(), /不是带时区/);
+});
+
+test('M1 产品卡：核心价值、用户评价、性价比不当价格栏；价格栏和写了金额的内容不带出', () => {
+  const c = loadCards([card('2026-11-20', { 核心价值: '讲透错题', 用户评价摘要: '老师耐心', 性价比说明: '按需排课', 正价: 1, 活动价: 2, 单价: 3, 服务说明: '每节 £45' })]);
+  assert.deepEqual(Object.keys(c.verified[0].fields).filter(k => /价/.test(k)).sort(), ['性价比说明', '核心价值', '用户评价摘要'].sort());
+  assert.doesNotMatch(renderCards(c), /£45/);
+  assert.match(renderCards(c), /写了金额，没有带出/);
+});
+
+test('同一客户既支持又相反只计一人，不误报超过去重客户数', () => {
+  const v = load('voice-observation.json');
+  v.payload = { ...v.payload, uniqueCustomers: 2, supportEvidence: [{ personId: 'a' }, { personId: 'b' }], counterEvidence: [{ personId: 'a' }] };
+  assert.deepEqual(full({ voice: [f(v)] }).errors, []);
+});
+
+// ---------- 交接 ----------
+const OPP = (over = {}) => ({
+  opportunityId: 'DEMO-OPP-2026-12-01', name: '先确认能否匹配', disposition: 'candidate', audience: '已咨询未成交', node: '考前', window: { from: '2026-12-01', to: '2026-12-10' }, observedChange: '咨询增加', keyNeed: '先知道能不能排上', barrier: '匹配不确定',
+  supportEvidence: [{ ref: 'a' }], counterEvidence: [{ ref: 'b' }], alternativeExplanations: [{ explanation: 'x', wouldSee: 'y', status: 'z' }, { explanation: 'x2', wouldSee: 'y', status: 'z' }],
+  pushSku: [], pushSkuPending: '待供给核实', notPushSku: [], priorityReason: '体量大', tradeoff: '占人手', constraints: ['不承诺时效'], ownerRole: '销售', metric: '补齐率', metricDetail: { indicators: ['补齐率'], comparison: '去年同一学业阶段', readAt: '2026-12-20' },
+  reviewAt: '2026-12-20', falsifiers: ['补齐率上去转化不动'], confidence: '〔待验证假设〕', forPromotion: { direction: '维持原价' }, forCampaign: { behaviorGoal: '回复课程代码' }, evidenceRefs: [], gaps: [{ what: '没分母' }], ...over });
+// 照 opportunity.md 字段表写的最小放弃项：不带 metric、metricDetail、constraints、falsifiers、forPromotion、forCampaign
+const DROP = () => { const { metric, metricDetail, constraints, falsifiers, forPromotion, forCampaign, pushSkuPending, ...o } = OPP({ opportunityId: 'DEMO-OPP-2026-12-02', name: '全渠道降价', disposition: 'dropped', dropReason: '下降是结构变化，不是卡价格' }); return o; };
+const DOC = (over = {}) => ({ runId: 'S02-T', asOf: '2026-11-25T18:00:00+08:00', report: { objectId: 'DEMO-RPT-2026-12', partial: true, reportLevel: '条件性策略版', chapterOne: { target: 'a', keyChange: 'b', why: 'c', giveUp: 'd', resources: 'e', falsifiers: ['f'] } }, opportunities: [OPP(), DROP()], ...over });
+const errs = (d, inputs = full()) => buildHandoff(d, { inputs }).errors.join('\n');
+
+test('B1 最小写法的放弃项也带齐协议九个必有字段', () => {
+  const r = buildHandoff(DOC(), { inputs: full() });
+  assert.equal(r.ok, true, r.errors.join('\n'));
+  const opps = r.handoff.objects.filter(o => o.kind === 'strategy_opportunity');
+  assert.equal(opps.length, 2);
+  for (const o of opps) for (const k of ['audience', 'window', 'barrier', 'supportEvidence', 'counterEvidence', 'alternativeExplanations', 'pushSku', 'metric', 'reviewAt']) assert.ok(o.payload[k] !== undefined, `${o.objectId} ${k}`);
+  assert.equal(opps[1].payload.metric, DROPPED_METRIC);
+  assert.equal(opps[0].payload.metric, '补齐率');
+});
+
+test('I5 金额绊线：该拦的拦，元旦、转化率、页码不误拦；取舍里能谈降价、不能写数字', () => {
+  const hit = (k, v) => checkOpportunity(OPP({ [k]: v }), { inputs: full() }).some(e => /写了金额/.test(e));
+  for (const t of ['免费送 3 节课', '买 10 送 2', '每课时 £45', '到手价 500 块', '直降 300', '首单优惠 20%', 'RMB 3000 以内', '全线 8 折', '八五折', '赠 2 课时', '满 1000 减 100', '总价 4000 元']) assert.ok(hit('forPromotion', { direction: t }), `漏拦：${t}`);
+  for (const t of ['2027 元旦后返校', '2026元旦', '转化率降 10% 就停', '8 折页', '维持原价方向']) assert.ok(!hit('node', t), `误拦：${t}`);
+  assert.ok(hit('tradeoff', '全线 8 折，立减 ¥500'));
+  assert.ok(!hit('tradeoff', '不做立减，卡价格的人会继续流失'));
+});
+
+test('I6 交接：编号月份、报告编号、样稿的主推未核对都要拦；异常形状给人话报错', () => {
+  assert.match(errs(DOC({ opportunities: [OPP({ opportunityId: 'DEMO-OPP-2026-11-01' }), DROP()] })), /编号里的月份不是本期/);
+  assert.match(errs(DOC({ report: { ...DOC().report, objectId: '2026-12 月度报告' } })), /不能用标题/);
+  assert.match(errs(DOC({ report: { ...DOC().report, objectId: 'RPT-2026-12' } })), /要以 DEMO- 开头/);
+  const lv = { report: { ...DOC().report, reportLevel: '可执行策略版' } };
+  assert.equal(full().grade.grade, '可执行策略版');
+  assert.match(errs(DOC({ ...lv, opportunities: [OPP({ pushSku: ['没核对的'], skuState: 'needs-card-verification' }), DROP()] })), /带上主推后只够「条件性策略版」/);
+  assert.equal(errs(DOC({ ...lv, opportunities: [OPP({ pushSku: [full().cards.verified[0]] }), DROP()] })), '');
+  assert.match(errs(DOC({ opportunities: [null, OPP(), DROP()] })), /有一项不是对象/);
+  assert.match(errs(DOC({ asOf: 20261125 })), /带时区/);
+  assert.match(errs(DOC(), {}), /不是 inputs-check\.mjs 产出/);
+  assert.match(errs(DOC(), full({ facts: undefined })), /做不下去：没有时间线底稿/);
+});
+
+// ---------- 命令行：退出码和落盘 ----------
+const dir = mkdtempSync(join(tmpdir(), 'mus-'));
+test.after(() => rmSync(dir, { recursive: true, force: true }));
+const run = (script, args, root = ROOT) => spawnSync(process.execPath, [join(root, 'scripts', script), ...args], { encoding: 'utf8', cwd: dir });
+const put = (n, d) => { const p = join(dir, n); writeFileSync(p, typeof d === 'string' ? d : JSON.stringify(d)); return p; };
+const BASE = ['--month', '2026-12', '--cutoff', '2026-11-26T00:00:00+08:00'];
+
+test('命令行：从核对输入到交接走一遍，退出码和文件都对', () => {
+  const out = join(dir, 'o1');
+  const a = run('inputs-check.mjs', [...BASE, '--out-dir', out, '--facts', put('facts.json', { inputFingerprint: 'fp' }), '--voice', join(V22, 'voice-e12.json'), '--snapshot', join(V22, 'snapshot-e12.json'), '--cards', join(V22, 'cards-all-verified.json'), '--supply', join(V22, 'supply-known.json'), '--baseline', join(V22, 'baseline-2026-12.json')]);
+  assert.equal(a.status, 0, a.stderr + a.stdout);
+  for (const n of ['inputs.json', 'inputs.md', 'product-cards.md', 'snapshot.md', 'snapshot-calc.json']) assert.ok(existsSync(join(out, n)), n);
+  const hand = join(dir, 'handoff.json');
+  const b = run('handoff.mjs', [put('opp.json', DOC()), '--inputs', join(out, 'inputs.json'), '--out', hand]);
+  assert.equal(b.status, 0, b.stdout);
+  assert.equal(JSON.parse(readFileSync(hand, 'utf8')).objects.length, 3);
+  const bad = join(dir, 'bad.json');
+  assert.equal(run('handoff.mjs', [put('opp2.json', DOC({ opportunities: [OPP()] })), '--inputs', join(out, 'inputs.json'), '--out', bad]).status, 2);
+  assert.equal(existsSync(bad), false);
+});
+
+test('命令行：缺时间线退出 2；参数没值退出 1；文件内容不对给人话，不甩堆栈', () => {
+  const c = run('inputs-check.mjs', [...BASE, '--out-dir', join(dir, 'o2')]);
+  assert.equal(c.status, 2);
+  const d = run('inputs-check.mjs', [...BASE, '--out-dir', join(dir, 'o3'), '--voice']);
+  assert.equal(d.status, 1); assert.match(d.stderr, /--voice 后面没有写值/);
+  const e = run('inputs-check.mjs', [...BASE, '--out-dir', join(dir, 'o4'), '--facts', put('f.json', {}), '--voice', put('null.json', 'null'), '--cards', put('n2.json', 'null'), '--snapshot', put('n3.json', 'null')]);
+  assert.doesNotMatch(e.stderr + e.stdout, /Cannot read|at file:/);
+  const g = run('report-check.mjs', [put('r.md', '# x\n'), '--inputs', put('empty.json', {})]);
+  assert.equal(g.status, 1); assert.match(g.stderr, /不是 inputs-check\.mjs 产出/);
+});
+
+test('I1 经符号链接调用（技能装机后的真实路径）：六个脚本都真的执行，不静默退出 0', () => {
+  const link = join(dir, 'linked');
+  symlinkSync(ROOT, link);
+  for (const s of ['inputs-check.mjs', 'handoff.mjs', 'snapshot-check.mjs', 'report-check.mjs', 'product-context.mjs', 'assemble.mjs']) {
+    const r = run(s, [], link);
+    assert.notEqual(r.status, 0, `${s} 不带参数应当报用法`);
+    assert.ok((r.stderr + r.stdout).trim(), `${s} 没有任何输出`);
+  }
+});
+
+test('M9 报告头写「非演示」不算标了演示', async () => {
+  const { checkReport } = await import('../scripts/report-check.mjs');
+  const head = t => checkReport(`# 2026-12 月度用户策略报告\n\n> 报告等级：条件性策略版｜${t}\n\n## 第一章 月度策略总览\n\nx\n`, { inputs: full() }).errors.join('\n');
+  assert.match(head('数据性质：非演示，真实'), /必须写明「演示」/);
+  assert.doesNotMatch(head('数据性质：演示（含合成数据）'), /必须写明「演示」/);
+});

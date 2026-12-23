@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMain } from './is-main.mjs';
 
 const REGION_KEYS = ['uk', 'us', 'hk', 'au', 'ca', 'other'];
 const MATRIX = { 高: ['主战场', '主战场', '次要'], 中: ['主战场', '次要', '平稳'], 低: ['次要', '平稳', '平稳'] };
@@ -294,7 +295,7 @@ export function assemble(facts, draft, { version = skillVersion(), prevFacts = n
   return { document, submitArgs, errors, warnings, scopeGaps };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const take = name => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : null; };
   const dir = take('--out-dir'), prev = take('--prev-facts');

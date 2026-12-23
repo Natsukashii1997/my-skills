@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { isMain } from './is-main.mjs';
 import { checkSnapshot, renderSnapshot } from './snapshot-check.mjs';
 
 export const GRADES = ['研究假设版', '条件性策略版', '可执行策略版'];
@@ -23,7 +23,19 @@ const cell = v => String(v ?? '').replace(/\n/g, ' ').replace(/\|/g, '／');
 
 // 产品卡：飞书「产品SKU标准档案」导出的记录数组（或 { records: [...] } / { items: [...] }，记录可带 fields 包一层）。
 // 只留「核对状态＝已核对」；「待定事项」和栏名带价格含义的栏不带出（价格不进产品卡，待定事项不许对外提）。
-const DROP_FIELD = /待定事项|价|金额|费用|折扣|price|amount/i;
+// 「价」字单用会误伤「核心价值」「用户评价」「性价比」，排除这几种
+const DROP_FIELD = /待定事项|(?<![评性])价(?!值)|金额|费用|折扣|price|amount/i;
+const AMOUNT = /[¥￥£$€]\s*\d|\d+(\.\d+)?\s*万?元(?!旦|宵)|\d{2,}\s*块/;
+
+// 核对日期：认 YYYY-MM-DD、YYYY/M/D、YYYY.M.D、YYYY年M月D日，以及飞书导出的秒或毫秒时间戳。认不出返回 null
+export function parseDay(v) {
+  if (v === null || v === undefined || String(v).trim() === '') return null;
+  const t = String(v).trim();
+  if (/^\d{10}$|^\d{13}$/.test(t)) return new Date(Number(t) * (t.length === 10 ? 1000 : 1) + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const m = t.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})(?!\d)/);
+  return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : null;
+}
+
 export function loadCards(raw, { notAfter = null } = {}) {
   const list = Array.isArray(raw) ? raw : raw?.records || raw?.items || [];
   const all = list.map(r => r?.fields && typeof r.fields === 'object' ? r.fields : r).filter(r => r && typeof r === 'object');
@@ -34,10 +46,11 @@ export function loadCards(raw, { notAfter = null } = {}) {
     if (!name) continue;
     const isVerified = String(r['核对状态'] ?? '').trim() === '已核对';
     // 核对日期晚于决策截点的，在截点那一刻还是待核对，不能当已核对用
-    if (isVerified && notAfter && r['核对日期'] && notAfter(String(r['核对日期']))) { verifiedLate.push(name); unverified.push(name); continue; }
+    if (isVerified && notAfter && notAfter(r['核对日期'])) { verifiedLate.push(name); unverified.push(name); continue; }
     if (isVerified) {
-      const fields = Object.fromEntries(Object.entries(r).filter(([k, v]) => !DROP_FIELD.test(k) && k !== '核对状态' && v !== null && v !== undefined && String(v).trim() !== ''));
-      verified.push({ name, verifiedAt: r['核对日期'] ? String(r['核对日期']) : null, fields });
+      const fields = Object.fromEntries(Object.entries(r).filter(([k, v]) => !DROP_FIELD.test(k) && k !== '核对状态' && v !== null && v !== undefined && String(v).trim() !== '')
+        .map(([k, v]) => [k, AMOUNT.test(typeof v === 'string' ? v : JSON.stringify(v)) ? '（这一栏里写了金额，没有带出；要用请回产品卡核对）' : v]));
+      verified.push({ name, verifiedAt: parseDay(r['核对日期']) ?? (r['核对日期'] ? String(r['核对日期']) : null), fields });
     } else unverified.push(name);
   }
   return { total: verified.length + unverified.length, verified, unverified, verifiedLate };
@@ -68,9 +81,13 @@ function expand(paths) {
 }
 function readJson(file) {
   const text = readFileSync(file, 'utf8');
-  try { return { data: JSON.parse(text), sha: sha(text) }; } catch (e) { throw new Error(`${file} 不是合法 JSON：${e.message}`); }
+  let data;
+  try { data = JSON.parse(text); } catch (e) { throw new Error(`${file} 不是合法 JSON：${e.message}`); }
+  if (!data || typeof data !== 'object') throw new Error(`${file} 里不是对象或数组`);
+  return { data, sha: sha(text) };
 }
-const objectsOf = d => Array.isArray(d) ? d : Array.isArray(d?.objects) ? d.objects : [d];
+const objectsOf = d => (Array.isArray(d) ? d : Array.isArray(d?.objects) ? d.objects : [d]).filter(o => o && typeof o === 'object');
+const ISO_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
 // 按输入判断报告最高能写到哪一级。mainSkus 在写完报告后才知道，report-check.mjs 会带着它再判一次。
 export function allowedGradeFromInputs(inputs, { mainSkus = null } = {}) {
@@ -96,7 +113,13 @@ export function allowedGradeFromInputs(inputs, { mainSkus = null } = {}) {
 export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts, voice = [], snapshot, cards, supply, baseline, prior = [], opts = {} }) {
   const cut = new Date(cutoff).getTime();
   const items = [], gaps = [], errors = [];
+  const seen = new Map();
   const consider = (slot, o, file, fileSha) => {
+    // 协议对象必须有带时区的截至时间：没有就判断不了是不是事后才有的，不用
+    if (!ISO_TZ.test(String(o.asOf ?? ''))) { errors.push(`${o.objectId ?? file} 的截至时间 asOf ${o.asOf ? `「${o.asOf}」不是带时区的 ISO 时间` : '没写'}：判断不了是否晚于截点`); return false; }
+    const key = `${o.kind}:${o.objectId}@${o.revision}`, body = JSON.stringify(o);
+    if (o.objectId && seen.has(key)) { if (seen.get(key) !== body) errors.push(`${key} 出现两份而且内容不同：先确认用哪一份`); return false; } // 同一份给了两次，只计一次
+    seen.set(key, body);
     const late = o.asOf && new Date(o.asOf).getTime() > cut;
     const it = { slot, kind: o.kind ?? null, objectId: o.objectId ?? null, revision: o.revision ?? null, asOf: o.asOf ?? null, sourceMode: o.sourceMode ?? null, visibility: o.visibility ?? 'work', file, sha256: fileSha, used: !late, reason: late ? '截至时间晚于决策截点，未使用' : '' };
     items.push(it);
@@ -104,23 +127,30 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
   };
   // 不是交接对象的输入文件（产品卡、供给、基线）：文件自己的截至时间晚于截点就整份不用
   const considerFile = (slot, data, file, fileSha) => {
-    const asOf = data?.asOf ?? null;
-    const late = Boolean(asOf) && new Date(asOf).getTime() > cut;
+    if (!data || typeof data !== 'object') { errors.push(`${file} 里不是对象或数组`); return false; }
+    const asOf = data.asOf ?? null;
+    if (asOf !== null && !ISO_TZ.test(String(asOf))) { errors.push(`${file} 的 asOf「${asOf}」不是带时区的 ISO 时间：判断不了是否晚于截点`); return false; }
+    const late = asOf !== null && new Date(asOf).getTime() > cut;
     items.push({ slot, kind: null, objectId: null, revision: null, asOf, sourceMode: data?.sourceMode ?? null, visibility: data?.visibility ?? 'work', file, sha256: fileSha, used: !late, reason: late ? '截至时间晚于决策截点，未使用' : '' });
     return !late;
   };
-  // 只有日期的核对日期：按北京时间比到「天」。早于截点当天算数；和截点同一天的，实时生成算数，历史回放证明不了先后，不算
+  // 核对日期只到天，按北京时间比。早于截点当天算数；和截点同一天的，实时生成算数，历史回放证明不了先后，不算。
+  // 没写或认不出日期的：实时生成算数；历史回放只有在导出文件自己写了截点之前的 asOf 时才算（导出那一刻已经是已核对）
   const cutDay = new Date(cut + 8 * 3600 * 1000).toISOString().slice(0, 10);
-  const verifiedAfterCut = d => { const day = String(d).slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(day) && (day > cutDay || (day === cutDay && mode !== 'live')); };
+  const verifiedAfterCut = d => { const day = parseDay(d); return day === null ? mode !== 'live' && !cards?.data?.asOf : day > cutDay || (day === cutDay && mode !== 'live'); };
 
   // 1 时间线
   const timeline = { present: Boolean(facts), fingerprint: facts?.data?.inputFingerprint ?? null };
   if (facts) {
     // 时间线是必需输入，而且历史回放时底稿只能现取；晚于截点照用，但要写明校历是现值
-    const tAsOf = facts.data?.generatedAt ?? null, tLate = Boolean(tAsOf) && new Date(tAsOf).getTime() > cut;
+    const tAsOf = facts.data?.generatedAt ?? null, tLate = mode !== 'live' && Boolean(tAsOf) && new Date(tAsOf).getTime() > cut; // 实时生成时底稿本来就在开工之后取
     items.push({ slot: 'timeline', kind: null, objectId: null, revision: null, asOf: tAsOf, sourceMode: facts.data?.sourceMode ?? null, visibility: 'work', file: facts.file, sha256: facts.sha, used: true, reason: tLate ? '生成时间晚于决策截点：校历按现值，可能含截点之后的修订' : '' });
+    if (!tAsOf && mode !== 'live') gaps.push({ what: '时间线底稿没写生成时间', affects: '核实不了校历是不是截点当时的值；报告头要写明', canProceed: true, minimalFix: '有截点当时的底稿存档就换成存档' });
     if (tLate) gaps.push({ what: '时间线底稿的生成时间晚于决策截点', affects: '学校日期是现在的值，截点之后改过的日期分不出来；报告头要写明', canProceed: true, minimalFix: '有截点当时的底稿存档就换成存档' });
-  } else gaps.push({ what: '没有时间线底稿', affects: '第二、三章的学校节点和地区节奏写不了', canProceed: false, minimalFix: '取 strategy_facts 存成 facts.json 传给 --facts' });
+  } else {
+    gaps.push({ what: '没有时间线底稿', affects: '第二、三章的学校节点和地区节奏写不了', canProceed: false, minimalFix: '取 strategy_facts 存成 facts.json 传给 --facts' });
+    errors.push('没有时间线底稿：时间线是必需输入，没有就不做这期报告');
+  }
 
   // 2 原声（企微语料分析）
   const findings = [];
@@ -128,11 +158,12 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
     if (o.kind !== 'voice_findings') continue;
     if (!consider('voice', o, v.file, v.sha)) continue;
     const p = o.payload || {};
-    const persons = l => new Set((l || []).map(e => e.personId).filter(Boolean)).size;
-    const f = { objectId: o.objectId, revision: o.revision, audience: p.audience ?? null, statement: p.statement ?? null, uniqueCustomers: p.uniqueCustomers ?? null, denominator: p.denominator ?? null, direction: p.direction ?? 'unknown', supportPersons: persons(p.supportEvidence), counterPersons: persons(p.counterEvidence), toVerify: p.toVerify ?? [] };
+    const people = l => new Set((l || []).map(e => e?.personId).filter(Boolean));
+    const sup = people(p.supportEvidence), con = people(p.counterEvidence), both = new Set([...sup, ...con]).size; // 同一人两边都有只计一人
+    const f = { objectId: o.objectId, revision: o.revision, audience: p.audience ?? null, statement: p.statement ?? null, uniqueCustomers: p.uniqueCustomers ?? null, denominator: p.denominator ?? null, direction: p.direction ?? 'unknown', supportPersons: sup.size, counterPersons: con.size, toVerify: p.toVerify ?? [] };
     // 有分母才能说占比；方向未知只是不能说趋势，不影响等级
     f.observationOnly = f.denominator === null;
-    if (typeof f.uniqueCustomers === 'number' && f.supportPersons + f.counterPersons > f.uniqueCustomers) errors.push(`${o.objectId} 支持与反例的人数之和（${f.supportPersons + f.counterPersons}）超过去重客户数 ${f.uniqueCustomers}`);
+    if (typeof f.uniqueCustomers === 'number' && both > f.uniqueCustomers) errors.push(`${o.objectId} 支持与反例去重后的人数（${both}）超过去重客户数 ${f.uniqueCustomers}`);
     findings.push(f);
     for (const g of o.gaps || []) gaps.push({ what: `原声 ${o.objectId}：${g.what}`, affects: g.affects, canProceed: g.canProceed !== false, minimalFix: g.minimalFix });
   }
@@ -152,7 +183,7 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
       for (const g of o.gaps || []) gaps.push({ what: `经营快照：${g.what}`, affects: g.affects, canProceed: g.canProceed !== false, minimalFix: g.minimalFix });
     }
   }
-  if (!snapOut.present) gaps.push({ what: '截点内没有经营快照', affects: '第一章「差距」和「最重要的变化」里的经营数字写不了；不能用原声代替', canProceed: true, minimalFix: '来源系统给一份带口径、分渠道、已成熟人数的快照（四个时间口径至少两个）' });
+  if (!snapOut.present) gaps.push({ what: '截点内没有经营快照', affects: '第一章「差距」和「最重要的变化」里的经营数字写不了；不能用原声代替', canProceed: true, minimalFix: '来源系统给一份带口径、分渠道、已成熟人数的快照（本期截至同日，加去年同月或去年同一学业阶段至少一个；只有上月完整的，等级到不了可执行策略版）' });
 
   // 4 产品卡与供给
   const cardsInTime = cards ? considerFile('cards', cards.data, cards.file, cards.sha) : false;
@@ -163,17 +194,21 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
   if (cards && !cardsInTime) { /* 上面已记缺口 */ } else if (!c) gaps.push({ what: '没有产品卡', affects: '第五章卖点一律写「需确认产品能力」；报告最高研究假设版', canProceed: true, minimalFix: '导出飞书「产品SKU标准档案」传给 --cards' });
   else if (!c.verified.length) gaps.push({ what: `产品卡 ${c.total} 条全是待核对`, affects: '第五章卖点一律写「需确认产品能力」；报告最高研究假设版', canProceed: true, minimalFix: '常浩逐张核对，把核对状态改为已核对' });
   const supInTime = supply ? considerFile('supply', supply.data, supply.file, supply.sha) : false;
-  const sup = supInTime ? supply.data : null;
+  const supUsable = supInTime && Boolean(supply.data.source) && Array.isArray(supply.data.items) && supply.data.items.length > 0;
+  const sup = supUsable ? supply.data : null;
   const unknown = (sup?.items || []).flatMap(i => Object.entries(i).filter(([k, v]) => v === 'unknown' || v === null).map(([k]) => `${i.sku ?? i.scope ?? '全部'}·${k}`));
   const supplyOut = { present: Boolean(sup), source: sup?.source ?? null, unknown, items: sup?.items ?? [] };
-  if (!sup) gaps.push({ what: supply ? '供给约束的截至时间晚于决策截点，没用' : '没有供给约束（师资档期、匹配时效、停售、报名期）', affects: '主推能不能接住不知道；不许对外承诺时效', canProceed: true, minimalFix: '固定约束读产品卡，当月临时约束问常浩一句，写成文件传给 --supply' });
+  if (!sup) gaps.push({ what: supInTime ? '供给约束文件没写来源（source）或没有内容（items），当作没有' : supply ? '供给约束的截至时间晚于决策截点，没用' : '没有供给约束（师资档期、匹配时效、停售、报名期）', affects: '主推能不能接住不知道；不许对外承诺时效', canProceed: true, minimalFix: '固定约束读产品卡，当月临时约束问常浩一句，写成文件传给 --supply' });
   else if (unknown.length) gaps.push({ what: `供给关键项未知：${unknown.join('、')}`, affects: '相关机会只能写成条件性，不许承诺时效', canProceed: true, minimalFix: '供给侧给出可核实的排期记录' });
 
   // 5 活动基线
   const baseInTime = baseline ? considerFile('baseline', baseline.data, baseline.file, baseline.sha) : false;
-  const b = baseInTime ? baseline.data : null;
+  // 现取的活动基线只有取数时间（fetchedAt）。实时生成照用；历史回放时它是现在的促销表，不能代表截点当时，不用
+  const fetchedLate = baseInTime && !baseline.data.asOf && mode !== 'live' && Boolean(baseline.data.fetchedAt) && new Date(baseline.data.fetchedAt).getTime() > cut;
+  if (fetchedLate) Object.assign(items.at(-1), { used: false, reason: '截点之后现取的促销表，不能代表截点当时，未使用' });
+  const b = baseInTime && !fetchedLate ? baseline.data : null;
   const baselineOut = { present: Boolean(b), month: b?.month ?? b?.baseMonth ?? null, isTargetMonth: Boolean(b) && (b.month ?? b.baseMonth) === month };
-  if (!b) gaps.push({ what: baseline ? '活动基线的截至时间晚于决策截点，没用' : '没有活动基线', affects: '第六章按「现行活动未知」写', canProceed: true, minimalFix: '跑 product-context.mjs 取工作台「营销」里已录的月度促销' });
+  if (!b) gaps.push({ what: baseline ? '活动基线的截至时间晚于决策截点，没用' : '没有活动基线', affects: '第六章按「现行活动未知」写', canProceed: true, minimalFix: baseline ? '给一份截点之前存下的促销表（写明 asOf）；现在再取一次没有用' : '跑 product-context.mjs 取工作台「营销」里已录的月度促销' });
   else if (!baselineOut.isTargetMonth) gaps.push({ what: `活动基线是 ${baselineOut.month ?? '未知月份'} 的，不是 ${month}`, affects: '它不是本月已生效的活动，第六章要写明', canProceed: true, minimalFix: `在工作台「营销」录入 ${month} 的促销` });
 
   // 6 上期假设
@@ -210,11 +245,11 @@ export function renderInputs(x) {
   return L.join('\n') + '\n';
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
-  const many = k => { const out = []; let i; while ((i = args.indexOf(k)) >= 0) out.push(args.splice(i, 2)[1]); return out; };
   const one = k => many(k)[0] ?? null;
   const die = (m, code = 1) => { process.stderr.write(`${m}\n`); process.exit(code); };
+  const many = k => { const out = []; let i; while ((i = args.indexOf(k)) >= 0) { const v = args.splice(i, 2)[1]; if (v === undefined || v.startsWith('--')) die(`${k} 后面没有写值`); out.push(v); } return out; };
   const month = one('--month'), cutoff = one('--cutoff'), outDir = one('--out-dir'), cycleId = one('--cycle'), mode = one('--mode') ?? 'historical';
   if (!/^\d{4}-\d{2}$/.test(month || '') || !outDir || !cutoff) die('用法：node inputs-check.mjs --month YYYY-MM --cutoff <ISO 时间> --out-dir <工作目录> [--cycle id] [--mode historical|live] [--facts f] [--voice f]... [--snapshot f] [--cards f] [--supply f] [--baseline f] [--prior f]...');
   if (Number.isNaN(new Date(cutoff).getTime()) || !/(Z|[+-]\d{2}:\d{2})$/.test(cutoff)) die(`--cutoff 要是带时区的 ISO 时间，现在是 ${cutoff}`);
