@@ -2202,7 +2202,7 @@ def build_parser():
     add_rule_args(match)
     match.set_defaults(func=cmd_match)
 
-    check = sub.add_parser("check", help="查提案或对话回复草稿：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有、合组合计能不能由列出的各组相加得到；提案.md 的标题「待决提案」卡认不认得出，D 类有没有写会话出处")
+    check = sub.add_parser("check", help="查提案或对话回复草稿：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有、合组合计能不能由列出的各组相加得到；提案.md 的标题「待决提案」卡认不认得出，D 类有没有写会话出处（只查有没有，不核对是哪一条）")
     check.add_argument("proposal", help="提案.md 路径")
     check.add_argument("--signals", help="signals.json 路径，默认和提案同目录")
     check.set_defaults(func=cmd_check)

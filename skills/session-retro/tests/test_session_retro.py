@@ -1602,16 +1602,17 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(run_cli(["check", str(reply)])[0], 0)
 
     def test_check_wants_a_session_source_for_every_d_item(self):
-        # 盲测出现过：D 类只写了 L 编号和应用日志的行号，顺着找不回原话
+        # 盲测出现过：D 类只写了 L 编号和应用日志的行号，顺着找不回原话。只写到文件、没写行号也不算
         item = "### D%d 放行 · 多次\n- 重复信号：L1 3 条消息、3 个会话\n%s- 常浩在替 AI 做什么：x\n- 建议做法：x\n- 落点：x\n- 怎么量：x\n\n"
         cites = ("", "- 依据：~/Library/Logs/app/main1.log:44996（10:00）\n",
                  "- 依据：~/.claude/projects/-Users-demo/1111.jsonl:12（2026-10-30 10:00）\n",
-                 "- 依据：\n  - ~/.codex/sessions/2026/10/30/rollout-1.jsonl.zst:5（2026-10-30 14:00）\n")
+                 "- 依据：\n  - ~/.codex/sessions/2026/10/30/rollout-1.jsonl.zst:5（2026-10-30 14:00）\n",
+                 "- 依据：~/.claude/projects/-Users-demo/1111.jsonl（2026-10-30 10:00）\n")
         body = "## D 自动化\n\n" + "".join(item % (i, cite) for i, cite in enumerate(cites, 1))
         self.path.write_text(body, encoding="utf-8")
         code, out, _ = run_cli(["check", str(self.path)])
-        self.assertEqual((code, re.findall(r"第 (\d+) 行 (D\d)：没写会话出处", out)), (1, [("3", "D1"), ("10", "D2")]), out)
-        self.assertIn("共 2 处要改", out)
+        self.assertEqual((code, re.findall(r"第 (\d+) 行 (D\d)：没写会话出处", out)), (1, [("3", "D1"), ("10", "D2"), ("35", "D5")]), out)
+        self.assertIn("共 3 处要改", out)
         self.assertIn("signals.md 第四节", out)
         reply = self.tmp / "回复.md"  # 对话回复里不用带出处
         reply.write_text(body, encoding="utf-8")
