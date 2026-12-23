@@ -1,0 +1,206 @@
+{
+  "objects": [
+    {
+      "schemaVersion": "nmh-handoff/1.0",
+      "runId": "EVAL-FIXTURE-2.2.0",
+      "producer": "S01",
+      "mock": true,
+      "kind": "voice_findings",
+      "objectId": "DEMO-OBS-E12-1",
+      "revision": 1,
+      "asOf": "2026-11-25T18:00:00+08:00",
+      "sourceMode": "demo",
+      "visibility": "work",
+      "cycleId": "demo-2026-12",
+      "dependsOn": [],
+      "evidenceRefs": [],
+      "gaps": [],
+      "status": {
+        "maturity": "observation",
+        "decision": "none"
+      },
+      "payload": {
+        "audience": "英国本科新签，1 月 Final 前",
+        "window": {
+          "from": "2026-12-01",
+          "to": "2027-01-10"
+        },
+        "statement": "多数人说「等 1 月 Final 考完再决定要不要报」，理由是先看这次成绩",
+        "supportEvidence": [
+          {
+            "personId": "e12n1",
+            "refs": [
+              "e12n1#1"
+            ]
+          },
+          {
+            "personId": "e12n2",
+            "refs": [
+              "e12n2#1"
+            ]
+          },
+          {
+            "personId": "e12n3",
+            "refs": [
+              "e12n3#1"
+            ]
+          },
+          {
+            "personId": "e12n4",
+            "refs": [
+              "e12n4#1"
+            ]
+          },
+          {
+            "personId": "e12n5",
+            "refs": [
+              "e12n5#1"
+            ]
+          },
+          {
+            "personId": "e12n6",
+            "refs": [
+              "e12n6#1"
+            ]
+          },
+          {
+            "personId": "e12n7",
+            "refs": [
+              "e12n7#1"
+            ]
+          },
+          {
+            "personId": "e12n8",
+            "refs": [
+              "e12n8#1"
+            ]
+          },
+          {
+            "personId": "e12n9",
+            "refs": [
+              "e12n9#1"
+            ]
+          }
+        ],
+        "counterEvidence": [
+          {
+            "personId": "e12x1",
+            "refs": [
+              "e12x1#1"
+            ]
+          },
+          {
+            "personId": "e12x2",
+            "refs": [
+              "e12x2#1"
+            ]
+          },
+          {
+            "personId": "e12x3",
+            "refs": [
+              "e12x3#1"
+            ]
+          }
+        ],
+        "uniqueCustomers": 12,
+        "denominator": 30,
+        "direction": "stable",
+        "toVerify": [
+          "考完后实际回来咨询的比例"
+        ]
+      }
+    },
+    {
+      "schemaVersion": "nmh-handoff/1.0",
+      "runId": "EVAL-FIXTURE-2.2.0",
+      "producer": "S01",
+      "mock": true,
+      "kind": "voice_findings",
+      "objectId": "DEMO-OBS-E12-2",
+      "revision": 1,
+      "asOf": "2026-11-25T18:00:00+08:00",
+      "sourceMode": "demo",
+      "visibility": "work",
+      "cycleId": "demo-2026-12",
+      "dependsOn": [],
+      "evidenceRefs": [],
+      "gaps": [],
+      "status": {
+        "maturity": "observation",
+        "decision": "none"
+      },
+      "payload": {
+        "audience": "英国本科老学员（续费）",
+        "window": {
+          "from": "2026-12-01",
+          "to": "2026-12-31"
+        },
+        "statement": "上学期课时用完的老学员里，多数主动问下学期同一位老师还能不能排",
+        "supportEvidence": [
+          {
+            "personId": "e12r1",
+            "refs": [
+              "e12r1#1"
+            ]
+          },
+          {
+            "personId": "e12r2",
+            "refs": [
+              "e12r2#1"
+            ]
+          },
+          {
+            "personId": "e12r3",
+            "refs": [
+              "e12r3#1"
+            ]
+          },
+          {
+            "personId": "e12r4",
+            "refs": [
+              "e12r4#1"
+            ]
+          },
+          {
+            "personId": "e12r5",
+            "refs": [
+              "e12r5#1"
+            ]
+          },
+          {
+            "personId": "e12r6",
+            "refs": [
+              "e12r6#1"
+            ]
+          },
+          {
+            "personId": "e12r7",
+            "refs": [
+              "e12r7#1"
+            ]
+          }
+        ],
+        "counterEvidence": [
+          {
+            "personId": "e12y1",
+            "refs": [
+              "e12y1#1"
+            ]
+          },
+          {
+            "personId": "e12y2",
+            "refs": [
+              "e12y2#1"
+            ]
+          }
+        ],
+        "uniqueCustomers": 9,
+        "denominator": 20,
+        "direction": "stable",
+        "toVerify": [
+          "同一位老师下学期的可排课时"
+        ]
+      }
+    }
+  ]
+}

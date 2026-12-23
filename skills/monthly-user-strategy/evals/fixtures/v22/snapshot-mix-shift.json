@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "nmh-handoff/1.0",
+  "runId": "EVAL-FIXTURE-2.2.0",
+  "producer": "SRC",
+  "mock": true,
+  "kind": "business_snapshot",
+  "objectId": "DEMO-SNAP1",
+  "revision": 1,
+  "asOf": "2026-11-25T18:00:00+08:00",
+  "sourceMode": "demo",
+  "visibility": "work",
+  "cycleId": "demo-2026-12",
+  "dependsOn": [],
+  "evidenceRefs": [],
+  "gaps": [],
+  "status": {
+    "maturity": "observation",
+    "decision": "none"
+  },
+  "payload": {
+    "metricDefinition": "同口径观察，已成熟人数作转正分母；先按渠道拆，再看总变化（合成数据）",
+    "periods": [
+      {
+        "period": "去年同学业窗口",
+        "channels": [
+          {
+            "channel": "咨询池",
+            "inquiries": 100,
+            "mature": 80,
+            "converted": 24
+          },
+          {
+            "channel": "主动转介",
+            "inquiries": 100,
+            "mature": 80,
+            "converted": 48
+          }
+        ]
+      },
+      {
+        "period": "本轮观测窗口",
+        "channels": [
+          {
+            "channel": "咨询池",
+            "inquiries": 200,
+            "mature": 160,
+            "converted": 48
+          },
+          {
+            "channel": "主动转介",
+            "inquiries": 75,
+            "mature": 60,
+            "converted": 36
+          }
+        ]
+      }
+    ],
+    "fulfillment": {
+      "earliestMatch": "unknown",
+      "guaranteed": false
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "sourceMode": "demo",
+  "asOf": "2026-11-25T18:00:00+08:00",
+  "source": "评测设定（占位排期记录）",
+  "items": [
+    {
+      "scope": "全部产品",
+      "earliestMatch": "常规 5 个工作日",
+      "guaranteed": false
+    }
+  ]
+}

@@ -241,8 +241,8 @@ test('命令行：通过退出 0，拦截退出 2；带内部文件一起核对'
 // ---------- product-context ----------
 
 const promos = [
-  { month: '2026-10', line: '大学辅导', sku: '灵活学Lite', trial: '¥199', price: '¥4100（双11版）', newDeal: '无', renewal: '无', special: '无' },
-  { month: '2026-09', line: '大学辅导', sku: '灵活学Lite', trial: '¥99', price: '¥3900', newDeal: '无', renewal: '无', special: '无' },
+  { month: '2026-10', line: '大学辅导', sku: '灵活学Lite', trial: '¥1（占位）', price: '¥2（占位）', newDeal: '无', renewal: '无', special: '无' },
+  { month: '2026-09', line: '大学辅导', sku: '灵活学Lite', trial: '¥3（占位）', price: '¥4（占位）', newDeal: '无', renewal: '无', special: '无' },
   { month: '2026-10', line: '国际课程', sku: '灵活学Lite', trial: '¥1', price: '¥1', newDeal: '无', renewal: '无', special: '无' },
 ];
 
@@ -252,15 +252,17 @@ test('活动基线：本月未录入时取不晚于本月的最近一个月，�
   assert.equal(baseMonth(promos, '2026-08'), null);
   const { text } = summarize({ month: '2026-12', promos, plan: { special: '双11活动（10.15-11.11）' }, skus: [], card: null, playbook: [] });
   assert.match(text, /本月（2026-12）未录入\*\*，以最近一个月 2026-10 为基线/);
-  assert.match(text, /\| 灵活学Lite \| ¥199 \| ¥4100（双11版）/);
+  assert.match(text, /\| 灵活学Lite \| ¥1（占位） \| ¥2（占位）/);
   assert.match(text, /\| 安心学Max \| （2026-10 未录入）/);
   assert.match(text, /没有产品能力卡/);
 });
 
 test('价格档案：演示数据标明不能引用；缺档案的 SKU 列出', () => {
-  const skus = [{ line: '大学辅导', name: '灵活学Lite', unitOrig: 990, tiers: [5, 10], origin: 'demo' }, { line: '大学辅导', name: '安心学Max', unitOrig: 1350, tiers: [18], origin: 'provided' }];
+  // 2.2.0：摘要不再打印课时单价（价格归价格试算；仓库公开，夹具和产出里都不留单价）。这里的数字是编的。
+  const skus = [{ line: '大学辅导', name: '灵活学Lite', unitOrig: 111, tiers: [5, 10], origin: 'demo' }, { line: '大学辅导', name: '安心学Max', unitOrig: 222, tiers: [18], origin: 'provided' }];
   const { text } = summarize({ month: '2026-12', promos: [], skus, card: null, playbook: null });
-  assert.match(text, /灵活学Lite：单价原价 990.*演示数据，不能引用/);
+  assert.match(text, /灵活学Lite：有价格档案，课时档位 5 \/ 10.*演示数据，不能引用/);
+  assert.doesNotMatch(text, /单价原价|111|222/);
   assert.doesNotMatch(text, /安心学Max.*演示数据/);
   assert.match(text, /没有价格档案：学考无忧Pass/);
   assert.match(text, /没有读到打法库/);

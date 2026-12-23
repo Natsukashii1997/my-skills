@@ -1,9 +1,13 @@
 #!/usr/bin/env node
-// 取月度报告第五、六章要用的产品与活动输入（规格 report-v2.1 第 8.2 节），只读。
+// 取月度报告第五、六章要用的活动基线、产品卡和打法库索引，只读。
+// 2.2.0：产品信息只认飞书「产品SKU标准档案」里核对状态＝已核对的记录（--cards 给导出文件）；能力卡（--card）是 2.1.0 旧口径，只留给旧回归用。
+// 摘要不再打印课时单价：价格归价格试算，报告里不写金额。
 // 摘要（products.md）带能力卡逐项原文和打法卡索引（阶段、障碍、机制、定位），第 3 轮只读摘要也拿得到产品事实（GPT 2.0.0 审核 P1-01、P1-02）。
 // 试写期直接读本机工作台的三个只读接口（常浩 2026-11-09 同意）；正式版本会改成 workdesk 智能体工具。
 //
-//   node product-context.mjs --month YYYY-MM --out-dir <工作目录> [--card <产品能力卡.md>] [--playbook <打法库目录>]
+//   node product-context.mjs --month YYYY-MM --out-dir <工作目录> [--cards <产品卡导出.json>] [--playbook <打法库目录>]
+//   （旧口径：[--card <产品能力卡.md>]）
+// 另写 baseline.json（{ month: 基线月份 }），给 inputs-check.mjs --baseline 用。
 //
 // 产出：<工作目录>/products.json（原始返回）、products.md（摘要）。
 // 环境变量：WORKDESK_URL（默认 http://127.0.0.1:5280，只允许本机）。
@@ -13,6 +17,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { SKUS } from './report-check.mjs';
+import { loadCards, renderCards } from './inputs-check.mjs';
 
 export const LINE = '大学辅导';
 const CARD_FIELDS = ['交付什么', '匹配到老师多快', '能否加急', '课时形式与最小购买单位', '明确不提供什么'];
@@ -78,9 +83,9 @@ export function baseMonth(promos, month) {
 
 const cellText = v => String(v ?? '').replace(/\n/g, ' ').replace(/\|/g, '／');
 
-export function summarize({ month, promos, plan, skus, card, cardExtras = { version: '未写', common: [] }, playbook, playbookDir = '<niuma-home>/docs/打法库', errors = {} }) {
+export function summarize({ month, promos, plan, skus, card, cards, cardExtras = { version: '未写', common: [] }, playbook, playbookDir = '<niuma-home>/docs/打法库', errors = {} }) {
   const base = baseMonth(promos, month);
-  const lines = [`# 产品与活动输入 · ${month}`, '', '来源：本机工作台只读接口（/api/promos、/api/plans、/api/v3/price/skus）、产品能力卡、打法库。只作第五、六章的输入；价格金额归价格模块，报告里不编金额。', ''];
+  const lines = [`# 产品与活动输入 · ${month}`, '', '来源：本机工作台只读接口（/api/promos、/api/plans、/api/v3/price/skus）、产品卡、打法库。只作第五、六章的输入；价格金额归价格模块，报告里不编金额。', ''];
   lines.push('## 当月活动基线', '');
   if (errors.promos) lines.push(`- 促销表读取失败：${errors.promos}。第六章按「现行活动未知」处理。`);
   else if (!base) lines.push(`- ${LINE}没有不晚于 ${month} 的促销录入。第六章按「现行活动未知」处理。`);
@@ -99,10 +104,12 @@ export function summarize({ month, promos, plan, skus, card, cardExtras = { vers
   else {
     const uni = (skus || []).filter(s => s.line === LINE);
     if (!uni.length) lines.push('- 没有大学辅导的价格档案。');
-    for (const s of uni) lines.push(`- ${s.name}：单价原价 ${s.unitOrig ?? '—'}，档位 ${(s.tiers || []).join(' / ') || '—'}，来源 ${s.origin}${s.origin === 'demo' ? '（**演示数据，不能引用**）' : ''}`);
+    for (const s of uni) lines.push(`- ${s.name}：有价格档案，课时档位 ${(s.tiers || []).join(' / ') || '—'}，来源 ${s.origin}${s.origin === 'demo' ? '（**演示数据，不能引用**）' : ''}（单价不在这里列，金额归价格试算）`);
     const lack = SKUS.filter(n => !uni.some(s => s.name === n));
     if (lack.length) lines.push(`- 没有价格档案：${lack.join('、')}`);
   }
+  if (cards !== undefined) lines.push('', ...renderCards(cards).split('\n').map(l => l.replace(/^# /, '## ').replace(/^## (?!产品卡)/, '### ')));
+  else {
   lines.push('', '## 产品能力卡', '');
   if (card === null) lines.push('- **没有产品能力卡**。第五章所有卖点写「需确认产品能力：……」，第八章把产品能力列为首要验证事项。');
   else {
@@ -116,6 +123,7 @@ export function summarize({ month, promos, plan, skus, card, cardExtras = { vers
     lines.push('', '### 跨 SKU 的共同能力', '');
     if (cardExtras.common.length) for (const [k, v] of cardExtras.common) lines.push(`- ${k}：${cellText(v)}`);
     else lines.push('- 未填');
+  }
   }
   lines.push('', '## 打法库', '');
   if (!playbook?.length) lines.push('- 没有读到打法库。第六章只能用通用机制名，写明未对照打法卡。');
@@ -137,9 +145,9 @@ async function get(base, path) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const flag = name => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
-  const month = flag('--month'), outDir = flag('--out-dir'), cardPath = flag('--card'), playbookDir = flag('--playbook');
+  const month = flag('--month'), outDir = flag('--out-dir'), cardPath = flag('--card'), cardsPath = flag('--cards'), playbookDir = flag('--playbook');
   const die = m => { process.stderr.write(`${m}\n`); process.exit(1); };
-  if (!/^\d{4}-\d{2}$/.test(month || '') || !outDir) die('用法：node product-context.mjs --month YYYY-MM --out-dir <工作目录> [--card <产品能力卡.md>] [--playbook <打法库目录>]');
+  if (!/^\d{4}-\d{2}$/.test(month || '') || !outDir) die('用法：node product-context.mjs --month YYYY-MM --out-dir <工作目录> [--cards <产品卡导出.json>] [--playbook <打法库目录>]');
   const base = (process.env.WORKDESK_URL || 'http://127.0.0.1:5280').replace(/\/$/, '');
   if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base)) die(`WORKDESK_URL 只能是本机地址，现在是 ${base}`);
   const errors = {};
@@ -151,12 +159,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cardText = cardPath && existsSync(cardPath) ? readFileSync(cardPath, 'utf8') : null;
   const card = cardText === null ? null : parseCard(cardText);
   const cardExtras = parseCardExtras(cardText);
+  // 新口径：给了 --cards 就只出产品卡；文件读不了按「没有产品卡」写，不算失败
+  let cards;
+  if (cardsPath) { try { cards = loadCards(JSON.parse(readFileSync(cardsPath, 'utf8'))); } catch (e) { errors.cards = e.message; cards = null; } }
+  else if (!cardPath) cards = null;
   const playbook = playbookDir && existsSync(playbookDir)
     ? readdirSync(playbookDir).filter(f => /^P\d+.*\.md$/.test(f)).sort().map(f => parsePlaybookCard(readFileSync(join(playbookDir, f), 'utf8'), f))
     : null;
-  const { text } = summarize({ month, promos, plan, skus, card, cardExtras, playbook, playbookDir, errors });
+  const { text } = summarize({ month, promos, plan, skus, card, cards, cardExtras, playbook, playbookDir, errors });
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'products.json'), JSON.stringify({ month, baseMonth: bm, promos, plan: plan && { month: plan.month, line: plan.line, special: plan.special, savedAt: plan.savedAt }, skus, card, cardExtras, playbook, errors }, null, 2) + '\n');
   writeFileSync(join(outDir, 'products.md'), text);
+  writeFileSync(join(outDir, 'baseline.json'), JSON.stringify({ month: bm, targetMonth: month, source: 'workdesk /api/promos', asOf: new Date().toISOString() }, null, 2) + '\n');
   process.stdout.write(`已写入 ${join(outDir, 'products.md')}${Object.keys(errors).length ? `（取不到：${Object.keys(errors).join('、')}）` : ''}\n`);
 }

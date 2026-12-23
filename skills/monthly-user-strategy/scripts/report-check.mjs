@@ -4,7 +4,12 @@
 // 机械检查通过离报告合格还很远（GPT 2.0.0 审核 P1-05）：它只挡住缺项、空格、灌水重复和等级虚标。
 //
 //   node report-check.mjs <report.md> [--month YYYY-MM] [--synthesis synthesis.md] [--design design.md]
+//                         [--inputs inputs.json] [--opportunities opportunities.json]
 //                         [--digest digest.md] [--products products.md] [--out <结果文件>]
+//
+// 2.2.0：--inputs 是 inputs-check.mjs 的清单，给了就按新口径查（等级看原声、经营快照、已核对产品卡、供给、活动基线；
+// 第一章 1.2 多查三行；演示数据必须在报告头写明；角色表按产品卡里的产品查）。--opportunities 核对机会编号和主推与报告一致。
+// 只给 --digest --products 是 2.1.0 的旧口径（背景卡、能力卡），保留给旧回归用，会出提示。
 //
 // --design（配 --synthesis 更全）：核对 design.md 的决策追溯表与候选卡核对表（P1-04、P1-02）。
 // --digest + --products：按输入判断报告最高能写到哪一级，等级虚标就拦（规格 report-v2.1 第 8.4 节）。
@@ -12,6 +17,7 @@
 // 退出码：0 通过（可能带提示）；2 有拦截项；1 读不了输入。
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { allowedGradeFromInputs } from './inputs-check.mjs';
 
 export const CHAPTERS = [
   ['第一章 月度策略总览', 0.08],
@@ -33,6 +39,10 @@ export const GRADES = ['研究假设版', '条件性策略版', '可执行策略
 export const TRACE_HEADER = ['编号', '用户情境', '需求洞察', '可信程度', '商业机会', '产品选择', '价值主张', '促销方案', '执行行动', '验证指标'];
 export const CARD_HEADER = ['卡号', '适用人群 / 阶段', '期限与时间条件', '产品条件', '叠加限制', '业务边界', '生效 / 失效条件', '是否采用及理由'];
 const ROLE_HEADER = ['SKU', '本月角色', '理由'];
+// 2.2.0 第一章 1.2 表格在「关键取舍」之外必填的三行，对应六问里的变化、资源、改判
+export const CH1_ROWS = [['最重要的变化', '本期和可比口径相比变了什么，带数字和口径'], ['资源调配', '需要哪些部门先做什么、调什么资源'], ['改判条件', '出现什么事实就要重看这个判断']];
+// 原声没有分母时不该出现的趋势说法（绊线，只提示）
+const TREND = /越来越多|普遍(认为|反映|担心|存在)|大多数(用户|学生|客户|家长)|多数(用户|学生|客户)(都|认为|担心)|需求(显著|明显|大幅)(上升|增长|增加)/g;
 const LABELS = ['〔已验证〕', '〔有依据的判断〕', '〔待验证假设〕'];
 const HEDGE = /可能|或许|也许|尚待验证|有待验证|尚需验证/g;
 const EMPTY_WORDS = ['赋能', '抓手', '闭环', '全方位', '打造', '助力', '持续发力', '深度赋能'];
@@ -181,7 +191,10 @@ const firstParagraph = (body, heading) => {
   return para.join('');
 };
 
-export function checkReport(text, { month, synthesis, design, digest, products } = {}) {
+export function checkReport(text, { month, synthesis, design, digest, products, inputs, opportunities } = {}) {
+  // 角色表查哪些产品：给了产品卡就按产品卡里的产品（已核对加待核对），否则按固定七个
+  const cardSkus = inputs?.cards?.present ? [...(inputs.cards.verified || []), ...(inputs.cards.unverified || [])] : [];
+  const skuList = cardSkus.length ? cardSkus : SKUS;
   const errors = [], warnings = [];
   const title = text.split('\n').find(l => l.startsWith('# '));
   const tm = title?.match(/^# (\d{4}-\d{2}) 月度用户策略报告\s*$/);
@@ -191,6 +204,8 @@ export function checkReport(text, { month, synthesis, design, digest, products }
   const head = text.split('\n').slice(0, 8).filter(l => l.startsWith('>')).join('\n');
   const grade = (head.match(/报告等级[：:]\s*(研究假设版|条件性策略版|可执行策略版)/) || [])[1] || null;
   if (!grade) errors.push(`报告头（标题下的「>」引用行）要写「报告等级：${GRADES.join(' / ')}」`);
+  if (inputs?.sourceMode === 'demo' && !/演示|合成/.test(head)) errors.push('输入里有演示数据，报告头（标题下的「>」引用行）必须写明「演示」或「合成」，不能当成真实或历史回放');
+  if (inputs?.cutoff && !/截点/.test(head)) warnings.push('报告头没写决策截点：历史回放要写清只用了截点之前的材料');
 
   const sections = splitSections(text);
   const expected = [...CHAPTERS.map(c => c[0]), APPENDIX];
@@ -219,6 +234,13 @@ export function checkReport(text, { month, synthesis, design, digest, products }
     if (!/^### 1\.3/m.test(ch1)) errors.push('第一章缺「### 1.3 本月经营目标」');
     const tradeoff = ch1.split('\n').find(l => /^\|\s*关键取舍\s*\|/.test(l));
     if (!tradeoff || !(tradeoff.split('|')[2] || '').trim()) errors.push('第一章 1.2 表格的「关键取舍」一行没写：要写本月哪些方向暂不重点投入、为什么');
+    for (const [row, what] of CH1_ROWS) {
+      const line = ch1.split('\n').find(l => new RegExp(`^\\|\\s*${row}\\s*\\|`).test(l));
+      const ok = line && (line.split('|')[2] || '').trim();
+      if (ok) continue;
+      if (inputs) errors.push(`第一章 1.2 表格的「${row}」一行没写：${what}`);
+      else warnings.push(`第一章 1.2 表格没有「${row}」一行（2.2.0 起必填，给了 --inputs 就会拦）`);
+    }
   }
 
   // 第三章：六个地区都要检查
@@ -256,10 +278,10 @@ export function checkReport(text, { month, synthesis, design, digest, products }
   let mainSkus = [];
   if (has(CHAPTERS[4][0])) {
     const t = findTable(ch5, ROLE_HEADER);
-    if (!t) errors.push(`第五章缺七个 SKU 的角色表，表头应为：| ${ROLE_HEADER.join(' | ')} |`);
+    if (!t) errors.push(`第五章缺${skuList === SKUS ? '七个 SKU 的角色表' : ` SKU 角色表（产品卡里的 ${skuList.length} 个产品都要表态）`}，表头应为：| ${ROLE_HEADER.join(' | ')} |`);
     else {
       const lack = [], bad = [], noReason = [];
-      for (const s of SKUS) {
+      for (const s of skuList) {
         const row = t.rows.find(x => x[0] === s);
         if (!row) { lack.push(s); continue; }
         if (!ROLES.some(r => (row[1] || '').startsWith(r)) || ROLES.filter(r => (row[1] || '').includes(r)).length > 1) bad.push(`${s}「${row[1] || '空'}」`);
@@ -314,12 +336,46 @@ export function checkReport(text, { month, synthesis, design, digest, products }
   }
 
   // 报告等级不能高于输入能支撑的等级
-  if (grade && digest !== undefined && products !== undefined) {
-    const allowed = allowedGrade({ digest, products, mainSkus, month: target });
-    const rank = g => GRADES.indexOf(g);
+  const rank = g => GRADES.indexOf(g);
+  if (grade && inputs) {
+    if (target && inputs.month && inputs.month !== target) errors.push(`输入清单是 ${inputs.month} 的，目标月份是 ${target}：换成目标月的输入重跑`);
+    if (inputs.errors?.length) errors.push(`输入清单里还有 ${inputs.errors.length} 条错误没修：${inputs.errors[0]}`);
+    const allowed = allowedGradeFromInputs(inputs, { mainSkus });
     if (rank(grade) > rank(allowed.grade)) errors.push(`报告等级写成「${grade}」，输入只够「${allowed.grade}」：${allowed.why.join('；')}`);
     else if (rank(grade) < rank(allowed.grade)) warnings.push(`输入够「${allowed.grade}」，报告写成「${grade}」：保守可以，但要在第一章说明为什么`);
-  } else if (grade) warnings.push('没给 --digest 和 --products：没核对报告等级和输入是否相符');
+    if (digest !== undefined && products !== undefined) warnings.push('同时给了 --inputs 和 --digest --products：等级按 --inputs 的新口径判，旧口径不再参与');
+  } else if (grade && digest !== undefined && products !== undefined) {
+    const allowed = allowedGrade({ digest, products, mainSkus, month: target });
+    if (rank(grade) > rank(allowed.grade)) errors.push(`报告等级写成「${grade}」，输入只够「${allowed.grade}」：${allowed.why.join('；')}`);
+    else if (rank(grade) < rank(allowed.grade)) warnings.push(`输入够「${allowed.grade}」，报告写成「${grade}」：保守可以，但要在第一章说明为什么`);
+    warnings.push('等级按 2.1.0 旧口径（背景卡、能力卡）核对：这两张卡 2.2.0 起不再是输入，正式运行请改给 --inputs');
+  } else if (grade) warnings.push('没给 --inputs：没核对报告等级和输入是否相符');
+
+  // 原声只有观察、没有分母时，正文不该写趋势
+  if (inputs?.voice?.observationOnly || (inputs && !inputs.voice?.used)) {
+    const hits = [...new Set(body.match(TREND) || [])];
+    if (hits.length) warnings.push(`原声没有分母（或没有原声），正文却出现趋势说法：${hits.join('、')}。逐处核对：没有分母只能写「观察到」`);
+  }
+
+  // 机会清单和报告用同一组编号、同一组主推
+  if (opportunities !== undefined) {
+    const opps = opportunities?.opportunities || [];
+    if (!opps.length) errors.push('机会清单是空的');
+    const ch4body = get(CHAPTERS[3][0]);
+    for (const o of opps) {
+      const id = o.opportunityId || '（没写编号）';
+      if (!body.includes(id)) errors.push(`机会 ${id} 没有出现在报告正文：报告和机会清单要用同一个编号`);
+      else if (o.disposition === 'candidate' && !ch4body.includes(id)) errors.push(`候选机会 ${id} 没有写进第四章 4.2 的机会主题`);
+      if (o.disposition === 'candidate') {
+        const off = (o.pushSku || []).filter(x => !mainSkus.includes(x));
+        if (off.length) errors.push(`机会 ${id} 的主推 ${off.join('、')} 在第五章角色表里不是「主推」：两边要一致`);
+      }
+    }
+    const dropped = opps.filter(o => o.disposition === 'dropped');
+    if (!dropped.length) errors.push('机会清单里没有主动放弃的机会（disposition: "dropped"）');
+    const lone = mainSkus.filter(x => !opps.some(o => o.disposition === 'candidate' && (o.pushSku || []).includes(x)));
+    if (lone.length) warnings.push(`第五章主推 ${lone.join('、')} 不在任何一条候选机会的主推里：下游拿不到它对应的机会`);
+  } else if (inputs) warnings.push('没给 --opportunities：没核对机会清单和报告是否一致');
 
   // 提示
   const total = size(body.replace(title || '', ''));
@@ -350,11 +406,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const flag = name => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
   const out = flag('--out'), month = flag('--month');
   const paths = Object.fromEntries(['synthesis', 'design', 'digest', 'products'].map(k => [k, flag(`--${k}`)]));
+  const jsonPaths = { inputs: flag('--inputs'), opportunities: flag('--opportunities') };
   const [file] = args;
-  if (!file) { process.stderr.write('用法：node report-check.mjs <report.md> [--month YYYY-MM] [--synthesis f] [--design f] [--digest f] [--products f] [--out 结果文件]\n'); process.exit(1); }
+  if (!file) { process.stderr.write('用法：node report-check.mjs <report.md> [--month YYYY-MM] [--synthesis f] [--design f] [--inputs inputs.json] [--opportunities opportunities.json] [--digest f] [--products f] [--out 结果文件]\n'); process.exit(1); }
   const read = f => { try { return readFileSync(f, 'utf8'); } catch (e) { process.stderr.write(`读不了 ${f}：${e.message}\n`); process.exit(1); } };
   const text = read(file);
   const inputs = Object.fromEntries(Object.entries(paths).filter(([, f]) => f).map(([k, f]) => [k, read(f)]));
+  for (const [k, f] of Object.entries(jsonPaths)) if (f) { try { inputs[k] = JSON.parse(read(f)); } catch (e) { process.stderr.write(`${f} 不是合法 JSON：${e.message}\n`); process.exit(1); } }
   const r = checkReport(text, { month, ...inputs });
   const lines = [
     r.errors.length ? `拦截 ${r.errors.length} 条：` : '机械检查通过。',
