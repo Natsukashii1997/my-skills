@@ -86,7 +86,7 @@ test('等级原因一次说全；排除的销售发言和占位的产品卡要�
   assert.ok(x.grade.next.some(n => /没有经营快照/.test(n)));
   assert.match(renderInputs(x), /要到可执行策略版还得补：.*没有经营快照/);
   assert.match(renderInputs(full({ voice: [f(load('voice-observation.json'))] })), /已排除：销售发言/);
-  assert.ok(full({ cards: f([card('2026-11-20', { 服务说明: '（占位）一对一' })]) }).gaps.some(g => /占位或待补：甲/.test(g.what)));
+  assert.ok(full({ cards: f([card('2026-11-20', { 服务说明: '（占位）一对一' })]) }).gaps.some(g => /占位或待补，或者没有内容：甲/.test(g.what)));
   assert.ok(!full({ cards: f([card('2026-11-20', { 服务说明: '一对一' })]) }).gaps.some(g => /占位或待补/.test(g.what)));
 });
 
@@ -116,6 +116,30 @@ test('R1 R2 渠道新增、消失、缺数：结论文字和数字一致，缺�
   r = run2([ch('甲', 100, 80, 24), ch('乙', 100, 80, 48)], [ch('甲', 200, 160, 48), ch('乙', 75, 60, 36)], '上月完整');
   assert.doesNotMatch(r.yes, /影响从大到小/);
   assert.match(r.no, /不拿这组比较排渠道主次/);
+});
+
+test('A1 A2 A3 还没成熟的渠道、渠道改名、空产品卡，都不许得出错误结论', () => {
+  const P = '去年同学业窗口', cmp = (x, y) => verdicts({ period: P, channels: x }, { period: '本期', channels: y }), a = ch('甲', 100, 100, 20);
+  // A1：乙本期 80 个咨询、0 人成熟：剔掉，不排主因；这一期成熟比例 100/180，标未成熟
+  let r = cmp([a, ch('乙', 100, 100, 60)], [a, ch('乙', 80, 0, 0)]);
+  assert.equal(r.c.decomposition.total, 0);
+  assert.deepEqual(r.c.decomposition.unripe, ['乙']);
+  assert.doesNotMatch(r.yes, /影响从大到小/);
+  assert.match(r.no, /不能用「乙」解释汇总变化/);
+  assert.ok(r.c.caution.some(x => /未成熟/.test(x)));
+  // 咨询和成熟都是 0：渠道真没人，按 0 人算
+  r = cmp([a, ch('乙', 100, 100, 60)], [a, ch('乙', 0, 0, 0)]);
+  assert.equal(Number((r.c.decomposition.total * 100).toFixed(2)), -20);
+  // A2：乙换成数字一样的丙，跌的是甲：不许把乙排第一
+  r = cmp([ch('甲', 200, 200, 40), ch('乙', 100, 100, 50)], [ch('甲', 200, 200, 30), ch('丙', 100, 100, 50)]);
+  assert.match(r.yes, /主要来自渠道内部转化率变化（-3\.33/);
+  assert.doesNotMatch(r.yes, /影响从大到小/);
+  assert.match(r.no, /核对前不排渠道主次/);
+  // A3：从产品卡一路判到等级（真实数据）
+  const grade = rec => { const x = full({ cards: f({ records: [{ 标准简称: '灵活学Lite', 核对状态: '已核对', 核对日期: '2026-11-20', ...rec }] }) }); return allowedGradeFromInputs({ ...x, sourceMode: 'historical' }, { mainSkus: ['灵活学Lite'] }).why.join(); };
+  for (const v of ['起购：待补课时数', '待补报名截止日', '待定', '待确认', '暂无', 'TODO', '起购 10 课时，单价 ¥100（占位）']) assert.match(grade({ 服务说明: v }), /栏里还是占位：灵活学Lite/, v);
+  assert.match(grade({}), /栏里还是占位/, '除名称外没有内容');
+  for (const v of ['一对一线上', '适合等待补考成绩的学生', '待补考学生可报', '期待补课的学生优先', '暂无地区限制']) assert.doesNotMatch(grade({ 服务说明: v }), /还是占位/, v);
 });
 
 test('复核次要项：金额、排除项形状、占位词、供给写法', () => {

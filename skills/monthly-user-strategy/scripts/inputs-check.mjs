@@ -36,6 +36,15 @@ export function parseDay(v) {
   return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : null;
 }
 
+// 标了「已核对」但栏里还没填实：占位、待补、待定，或者除名称和核对信息外什么都没有。在金额过滤之前看原栏。
+// 「等待补考」「待补课的学生」是正常内容，「待补课时」「待补报名截止日」才是没填
+const META_FIELD = /^(标准简称|SKU|产品名称|名称|核对状态|核对日期)$/;
+const HOLLOW = /占位|(?<![等期])待补(?!考|习|课(?!时))|待填|待定|待确认|TBD|TODO|^\s*(?:暂无|x{2,})\s*$|暂无(?:信息|资料|数据|内容)/i;
+function isHollow(r) {
+  const cells = Object.entries(r).filter(([k, v]) => !DROP_FIELD.test(k) && !META_FIELD.test(k) && v !== null && v !== undefined && String(v).trim() !== '').map(([, v]) => typeof v === 'string' ? v : JSON.stringify(v));
+  return !cells.length || cells.some(x => HOLLOW.test(x));
+}
+
 export function loadCards(raw, { notAfter = null } = {}) {
   const list = Array.isArray(raw) ? raw : raw?.records || raw?.items || [];
   const all = list.map(r => r?.fields && typeof r.fields === 'object' ? r.fields : r).filter(r => r && typeof r === 'object');
@@ -50,7 +59,7 @@ export function loadCards(raw, { notAfter = null } = {}) {
     if (isVerified) {
       const fields = Object.fromEntries(Object.entries(r).filter(([k, v]) => !DROP_FIELD.test(k) && k !== '核对状态' && v !== null && v !== undefined && String(v).trim() !== '')
         .map(([k, v]) => [k, findAmount(typeof v === 'string' ? v : JSON.stringify(v)) ? '（这一栏里写了金额或具体优惠，没有带出；要用请回产品卡核对）' : v]));
-      verified.push({ name, verifiedAt: parseDay(r['核对日期']) ?? (r['核对日期'] ? String(r['核对日期']) : null), fields });
+      verified.push({ name, hollow: isHollow(r), verifiedAt: parseDay(r['核对日期']) ?? (r['核对日期'] ? String(r['核对日期']) : null), fields });
     } else unverified.push(name);
   }
   return { total: verified.length + unverified.length, verified, unverified, verifiedLate };
@@ -206,8 +215,8 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
   else if (c?.verifiedLate.length) gaps.push({ what: `产品卡核对日期晚于决策截点（或与截点同日、证明不了先后）：${c.verifiedLate.join('、')}`, affects: '这几个产品在截点那一刻还是待核对，不能主推，卖点不能用', canProceed: true, minimalFix: '按截点当时的核对状态回放；要用就把截点改到核对之后' });
   if (cards && !cardsInTime) { /* 上面已记缺口 */ } else if (!c) gaps.push({ what: '没有产品卡', affects: '第五章卖点一律写「需确认产品能力」；报告最高研究假设版', canProceed: true, minimalFix: '导出飞书「产品SKU标准档案」传给 --cards' });
   else if (!c.verified.length) gaps.push({ what: `产品卡 ${c.total} 条全是待核对`, affects: '第五章卖点一律写「需确认产品能力」；报告最高研究假设版', canProceed: true, minimalFix: '常浩逐张核对，把核对状态改为已核对' });
-  const hollow = (c?.verified ?? []).filter(v => Object.values(v.fields).some(x => /占位|待补(?![考课习报])|待填|TBD/i.test(typeof x === 'string' ? x : JSON.stringify(x)))).map(v => v.name);
-  if (hollow.length) gaps.push({ what: `产品卡标了已核对，但栏里还写着占位或待补：${hollow.join('、')}`, affects: '真实报告里这些栏不能当事实，卖点写「需确认产品能力」；演示数据里照用，但报告头要写演示', canProceed: true, minimalFix: '常浩把占位栏填实后重新核对' });
+  const hollow = (c?.verified ?? []).filter(v => v.hollow).map(v => v.name);
+  if (hollow.length) gaps.push({ what: `产品卡标了已核对，但栏里还写着占位或待补，或者没有内容：${hollow.join('、')}`, affects: '真实报告里这些栏不能当事实，卖点写「需确认产品能力」；演示数据里照用，但报告头要写演示', canProceed: true, minimalFix: '常浩把占位栏填实后重新核对' });
   cardsOut.hollow = hollow;
   const supInTime = supply ? considerFile('supply', supply.data, supply.file, supply.sha) : false;
   const supUsable = supInTime && Boolean(supply.data.source) && Array.isArray(supply.data.items) && supply.data.items.length > 0;

@@ -52,7 +52,7 @@ export function periodStats(p, { minMaturity = 0.7, minN = 30 } = {}) {
     const usable = !missing.includes('mature') && !missing.includes('converted') && c.mature > 0;
     const rate = usable ? c.converted / c.mature : null;
     if (missing.length) flags.push({ code: usable ? 'MISSING_INQUIRIES' : 'MISSING', channel: name, text: `「${name}」缺 ${missing.join('、')}（缺数，不是零）：${usable ? '转化率照算，但成熟比例算不出' : '这一渠道不进转化率'}` });
-    if (c.mature === 0) flags.push({ code: 'ZERO_DENOMINATOR', channel: name, text: `「${name}」已成熟为 0：没有可算的转化率` });
+    if (c.mature === 0) flags.push({ code: 'ZERO_DENOMINATOR', channel: name, text: `「${name}」已成熟为 0${c.inquiries > 0 ? `，但有 ${c.inquiries} 个咨询：是还没到出结果的时候，不是没人` : ''}：没有可算的转化率` });
     else if (usable && c.mature < minN) flags.push({ code: 'SMALL_N', channel: name, text: `「${name}」已成熟只有 ${c.mature} 人（低于 ${minN}）：转化率波动大，只作参考` });
     return { channel: name, inquiries: c.inquiries ?? null, mature: c.mature ?? null, converted: c.converted ?? null, rate: round(rate), usable };
   });
@@ -61,7 +61,9 @@ export function periodStats(p, { minMaturity = 0.7, minN = 30 } = {}) {
   const sum = k => ok.reduce((a, c) => a + c[k], 0);
   const mature = sum('mature'), converted = sum('converted');
   const inqAll = channels.every(c => isNum(c.inquiries)) ? channels.reduce((a, c) => a + c.inquiries, 0) : null;
-  const inqOk = ok.every(c => isNum(c.inquiries)) ? sum('inquiries') : null;
+  // 成熟比例要算上「咨询了但一个都还没成熟」的渠道，不然会把没成熟的一期当成熟
+  const counted = channels.filter(c => c.mature !== null && c.converted !== null && !(c.mature === 0 && c.inquiries === 0));
+  const inqOk = counted.length && counted.every(c => isNum(c.inquiries)) ? counted.reduce((a, c) => a + c.inquiries, 0) : null;
   const maturity = inqOk ? mature / inqOk : null;
   if (maturity !== null && maturity < minMaturity) flags.push({ code: 'IMMATURE', text: `已成熟只占咨询的 ${pct(maturity)}（低于 ${pct(minMaturity)}）：这一期的转化率只代表已成熟的人，不判趋势` });
   if (ok.length && maturity === null) flags.push({ code: 'MATURITY_UNKNOWN', text: '有渠道缺咨询数：成熟比例算不出，不知道这一期成熟没有' });
@@ -78,13 +80,14 @@ export function periodStats(p, { minMaturity = 0.7, minN = 30 } = {}) {
 // 汇总转化率的变化 = 结构变化（各渠道占比变了，含渠道新增和消失）+ 渠道内变化（同一渠道转化率变了），两项相加等于总变化。
 // 每个渠道的结构贡献按「它的转化率和基期汇总差多少」算：占比此消彼长，不减汇总的话，占比下降的渠道会被记成拖累全部、占比上升的反而记成帮忙。
 // 新增渠道按占比从 0 涨上来算（用本期转化率），消失的按占比降到 0 算（用基期转化率），都进结构变化；churn 是其中由增减带来的那部分。
-// 有一期缺数的渠道两期都剔掉（excluded），只比其余渠道：缺数不是 0 人，不能拿来解释变化。已成熟确实是 0 的，按 0 人算。
+// 有一期缺数的渠道两期都剔掉（excluded），只比其余渠道：缺数不是 0 人，不能拿来解释变化。有咨询但一个都没成熟的（unripe）也两期剔掉：还没出结果，不是渠道没了。咨询和已成熟都是 0 的，按 0 人算。
 // solo：别的渠道都停在基期、只让这个渠道变成本期的样子，汇总会变多少。看主次用它；各渠道的 solo 相加不等于总变化。
 // 权重用已成熟人数占比。
 export function decompose(base, cur) {
   const gap = c => c.mature === null || c.converted === null;
-  const excluded = [...new Set([...base.channels, ...cur.channels].filter(gap).map(c => c.channel))];
-  const pick = p => new Map(p.channels.filter(c => !excluded.includes(c.channel) && c.mature > 0).map(c => [c.channel, c]));
+  const names = f => [...new Set([...base.channels, ...cur.channels].filter(f).map(c => c.channel))];
+  const excluded = names(gap), unripe = names(c => !gap(c) && c.mature === 0 && c.inquiries !== 0).filter(k => !excluded.includes(k));
+  const pick = p => new Map(p.channels.filter(c => !excluded.includes(c.channel) && !unripe.includes(c.channel) && c.mature > 0).map(c => [c.channel, c]));
   const b = pick(base), c = pick(cur);
   const tot = (m, k) => [...m.values()].reduce((a, x) => a + x[k], 0);
   const M0 = tot(b, 'mature'), M1 = tot(c, 'mature'), C0 = tot(b, 'converted'), C1 = tot(c, 'converted');
@@ -103,7 +106,7 @@ export function decompose(base, cur) {
     const mature = M0 - (b.get(k)?.mature ?? 0) + (c.get(k)?.mature ?? 0), converted = C0 - (b.get(k)?.converted ?? 0) + (c.get(k)?.converted ?? 0);
     return { channel: k, effect: mature > 0 ? round(converted / mature - R0) : null, matureBase: b.get(k)?.mature ?? 0, matureCur: c.get(k)?.mature ?? 0 };
   }).sort((x, y) => Math.abs(y.effect ?? 0) - Math.abs(x.effect ?? 0));
-  return { total: round(total), rateBase: round(R0), rateCur: round(R1), mix: round(mix), within: round(within), churn: round(churn), residual: round(total - mix - within), rows, solo, excluded,
+  return { total: round(total), rateBase: round(R0), rateCur: round(R1), mix: round(mix), within: round(within), churn: round(churn), residual: round(total - mix - within), rows, solo, excluded, unripe,
     onlyBase: keys.filter(k => !c.has(k)), onlyCur: keys.filter(k => !b.has(k)) };
 }
 
@@ -124,7 +127,7 @@ export function comparability(base, cur) {
   const small = [...base.flags, ...cur.flags].filter(f => f.code === 'SMALL_N').map(f => f.channel);
   if (small.length) caution.push(`小样本渠道：${[...new Set(small)].join('、')}`);
   const missing = [...base.flags, ...cur.flags].filter(f => f.code === 'MISSING' || f.code === 'ZERO_DENOMINATOR').map(f => f.channel);
-  if (missing.length) caution.push(`缺数渠道不在比较里：${[...new Set(missing)].join('、')}`);
+  if (missing.length) caution.push(`缺数或已成熟为 0 的渠道：${[...new Set(missing)].join('、')}`);
   return { level: blocking.length ? 'not-comparable' : caution.length ? 'reference-only' : 'comparable', blocking, caution };
 }
 
@@ -159,8 +162,9 @@ export function checkSnapshot(input, opts = {}) {
       const small = v => Math.abs(v) < TOL;
       const churned = d.onlyBase.length > 0 || d.onlyCur.length > 0;
       const mainly = churned ? '主要' : '全部', inc = churned ? `，其中渠道增减 ${pp(d.churn)}` : '';
-      if (d.excluded.length) verdicts.push({ allow: true, text: `有一期缺数的渠道两期都剔掉了：${d.excluded.join('、')}。下面只比其余渠道（${pct(d.rateBase)} → ${pct(d.rateCur)}），和上面各期的合计不是一个数` },
-        { allow: false, text: `不能用「${d.excluded.join('、')}」解释汇总变化：缺数不是没有人` });
+      const out = [...d.excluded, ...d.unripe];
+      if (out.length) verdicts.push({ allow: true, text: `两期都剔掉的渠道：${[d.excluded.length ? `${d.excluded.join('、')}（有一期缺数）` : '', d.unripe.length ? `${d.unripe.join('、')}（有一期咨询了但还没人成熟）` : ''].filter(Boolean).join('；')}。下面只比其余渠道（${pct(d.rateBase)} → ${pct(d.rateCur)}），和上面各期的合计不是一个数` },
+        { allow: false, text: `不能用「${out.join('、')}」解释汇总变化：缺数或还没成熟，不是没有人` });
       if (small(d.total) && small(d.mix) && small(d.within) && !moved.length) verdicts.push({ allow: true, text: `汇总成熟转化率基本没变（${pp(d.total)}）${hedge}` });
       else if (small(d.total) && small(d.mix) && small(d.within) && !(moved.some(x => x.rateCur > x.rateBase) && moved.some(x => x.rateCur < x.rateBase))) verdicts.push(
         { allow: true, text: `汇总成熟转化率基本没变（${pp(d.total)}）。个别渠道有变化，但占比小，没有影响汇总：${moved.map(x => `${x.channel} ${pct(x.rateBase)} → ${pct(x.rateCur)}（占已成熟 ${pct(x.shareCur)}）`).join('；')}${hedge}` });
@@ -179,8 +183,13 @@ export function checkSnapshot(input, opts = {}) {
       }
       // 主次：和总变化同方向的渠道，按「只变它一个」的影响排。整月对截至同日，人数本来就不等长，换人数算出来的影响没有意义，不排
       const uneven = base.type === 'last-full-month' && cur.type === 'current-to-date';
-      const drivers = small(d.total) || uneven ? [] : d.solo.filter(x => x.effect !== null && Math.sign(x.effect) === Math.sign(d.total) && !small(x.effect));
-      if (drivers.length) verdicts.push({ allow: true, text: `只让一个渠道变、其余停在基期来看，影响从大到小：${drivers.map(x => `${x.channel}（已成熟 ${x.matureBase} → ${x.matureCur} 人）${pp(x.effect)}`).join('；')}。说主因按这个顺序，几项相加不等于总变化${hedge}` });
+      // 渠道有进有出时也不排：可能只是改名或换了归类，单看消失的那个会把它误当主因。结构影响很小时，只排转化率自己变了的渠道
+      const swapped = d.onlyBase.length > 0 && d.onlyCur.length > 0;
+      const same = x => Math.sign(x.effect) === Math.sign(d.total), vary = new Set(d.rows.filter(x => !small(x.within)).map(x => x.channel));
+      const ranked = small(d.total) || uneven || swapped ? [] : d.solo.filter(x => x.effect !== null && !small(x.effect) && (!small(d.mix) || vary.has(x.channel)));
+      const drivers = ranked.filter(same), offset = ranked.filter(x => !same(x));
+      if (swapped) verdicts.push({ allow: false, text: `渠道有进有出（没了：${d.onlyBase.join('、')}；新来：${d.onlyCur.join('、')}）：可能只是改名或换了归类，核对前不排渠道主次` });
+      if (drivers.length) verdicts.push({ allow: true, text: `只让一个渠道变、其余停在基期来看，影响从大到小：${drivers.map(x => `${x.channel}（已成熟 ${x.matureBase} → ${x.matureCur} 人）${pp(x.effect)}`).join('；')}。${offset.length ? `反方向抵掉一部分的：${offset.map(x => `${x.channel} ${pp(x.effect)}`).join('；')}。` : ''}说主因按这个顺序，几项相加不等于总变化${hedge}` });
       if (moved.some(x => x.rateCur > x.rateBase) && moved.some(x => x.rateCur < x.rateBase)) verdicts.push({ allow: false, text: '各渠道方向不一致，不能用一句「转化变好了」或「转化变差了」概括，要分渠道说' });
       if (churned) verdicts.push({ allow: false, text: `渠道有增减（只在基期有已成熟的人：${d.onlyBase.join('、') || '无'}；只在本期有：${d.onlyCur.join('、') || '无'}）：先确认是真的新开、停掉，还是没给数，确认前不写成渠道策略的效果` });
       if (uneven) verdicts.push({ allow: false, text: '不能拿整月人数和截至同日的人数比多少，也不拿这组比较排渠道主次' });
@@ -217,7 +226,7 @@ export function renderSnapshot(r) {
     const d = c.decomposition;
     if (d && c.level !== 'not-comparable') {
       L.push('', '| 渠道 | 占比（基期 → 本期） | 转化率（基期 → 本期） | 结构变化贡献 | 渠道内变化贡献 | 只变这个渠道，汇总变多少 |', '|---|---|---|---|---|---|');
-      for (const x of d.rows) L.push(`| ${x.channel} | ${pct(x.shareBase)} → ${pct(x.shareCur)} | ${pct(x.rateBase)} → ${pct(x.rateCur)} | ${pp(x.mix)} | ${pp(x.within)} | ${c.baseType === 'last-full-month' ? '不排（时长不同）' : pp(d.solo.find(s => s.channel === x.channel)?.effect ?? null)} |`);
+      for (const x of d.rows) L.push(`| ${x.channel} | ${pct(x.shareBase)} → ${pct(x.shareCur)} | ${pct(x.rateBase)} → ${pct(x.rateCur)} | ${pp(x.mix)} | ${pp(x.within)} | ${c.baseType === 'last-full-month' ? '不排（时长不同）' : d.onlyBase.length && d.onlyCur.length ? '不排（渠道有进有出）' : pp(d.solo.find(s => s.channel === x.channel)?.effect ?? null)} |`);
       L.push(`| **合计** | | | ${pp(d.mix)} | ${pp(d.within)} | （不可相加）|`, '', `汇总变化 ${pp(d.total)} = 结构变化 ${pp(d.mix)}${d.onlyBase.length || d.onlyCur.length ? `（其中渠道增减 ${pp(d.churn)}）` : ''} + 渠道内变化 ${pp(d.within)}`);
     }
     L.push('', '能下的结论：', ...(c.verdicts.filter(v => v.allow).map(v => `- ${v.text}`)), '', '不能下的结论：', ...(c.verdicts.filter(v => !v.allow).map(v => `- ${v.text}`)));
