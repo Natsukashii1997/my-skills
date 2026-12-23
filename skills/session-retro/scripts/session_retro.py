@@ -2060,7 +2060,7 @@ def check_headings(text):
     """像提案标题、但写法认不出的：结论写不回去，「待决提案」卡也列不出这一条。已有正经标题的编号，别处再提到不算。"""
     good = {id_ for _, id_ in item_headings(text, ITEM_HEAD)}
     return [{"id": id_, "line": index + 1, "problem": "标题写法认不出，结论写不回去，「待决提案」卡也列不出这一条",
-             "expected": "### %s 标题（三级标题，编号后面空一格）" % id_}
+             "expected": "### %s 标题（三级标题，编号后面空一格；不是提案就别用编号开头）" % id_}
             for index, id_ in item_headings(text, ITEM_LIKE) if id_ not in good]
 
 
@@ -2095,7 +2095,8 @@ def cmd_decide(args):
     for index, id_ in reversed(heads):  # 从后往前写，前面的行号不变
         old = verdict_lines(lines, index)
         if id_ not in picks:
-            state.append((id_, lines[old[-1]][len(VERDICT_LINE):] if old else ""))  # 几行都有时卡片按最后一行算
+            now = lines[old[-1]][len(VERDICT_LINE):] if old else ""  # 和卡片一样：几行都有时看最后一行
+            state.append((id_, next((word for _, word in VERDICTS if now.startswith(word)), "")))
             continue
         state.append((id_, picks[id_]))
         if len(old) > 1 or (old and not lines[old[0]].startswith(tuple(VERDICT_LINE + word for _, word in VERDICTS))):
@@ -2114,7 +2115,7 @@ def cmd_decide(args):
     done = ["%s %s" % (word, "、".join(id_ for id_ in ids if picks.get(id_) == word)) for _, word in VERDICTS if word in picks.values()]
     out = ["已写回 %d 条：%s" % (len(picks), "；".join(done))] + replaced[::-1]
     for label, ids in (("还没有结论的 %d 条：%s", [id_ for id_, word in state[::-1] if not word]),
-                       ("延期的 %d 条，「待决提案」卡还会再列：%s", [id_ for id_, word in state[::-1] if word.startswith("延期")])):
+                       ("延期的 %d 条，还算没定：%s", [id_ for id_, word in state[::-1] if word == "延期"])):
         if ids:
             out.append(label % (len(ids), "、".join(ids)))
     sys.stdout.write("\n".join(out) + "\n")

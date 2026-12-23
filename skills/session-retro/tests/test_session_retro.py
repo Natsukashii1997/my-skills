@@ -1471,8 +1471,8 @@ class DecideTests(unittest.TestCase):
                 found.append(cur)
             elif line.startswith("#"):
                 cur = None
-            elif cur and line.startswith(("- 结论：采纳", "- 结论：否决")):
-                decided.add(cur)
+            elif cur and line.startswith("- 结论："):  # 几行都有时后面的盖掉前面的
+                (decided.add if line.startswith(("- 结论：采纳", "- 结论：否决")) else decided.discard)(cur)
         return [x for x in found if x not in decided]
 
     def test_writes_each_verdict_right_under_its_heading(self):
@@ -1487,11 +1487,12 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(text, want)  # 只多这四行，文件头的「- 结论：」总览和别的内容一个字不动
         self.assertIn("已写回 4 条：采纳 A1、D1；否决 B1；延期 C1", out)
         self.assertIn("还没有结论的 1 条：A2", out)
-        self.assertIn("延期的 1 条，「待决提案」卡还会再列：C1", out)
+        self.assertIn("延期的 1 条，还算没定：C1", out)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         # 卡片那边：采纳、否决的不再列，没提到的和延期的照列
         self.assertEqual(self.still_open(self.PROPOSAL), ["A1", "A2", "B1", "C1", "D1"])
         self.assertEqual(self.still_open(text), ["A2", "C1"])
+        self.assertNotIn("卡", out)  # 卡片每条只列一次，延期的不会再列，这里不许诺
         self.assertEqual(run_cli(["check", str(self.path)])[0], 0)  # 写回之后 check 照样通过
 
     def test_day_defaults_to_today(self):
@@ -1513,9 +1514,20 @@ class DecideTests(unittest.TestCase):
         self.assertIn("还没有结论的 3 条：B1、C1、D1", out)  # A2 上次已经定了，不算没提到
         self.assertNotIn("延期的", out)
         code, out, _ = self.decide("--defer", "B1", "--said", "B1 等等", "--day", "2026-11-09")
-        self.assertIn("延期的 1 条，「待决提案」卡还会再列：B1", out)
+        self.assertIn("延期的 1 条，还算没定：B1", out)
         out = self.decide("--reject", "D1", "--said", "D1 不要", "--day", "2026-11-10")[1]
-        self.assertIn("延期的 1 条，「待决提案」卡还会再列：B1", out)  # 上次延期、这次没提到的也算
+        self.assertIn("延期的 1 条，还算没定：B1", out)  # 上次延期、这次没提到的也算
+
+    def test_untouched_items_are_counted_the_way_the_card_reads_them(self):
+        """没点名的条目照卡片的认法算：几行都有时看最后一行，不是采纳、否决的都算没定。"""
+        odd = (self.PROPOSAL.replace("- 记录落点：y\n", "- 结论：采纳（2026-11-01，x）\n- 结论：延期（2026-11-02，y）\n")
+               .replace("- 记录落点：z\n", "- 结论：先写一句话，再写依据\n")
+               .replace("- 落点：Vault\n", "- 结论：延期（2026-11-01，x）\n- 结论：否决（2026-11-02，y）\n"))
+        self.path.write_text(odd, encoding="utf-8")
+        code, out, err = self.decide("--adopt", "A1", "--said", "A1 批准")
+        self.assertEqual(code, 0, err)
+        self.assertIn("还没有结论的 2 条：B1、D1\n延期的 1 条，还算没定：A2\n", out)
+        self.assertEqual(self.still_open(self.path.read_text(encoding="utf-8")), ["A2", "B1", "D1"])
 
     def test_refuses_without_writing_anything(self):
         twice = self.PROPOSAL.replace(self.HEADS["A2"], self.HEADS["A2"].replace("A2", "A1"))
@@ -1567,6 +1579,7 @@ class DecideTests(unittest.TestCase):
         flagged = re.findall(r"第 (\d+) 行 ([A-Z]\d+)：标题", out)
         self.assertEqual(flagged, [("9", "B1"), ("11", "C1"), ("13", "D1"), ("20", "A2")], out)
         self.assertIn("应写成：### B1 标题", out)
+        self.assertIn("不是提案就别用编号开头", out)
         self.assertEqual(self.still_open(body), ["A1"])  # 报出来的正是卡片认不出的那几条
 
     def test_check_flags_items_written_as_bold_paragraphs(self):
