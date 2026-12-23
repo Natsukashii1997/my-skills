@@ -1487,6 +1487,7 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(text, want)  # 只多这四行，文件头的「- 结论：」总览和别的内容一个字不动
         self.assertIn("已写回 4 条：采纳 A1、D1；否决 B1；延期 C1", out)
         self.assertIn("还没有结论的 1 条：A2", out)
+        self.assertIn("延期的 1 条，「待决提案」卡还会再列：C1", out)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         # 卡片那边：采纳、否决的不再列，没提到的和延期的照列
         self.assertEqual(self.still_open(self.PROPOSAL), ["A1", "A2", "B1", "C1", "D1"])
@@ -1510,10 +1511,17 @@ class DecideTests(unittest.TestCase):
         self.assertIn(self.HEADS["A1"] + "- 结论：采纳（2026-11-08，常浩在会话里回「A1 还是批了」）\n- 记录落点：x\n", text)
         self.assertIn("A1 原来是：延期（2026-11-06，", out)
         self.assertIn("还没有结论的 3 条：B1、C1、D1", out)  # A2 上次已经定了，不算没提到
+        self.assertNotIn("延期的", out)
+        code, out, _ = self.decide("--defer", "B1", "--said", "B1 等等", "--day", "2026-11-09")
+        self.assertIn("延期的 1 条，「待决提案」卡还会再列：B1", out)
+        out = self.decide("--reject", "D1", "--said", "D1 不要", "--day", "2026-11-10")[1]
+        self.assertIn("延期的 1 条，「待决提案」卡还会再列：B1", out)  # 上次延期、这次没提到的也算
 
     def test_refuses_without_writing_anything(self):
         twice = self.PROPOSAL.replace(self.HEADS["A2"], self.HEADS["A2"].replace("A2", "A1"))
         glued = self.PROPOSAL.replace("### B1 ", "### B1（G-??）")
+        body_line = self.PROPOSAL.replace("- 记录落点：y\n", "- 建议原文：\n- 结论：先写一句话，再写依据\n")
+        two = self.PROPOSAL.replace("- 记录落点：y\n", "- 结论：延期（2026-11-01，x）\n- 结论：采纳（2026-11-02，y）\n")
         ok = ["--said", "批准"]
         cases = {
             "没有这个编号": (self.PROPOSAL, ["--adopt", "A1,A9"] + ok, "A9"),
@@ -1521,6 +1529,8 @@ class DecideTests(unittest.TestCase):
             "编号出现两次": (twice, ["--adopt", "A1"] + ok, "A1"),
             "编号贴着括号，认不出": (glued, ["--adopt", "A1,B1"] + ok, "B1"),
             "一条写了两种结论": (self.PROPOSAL, ["--adopt", "A1", "--reject", "A1,A2"] + ok, "A1"),
+            "正文里有一行「- 结论：」不是采纳、否决、延期": (body_line, ["--adopt", "A1,A2"] + ok, "A2 下面第 13 行"),
+            "一条下面有两行结论": (two, ["--adopt", "A1,A2"] + ok, "A2 下面第 12、13 行"),
             "没给编号": (self.PROPOSAL, ok, "编号"),
             "原话是空的": (self.PROPOSAL, ["--adopt", "A1", "--said", " \n "], "原话"),
             "日期写错": (self.PROPOSAL, ["--adopt", "A1", "--day", "11-06"] + ok, "11-06"),
@@ -1558,6 +1568,24 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(flagged, [("9", "B1"), ("11", "C1"), ("13", "D1"), ("20", "A2")], out)
         self.assertIn("应写成：### B1 标题", out)
         self.assertEqual(self.still_open(body), ["A1"])  # 报出来的正是卡片认不出的那几条
+
+    def test_check_flags_items_written_as_bold_paragraphs(self):
+        # 真实出现过：整份提案用「**D1 …**」一行当标题，卡片一条都认不出
+        body = "## A 规则提案\n\n**A1 先确认统计口径**\n- 记录落点：x\n\n##### B1 级别太深\n\n- **C1 列表里提到的不算**\n"
+        self.path.write_text(body, encoding="utf-8")
+        code, out, _ = run_cli(["check", str(self.path)])
+        self.assertEqual((code, re.findall(r"第 (\d+) 行 ([A-Z]\d+)：标题", out)), (1, [("3", "A1"), ("6", "B1")]), out)
+        self.assertEqual(self.still_open(body), [])
+
+    def test_check_leaves_mentions_and_signal_groups_alone(self):
+        # 有正经标题的编号，别处再提到不算；信号组编号（S、L、U……）不是提案；对话回复里的标题卡片不读
+        mentions = "\n**A1 和 B1 是一回事**\n\n#### A1 怎么量\n\n#### S3 明细（3 次）\n\n**L1 三条消息**\n"
+        self.path.write_text(self.PROPOSAL + "\n## 附：明细\n" + mentions, encoding="utf-8")
+        code, out, _ = run_cli(["check", str(self.path)])
+        self.assertEqual(code, 0, out)
+        reply = self.tmp / "回复.md"
+        reply.write_text("### A1（最值得批）先确认统计口径\n\n**B1 模拟器超时**\n", encoding="utf-8")
+        self.assertEqual(run_cli(["check", str(reply)])[0], 0)
 
 
 class RejectionGuardTests(unittest.TestCase):
