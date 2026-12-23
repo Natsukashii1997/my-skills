@@ -1916,6 +1916,16 @@ def loose_counts(text, quoted_name, count, taken):
 
 D_FIELDS = ("重复信号", "常浩在替 AI 做什么", "建议做法", "落点", "怎么量")
 D_HEADING = re.compile(r"(?m)^#{2,4}\s*(D\d+)\b")
+SESSION_CITE = re.compile(r"\.jsonl(?:\.\w+)?:\d+")  # 会话出处「文件:行号」；应用日志、规则文件的行号不算
+
+
+def d_items(text):
+    """D 类各条：[(编号, 标题在第几行, 标题下面的正文)]。"""
+    found = []
+    for m in D_HEADING.finditer(text):
+        end = re.compile(r"(?m)^#{1,4}\s").search(text, m.end())
+        found.append((m.group(1), text.count("\n", 0, m.start()) + 1, text[m.end():end.start() if end else len(text)]))
+    return found
 
 
 def check_total(signal, shorts):
@@ -1990,11 +2000,7 @@ def check_d_items(text, shorts=()):
     """D 类每条要有五项；重复信号要列 S / L 编号，有 S 组的，等于按钮、等于推荐都要写出次数（为 0 也写）；
     合组的合计要能由列出的各组相加核对。"""
     problems = []
-    heads = list(D_HEADING.finditer(text))
-    for m in heads:
-        end = re.compile(r"(?m)^#{1,4}\s").search(text, m.end())
-        body = text[m.end():end.start() if end else len(text)]
-        line = text.count("\n", 0, m.start()) + 1
+    for id_, line, body in d_items(text):
         fields = {}
         # 只认没有缩进的顶层字段；缩进子项里的「- 落点：」是说明，不算主字段
         found = list(re.finditer(r"(?m)^[-*][ \t]*\**(%s)\**[ \t]*[：:]" % "|".join(re.escape(x) for x in D_FIELDS), body))
@@ -2003,24 +2009,31 @@ def check_d_items(text, shorts=()):
             fields.setdefault(f.group(1), body[f.end():found[i + 1].start() if i + 1 < len(found) else len(body)])
         missing = [x for x in D_FIELDS if x not in fields]
         if missing:
-            problems.append({"id": m.group(1), "line": line, "problem": "缺「%s」" % "」「".join(missing),
+            problems.append({"id": id_, "line": line, "problem": "缺「%s」" % "」「".join(missing),
                              "expected": "五项都写：" + "、".join(D_FIELDS)})
         signal = fields.get("重复信号")
         if signal is None:
             continue
         if not ANY_ID.search(signal):
-            problems.append({"id": m.group(1), "line": line, "problem": "重复信号没列 S / L 编号",
+            problems.append({"id": id_, "line": line, "problem": "重复信号没列 S / L 编号",
                              "expected": "列出涉及的每个 S / L 编号"})
         elif S_ID.search(signal):
             # 等于按钮、等于推荐后面（或前面）要有数字，为 0 也写
             lack = [x for x in ("等于按钮", "等于推荐")
                     if not re.search(r"%s\s*[:：]?\s*\d+|\d+\s*次?\s*%s" % (x, x), signal)]
             if lack:
-                problems.append({"id": m.group(1), "line": line, "problem": "重复信号没写「%s」几次" % "」「".join(lack),
+                problems.append({"id": id_, "line": line, "problem": "重复信号没写「%s」几次" % "」「".join(lack),
                                  "expected": "重复信号里写等于按钮几次、等于推荐几次，为 0 也写"})
             for problem, expected in check_total(signal, shorts):
-                problems.append({"id": m.group(1), "line": line, "problem": problem, "expected": expected})
+                problems.append({"id": id_, "line": line, "problem": problem, "expected": expected})
     return problems
+
+
+def check_d_sources(text):
+    """D 类每条也要有会话出处，用户才能顺着找回原话。"""
+    return [{"id": id_, "line": line, "problem": "没写会话出处",
+             "expected": "加一行「- 依据：」，从 signals.md 第四节这几个编号下面照抄出处，文件:行号（时间）"}
+            for id_, line, body in d_items(text) if not SESSION_CITE.search(body)]
 
 
 # 提案的标题和结论怎么写。每周的「待决提案」卡（digital-twin hermes/scripts/proposal_digest.py）按同样的写法认：三级标题、
@@ -2133,8 +2146,8 @@ def cmd_check(args):
         return 2
     seen, problems = check_proposal(text, shorts)
     problems += check_d_items(text, shorts)
-    if proposal.name == "提案.md":  # 卡片只读这个文件，对话回复里的标题随便写
-        problems += check_headings(text)
+    if proposal.name == "提案.md":  # 卡片只读这个文件；对话回复里的标题随便写，也不用带出处
+        problems += check_headings(text) + check_d_sources(text)
     lines = ["提到的 S 组：%s" % ("、".join(seen) or "无")]
     for item in problems:
         lines.append("- 第 %d 行 %s：%s。应写成：%s" % (item["line"], item["id"], item["problem"], item["expected"]))
@@ -2189,7 +2202,7 @@ def build_parser():
     add_rule_args(match)
     match.set_defaults(func=cmd_match)
 
-    check = sub.add_parser("check", help="查提案或对话回复草稿：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有、合组合计能不能由列出的各组相加得到；提案.md 的标题「待决提案」卡认不认得出")
+    check = sub.add_parser("check", help="查提案或对话回复草稿：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有、合组合计能不能由列出的各组相加得到；提案.md 的标题「待决提案」卡认不认得出，D 类有没有写会话出处")
     check.add_argument("proposal", help="提案.md 路径")
     check.add_argument("--signals", help="signals.json 路径，默认和提案同目录")
     check.set_defaults(func=cmd_check)

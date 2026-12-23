@@ -1445,6 +1445,7 @@ class DecideTests(unittest.TestCase):
         "## A 规则提案\n\n" + HEADS["A1"] + "- 记录落点：x\n- 依据：……\n\n" + HEADS["A2"] + "- 记录落点：y\n\n"
         "## B 坑提案\n\n" + HEADS["B1"] + "- 记录落点：z\n\n## C 决定\n\n" + HEADS["C1"] + "- 落点：Vault\n\n"
         "## D 自动化\n\n" + HEADS["D1"] + "- 重复信号：L1 3 条消息、3 个会话\n- 常浩在替 AI 做什么：搬运\n"
+        "- 依据：~/.claude/projects/-Users-demo/1111.jsonl:12（2026-10-30 10:00）\n"
         "- 建议做法：〔做成 skill〕\n- 落点：my-skills\n- 怎么量：下期 L 组\n\n"
         "## 已覆盖（不出提案）\n\n### E1 表头用中文 · 已有\n- 规则里已经写了\n")
 
@@ -1599,6 +1600,24 @@ class DecideTests(unittest.TestCase):
         reply = self.tmp / "回复.md"
         reply.write_text("### A1（最值得批）先确认统计口径\n\n**B1 模拟器超时**\n", encoding="utf-8")
         self.assertEqual(run_cli(["check", str(reply)])[0], 0)
+
+    def test_check_wants_a_session_source_for_every_d_item(self):
+        # 盲测出现过：D 类只写了 L 编号和应用日志的行号，顺着找不回原话
+        item = "### D%d 放行 · 多次\n- 重复信号：L1 3 条消息、3 个会话\n%s- 常浩在替 AI 做什么：x\n- 建议做法：x\n- 落点：x\n- 怎么量：x\n\n"
+        cites = ("", "- 依据：~/Library/Logs/app/main1.log:44996（10:00）\n",
+                 "- 依据：~/.claude/projects/-Users-demo/1111.jsonl:12（2026-10-30 10:00）\n",
+                 "- 依据：\n  - ~/.codex/sessions/2026/10/30/rollout-1.jsonl.zst:5（2026-10-30 14:00）\n")
+        body = "## D 自动化\n\n" + "".join(item % (i, cite) for i, cite in enumerate(cites, 1))
+        self.path.write_text(body, encoding="utf-8")
+        code, out, _ = run_cli(["check", str(self.path)])
+        self.assertEqual((code, re.findall(r"第 (\d+) 行 (D\d)：没写会话出处", out)), (1, [("3", "D1"), ("10", "D2")]), out)
+        self.assertIn("共 2 处要改", out)
+        self.assertIn("signals.md 第四节", out)
+        reply = self.tmp / "回复.md"  # 对话回复里不用带出处
+        reply.write_text(body, encoding="utf-8")
+        self.assertEqual(run_cli(["check", str(reply)])[0], 0)
+        example = (Path(__file__).resolve().parent.parent / "references" / "proposal-format.md").read_text(encoding="utf-8")
+        self.assertEqual((len(sr.d_items(example)), sr.check_d_sources(example)), (1, []))  # 给人照抄的示例自己要过得了
 
 
 class RejectionGuardTests(unittest.TestCase):
