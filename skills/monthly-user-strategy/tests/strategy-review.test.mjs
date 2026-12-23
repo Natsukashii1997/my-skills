@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, existsSync, rmSy
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { checkSnapshot } from '../scripts/snapshot-check.mjs';
+import { checkSnapshot, renderSnapshot } from '../scripts/snapshot-check.mjs';
 import { buildInputs, loadCards, parseDay, renderCards } from '../scripts/inputs-check.mjs';
 import { buildHandoff, checkOpportunity, DROPPED_METRIC } from '../scripts/handoff.mjs';
 
@@ -44,6 +44,22 @@ test('I7 M3 M4 快照：同一学业阶段标签和阶段矛盾不可比；缺�
   for (const k of ['MISSING_INQUIRIES', 'SMALL_N', 'MATURITY_UNKNOWN']) assert.ok(flags.includes(k), k);
   assert.match(miss.r.periods[1].flags[0].text, /转化率照算/);
   assert.match(checkSnapshot(snap([{ period: '本期', channels: [] }])).errors.join(), /没有任何渠道数据/);
+});
+
+test('两个基期数字完全相同：只当一份证据，并记进缺口', () => {
+  const A = [ch('咨询池', 100, 80, 24), ch('主动转介', 100, 80, 48)], cur = { period: '本期', channels: [ch('咨询池', 200, 160, 48), ch('主动转介', 75, 60, 36)] };
+  const dup = snap([{ period: '去年同月', channels: A }, { period: '去年同一学业阶段', channels: [A[1], A[0]] }, cur]);
+  assert.match(checkSnapshot(dup).notes.join(), /只当一份证据/);
+  assert.match(renderSnapshot(checkSnapshot(dup)), /目标月自己的差距写「不知道」/);
+  assert.ok(full({ snapshot: f(dup) }).gaps.some(g => /只当一份证据/.test(g.what)));
+  assert.deepEqual(checkSnapshot(snap([{ period: '去年同月', channels: [ch('咨询池', 100, 80, 25)] }, { period: '去年同一学业阶段', channels: [ch('咨询池', 100, 80, 24)] }, cur])).notes, []);
+});
+
+test('原声时间窗晚于截至日：标出来请来源说明，不当采集时段', () => {
+  const v = load('voice-observation.json'), win = window => full({ voice: [f({ ...v, payload: { ...v.payload, window } })] }).gaps.some(g => /时间窗从/.test(g.what));
+  assert.equal(win({ from: '2026-12-01', to: '2027-01-10' }), true);
+  assert.equal(win({ from: '2026-11-01', to: '2026-11-25' }), false);
+  assert.equal(win(undefined), false);
 });
 
 // ---------- 输入核对 ----------
@@ -131,6 +147,9 @@ test('I5 金额绊线：该拦的拦，元旦、转化率、页码不误拦；�
   for (const t of ['免费送 3 节课', '买 10 送 2', '每课时 £45', '到手价 500 块', '直降 300', '首单优惠 20%', 'RMB 3000 以内', '全线 8 折', '八五折', '赠 2 课时', '满 1000 减 100', '总价 4000 元']) assert.ok(hit('forPromotion', { direction: t }), `漏拦：${t}`);
   for (const t of ['2027 元旦后返校', '2026元旦', '转化率降 10% 就停', '8 折页', '维持原价方向']) assert.ok(!hit('node', t), `误拦：${t}`);
   assert.ok(hit('tradeoff', '全线 8 折，立减 ¥500'));
+  assert.ok(!hit('forPromotion', { direction: '不动价', questions: ['现行新签赠课要不要动'] }));
+  assert.ok(hit('forPromotion', { direction: '不动价', questions: ['赠 2 课时行不行'] }));
+  assert.ok(hit('forPromotion', { direction: '做赠课' }));
   assert.ok(!hit('tradeoff', '不做立减，卡价格的人会继续流失'));
 });
 

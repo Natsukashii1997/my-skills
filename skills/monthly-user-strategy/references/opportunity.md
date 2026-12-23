@@ -61,7 +61,7 @@ node scripts/handoff.mjs <工作目录>/opportunities.json --inputs <工作目�
 
 `report.objectId` 只用字母、数字和 `. _ : -`（如 `RPT-2026-12`，演示数据前加 `DEMO-`），不用标题。
 
-取舍（`tradeoff`）和放弃原因里可以谈「降价」「立减」这类做法，但不写数字；`constraints`、`doNot`、反例、替代解释不扫。金额检查按关键词，会漏，写的人自己先守住。
+取舍（`tradeoff`）、放弃原因和给试算的问题（`forPromotion.questions`）里可以谈「降价」「立减」「现行赠课」这类做法，但不写数字；`constraints`、`doNot`、反例、替代解释不扫。金额检查按关键词，会漏，写的人自己先守住。
 
 脚本逐条查上表，查到金额或具体优惠、自己写的采纳、主推没核对、没有放弃项、等级越级（带着候选的主推再判一次）就拦（退出码 2，不写文件）。通过后产出一个 `strategy_report` 加若干 `strategy_opportunity`，格式是牛马之家 Skill 并行开发批次的 `nmh-handoff/1.0`：演示还是真实、可见范围、依赖哪些上游对象，都从 `inputs.json` 继承；「本人决定」一律 `none`。
 

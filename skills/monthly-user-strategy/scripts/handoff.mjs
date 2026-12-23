@@ -32,7 +32,7 @@ const MONEY_RE = new RegExp([
 // 不带数字但已经是具体优惠形式：取舍和放弃原因里要能谈到它，其余字段不写
 const OFFER_RE = /半价|对折|免费送|赠课|立减|满减|到手价/;
 const SKIP_MONEY = /constraints|doNot|forbidden|notPushSku|counterEvidence|alternativeExplanations|gaps|note/i;
-const SKIP_OFFER = /dropReason|tradeoff|^name$/i;
+const SKIP_OFFER = /dropReason|tradeoff|questions|^name$/i; // 问题里可以提现行活动（「现行赠课要不要动」），写数字仍拦
 
 const filled = v => Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && String(typeof v === 'object' ? JSON.stringify(v) : v).trim() !== '' && (typeof v !== 'object' || Object.keys(v).length > 0);
 const text = v => typeof v === 'string' ? v : JSON.stringify(v ?? '');

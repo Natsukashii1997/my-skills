@@ -123,7 +123,7 @@ export function checkSnapshot(input, opts = {}) {
   const payload = input?.payload ?? input ?? {};
   const meta = input?.payload ? { objectId: input.objectId, revision: input.revision, asOf: input.asOf, sourceMode: input.sourceMode } : {};
   const errors = [];
-  if (typeof payload !== 'object') return { meta, metricDefinition: null, fulfillment: null, periods: [], comparisons: [], errors: ['快照不是对象'], ok: false };
+  if (typeof payload !== 'object') return { meta, metricDefinition: null, fulfillment: null, periods: [], comparisons: [], notes: [], errors: ['快照不是对象'], ok: false };
   if (!Array.isArray(payload.periods) || !payload.periods.length) errors.push('没有 periods');
   if (!payload.metricDefinition) errors.push('没有 metricDefinition（指标口径说明）');
   const periods = (payload.periods || []).map(p => periodStats(p, opts));
@@ -163,7 +163,11 @@ export function checkSnapshot(input, opts = {}) {
     } else verdicts.push({ allow: false, text: `「${base.period}」和本期没有共同的、算得出转化率的渠道，分解不了` });
     comparisons.push({ base: base.period, baseType: base.type, current: cur.period, level: comp.level, blocking: comp.blocking, caution: comp.caution, decomposition: d, verdicts });
   }
-  return { meta, metricDefinition: payload.metricDefinition ?? null, fulfillment: payload.fulfillment ?? null, periods, comparisons, errors, ok: errors.length === 0 };
+  // 两个基期的数字一模一样：多半是同一份数据填了两栏，只能当一份证据
+  const same = [], sig = p => JSON.stringify(p.channels.map(c => [c.channel, c.inquiries, c.mature, c.converted]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+  const bases = periods.filter(p => p !== cur && p.channels.length);
+  bases.forEach((p, i) => bases.slice(i + 1).forEach(q => { if (sig(p) === sig(q)) same.push(`「${p.period}」和「${q.period}」的数字完全相同：只当一份证据，不能说两个口径都印证`); }));
+  return { meta, metricDefinition: payload.metricDefinition ?? null, fulfillment: payload.fulfillment ?? null, periods, comparisons, notes: same, errors, ok: errors.length === 0 };
 }
 
 export function renderSnapshot(r) {
@@ -181,7 +185,8 @@ export function renderSnapshot(r) {
     if (p.flags.length) L.push('', ...p.flags.map(f => `- ${f.text}`));
     L.push('');
   }
-  L.push('## 和本期比', '');
+  L.push('## 和本期比', '', '「本期」是快照截至日那一刻的观测，不等于目标月。目标月还没开始时，目标月自己的差距写「不知道」。', '');
+  if (r.notes.length) L.push(...r.notes.map(n => `- ${n}`), '');
   for (const c of r.comparisons) {
     L.push(`### ${c.base} → ${c.current}：${LEVEL[c.level]}`, '');
     for (const x of [...c.blocking, ...c.caution]) L.push(`- ${x}`);

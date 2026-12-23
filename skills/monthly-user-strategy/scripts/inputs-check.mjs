@@ -165,6 +165,9 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
     f.observationOnly = f.denominator === null;
     if (typeof f.uniqueCustomers === 'number' && both > f.uniqueCustomers) errors.push(`${o.objectId} 支持与反例去重后的人数（${both}）超过去重客户数 ${f.uniqueCustomers}`);
     findings.push(f);
+    // 协议没写 window 是采集时段还是适用时段：起点晚于截至时间时只可能是适用时段，标出来，不替来源解释
+    const from = parseDay(p.window?.from), asOfDay = new Date(new Date(o.asOf).getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    if (from && from > asOfDay) gaps.push({ what: `原声 ${o.objectId} 的时间窗从 ${from} 开始，晚于它的截至日 ${asOfDay}`, affects: '这个窗口不是采集时段；话是什么时候说的不知道，报告里不写成窗口内的观察', canProceed: true, minimalFix: '请来源写明采集时段' });
     for (const g of o.gaps || []) gaps.push({ what: `原声 ${o.objectId}：${g.what}`, affects: g.affects, canProceed: g.canProceed !== false, minimalFix: g.minimalFix });
   }
   const voiceOut = { used: findings.length > 0, count: findings.length, observationOnly: findings.length > 0 && findings.every(f => f.observationOnly), findings };
@@ -180,6 +183,7 @@ export function buildInputs({ month, cycleId, cutoff, mode = 'historical', facts
       errors.push(...snapCalc.errors.map(e => `经营快照：${e}`));
       snapOut = { present: true, ok: snapCalc.ok, objectId: o.objectId ?? null, revision: o.revision ?? null, comparable: snapCalc.comparisons.some(c => c.level === 'comparable'), comparisons: snapCalc.comparisons.map(c => ({ base: c.base, level: c.level, notes: [...c.blocking, ...c.caution] })) };
       for (const c of snapCalc.comparisons) if (c.level !== 'comparable') gaps.push({ what: `经营快照「${c.base}」和本期${c.level === 'not-comparable' ? '不可比' : '只作参考'}`, affects: '用到这组比较的结论要降级，其余不受影响', canProceed: true, minimalFix: [...c.blocking, ...c.caution].join('；') });
+      for (const n of snapCalc.notes) gaps.push({ what: `经营快照：${n}`, affects: '同比结论的印证份数', canProceed: true, minimalFix: '请来源核对两个基期是不是填了同一份数据' });
       for (const g of o.gaps || []) gaps.push({ what: `经营快照：${g.what}`, affects: g.affects, canProceed: g.canProceed !== false, minimalFix: g.minimalFix });
     }
   }
