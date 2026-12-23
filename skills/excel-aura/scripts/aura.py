@@ -798,7 +798,9 @@ def screenshot(page, png, w, h):
     if not exe:
         print("没找到 Chrome，只生成了 HTML", file=sys.stderr)
         return
-    subprocess.run([exe, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--window-size={w},{h}",
+    # --use-mock-keychain / --password-store=basic: avoid the macOS "keychain not found" dialog (issue #222).
+    subprocess.run([exe, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+                    "--use-mock-keychain", "--password-store=basic", f"--window-size={w},{h}",
                     "--force-device-scale-factor=1", f"--screenshot={pathlib.Path(png).resolve()}",
                     pathlib.Path(page).resolve().as_uri()], capture_output=True, timeout=90)
     print(png)

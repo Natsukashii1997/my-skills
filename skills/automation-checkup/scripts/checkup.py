@@ -1134,7 +1134,7 @@ def _match_any(label: str, patterns) -> bool:
 
 
 def task_meta(label: str, cfg: dict) -> tuple[str | None, str | None, str | None]:
-    """返回 (中文名, 做什么, 坏了影响)。tasks 里精确登记的优先，其次 aliases 通配。"""
+    """返回 (显示名, 做什么, 坏了影响)。tasks 里精确登记的优先，其次 aliases 通配。"""
     t = cfg.get("tasks", {}).get(label)
     t = t if isinstance(t, dict) else {}
     name = t.get("名字") if isinstance(t.get("名字"), str) else None
@@ -2146,7 +2146,7 @@ def _sort_key(it: Item):
 
 
 def _short_name(it: Item, dup_names: set[str]) -> str:
-    """开头列表里用的名字：中文名重名时（aliases 把多个任务映射成同一个名字）附上任务名。"""
+    """开头列表里用的名字：显示名重名时（aliases 把多个任务映射成同一个名字）附上任务名。"""
     return f"{it.name}（{it.label}）" if it.label and it.name in dup_names and it.name != it.label else it.name
 
 

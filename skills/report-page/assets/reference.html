@@ -1,0 +1,2806 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-default-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>申诉客诉率变化与急单试点建议 — 模拟演练报告</title>
+
+<script>
+(() => {
+  const def = "dark";
+  const q = new URLSearchParams(location.search).get("theme");
+  const h = location.hash === "#light" ? "light" : (location.hash === "#dark" ? "dark" : null);
+  const saved = (() => { try { return localStorage.getItem("rk_theme_" + def); } catch(e) { return null; } })();
+  const t = (q === "light" || q === "dark") ? q : (h || (saved === "light" || saved === "dark" ? saved : def));
+  document.documentElement.setAttribute("data-theme", t);
+})();
+</script>
+<style>
+
+:root,html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F6F8FC;
+  --bg-alt: rgba(238,243,250,0.72);
+  --nav-bg: rgba(246,248,252,0.88);
+  --panel: rgba(255,255,255,0.90);
+  --panel2: rgba(246,249,253,0.96);
+  --surf-subtle: rgba(15,23,42,0.032);
+  --surf-pill: rgba(15,23,42,0.055);
+  --line: rgba(15,23,42,0.085);
+  --line2: rgba(15,23,42,0.145);
+  --card-sheen: inset 0 1px 0 rgba(255,255,255,0.94);
+  --card-shadow: 0 2px 14px rgba(15,23,42,0.048);
+
+  --ink: #0F172A;
+  --ink2: #475569;
+  --sub: #44536A;
+
+  --acc: #1D5FD6;
+  --acc-mid: #335599;
+  --acc-soft: rgba(29,95,214,0.085);
+  --acc-line: rgba(29,95,214,0.32);
+
+  --acc2: #9A5208;
+  --acc2-soft: rgba(180,105,24,0.095);
+  --acc2-line: rgba(180,105,24,0.34);
+
+  --svg-ink: #0F172A;
+  --svg-ink2: #475569;
+  --svg-sub: #4A5D76;
+  --svg-grid: rgba(15,23,42,0.065);
+  --svg-axis: rgba(15,23,42,0.20);
+  --svg-hatch: rgba(15,23,42,0.07);
+  --svg-acc: #1D5FD6;
+  --svg-acc-soft: #3B76DF;
+  --svg-acc-mid: #558CE6;
+  --svg-acc2: #9A5208;
+  --svg-acc2-soft: #A86C2A;
+  --svg-acc2-deep: #B5502A;
+  --svg-acc2-mute: #8F6F47;
+  --svg-muted: #707E8E;
+  --svg-node-bg: rgba(255,255,255,0.96);
+  --svg-node-hub: #EEF4FD;
+  --svg-node-hu: #FDF8F1;
+  --svg-badge-bg: #FFFFFF;
+  --svg-dot-stroke: #FFFFFF;
+  --quad-acc: rgba(29,95,214,0.052);
+  --quad-amb-lo: rgba(180,105,24,0.04);
+  --quad-amb-hi: rgba(180,105,24,0.065);
+  --quad-neu: rgba(15,23,42,0.025);
+  --rib-hi: 0.22;
+  --rib-lo: 0.13;
+
+  --d-exec-bg: rgba(29,95,214,0.11);    --d-exec-bd: rgba(29,95,214,0.38);
+  --d-follow-bg: rgba(29,95,214,0.06);  --d-follow-bd: rgba(29,95,214,0.28);
+  --d-coord-bg: rgba(180,105,24,0.095); --d-coord-bd: rgba(180,105,24,0.36);
+  --d-biz-bg: rgba(180,105,24,0.16);    --d-biz-bd: rgba(180,105,24,0.48);
+  --d-other-bg: rgba(15,23,42,0.04);    --d-other-bd: rgba(15,23,42,0.18);
+  --d-hatch-bd: rgba(15,23,42,0.20);
+
+  --wc-shell: #FFFFFF; --wc-bar: #F1F5FA; --wc-side: #F7F9FC; --wc-main: #FCFDFE; --wc-hd: #F3F6FB;
+  --wc-bubble: #EDF2F8; --wc-me-bg: rgba(180,105,24,0.095); --wc-me-bd: rgba(180,105,24,0.28);
+  --wc-av: #E2E8F2; --wc-shadow: 0 18px 46px rgba(15,23,42,0.08);
+  --ba-bg: #F8FAFD; --ba-after-bg: rgba(29,95,214,0.048);
+  --dm-ai: #1D5FD6; --dm-bot-bg: rgba(75,131,226,0.28); --dm-bot-bd: rgba(29,95,214,0.44); --dm-hu: #C97A20;
+  --dm-bot-txt: #2558B8;
+  --cases-grp: #F1F5FA; --cases-sub: #FFFFFF; --cases-chat: #F6F8FC;
+  --mark-acc-bg: rgba(29,95,214,0.10); --mark-amb-bg: rgba(180,105,24,0.12);
+  --r: 12px; --r2: 8px;
+  --fb: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --fm: "JetBrains Mono", "SF Mono", Menlo, monospace;
+  --maxw: 1120px;
+  --gut: clamp(20px, 4vw, 40px);
+  --navh: 56px;
+}
+@media not print {
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #090B0E;
+  --bg-alt: rgba(14,17,22,0.56);
+  --nav-bg: rgba(9,11,14,0.82);
+  --panel: rgba(15,19,24,0.78);
+  --panel2: rgba(21,26,33,0.88);
+  --surf-subtle: rgba(255,255,255,0.028);
+  --surf-pill: rgba(255,255,255,0.055);
+  --line: rgba(255,255,255,0.08);
+  --line2: rgba(255,255,255,0.14);
+  --card-sheen: inset 0 1px 0 rgba(255,255,255,0.045);
+  --card-shadow: none;
+
+  --ink: #F2F4F2;
+  --ink2: #A6AEBA;
+  --sub: #A0AAB9;
+
+  --acc: #79E3BD;
+  --acc-mid: #4A9E84;
+  --acc-soft: rgba(121,227,189,0.10);
+  --acc-line: rgba(121,227,189,0.34);
+
+  --acc2: #DEB36A;
+  --acc2-soft: rgba(222,179,106,0.10);
+  --acc2-line: rgba(222,179,106,0.36);
+
+  --svg-ink: #E8ECE9;
+  --svg-ink2: #C4C9D1;
+  --svg-sub: #A2ACB9;
+  --svg-grid: rgba(255,255,255,0.05);
+  --svg-axis: rgba(255,255,255,0.15);
+  --svg-hatch: rgba(255,255,255,0.08);
+  --svg-acc: #79E3BD;
+  --svg-acc-soft: #59AE94;
+  --svg-acc-mid: #4A9E84;
+  --svg-acc2: #DEB36A;
+  --svg-acc2-soft: #C7A269;
+  --svg-acc2-deep: #D49468;
+  --svg-acc2-mute: #A68A5C;
+  --svg-muted: #7C8794;
+  --svg-node-bg: rgba(16,20,25,0.93);
+  --svg-node-hub: rgba(21,26,32,0.96);
+  --svg-node-hu: rgba(22,21,18,0.93);
+  --svg-badge-bg: #0F1217;
+  --svg-dot-stroke: #0E1116;
+  --quad-acc: rgba(121,227,189,0.05);
+  --quad-amb-lo: rgba(222,179,106,0.035);
+  --quad-amb-hi: rgba(222,179,106,0.055);
+  --quad-neu: rgba(255,255,255,0.025);
+  --rib-hi: 0.23;
+  --rib-lo: 0.14;
+
+  --d-exec-bg: rgba(121,227,189,0.16);   --d-exec-bd: rgba(121,227,189,0.45);
+  --d-follow-bg: rgba(121,227,189,0.09); --d-follow-bd: rgba(121,227,189,0.32);
+  --d-coord-bg: rgba(222,179,106,0.12);  --d-coord-bd: rgba(222,179,106,0.42);
+  --d-biz-bg: rgba(222,179,106,0.20);    --d-biz-bd: rgba(222,179,106,0.58);
+  --d-other-bg: rgba(255,255,255,0.05);  --d-other-bd: rgba(255,255,255,0.18);
+  --d-hatch-bd: rgba(255,255,255,0.20);
+
+  --wc-shell: #0D1015; --wc-bar: #13171F; --wc-side: #10141B; --wc-main: #0C0F14; --wc-hd: #11151C;
+  --wc-bubble: #181D27; --wc-me-bg: rgba(222,179,106,0.11); --wc-me-bd: rgba(222,179,106,0.28);
+  --wc-av: #1C222D; --wc-shadow: 0 24px 60px rgba(0,0,0,0.45);
+  --ba-bg: rgba(13,16,21,0.88); --ba-after-bg: rgba(14,22,20,0.72);
+  --dm-ai: rgba(121,227,189,0.88); --dm-bot-bg: rgba(74,158,132,0.52); --dm-bot-bd: rgba(121,227,189,0.38); --dm-hu: rgba(222,179,106,0.90);
+  --dm-bot-txt: #76C7AC;
+  --cases-grp: rgba(19,24,31,0.82); --cases-sub: rgba(11,14,19,0.80); --cases-chat: rgba(9,11,14,0.75);
+  --mark-acc-bg: rgba(121,227,189,0.14); --mark-amb-bg: rgba(222,179,106,0.14);
+}
+}
+
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--navh) + 28px)}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:400 15px/1.75 var(--fb);
+  overflow-x:clip;font-variant-numeric:tabular-nums;
+  -webkit-font-smoothing:antialiased;
+  transition:background-color .22s ease,color .22s ease;
+}
+#rk-bg{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;opacity:.88}
+h1,h2,h3,h4,p,figure,dl,dd,ul,ol{margin:0}
+h1,h2,h3{overflow-wrap:anywhere}
+a{color:var(--acc);text-decoration:none}
+code{font-family:var(--fm);font-size:.85em;background:var(--surf-subtle);border:1px solid var(--line);padding:1px 6px;border-radius:4px;color:var(--ink)}
+button{font:inherit;color:inherit;cursor:pointer}
+q{quotes:none}
+.num{font-family:var(--fm)}
+.wrap{max-width:var(--maxw);margin:0 auto;padding:0 var(--gut)}
+
+.day-exec{fill:var(--d-exec-bg)}     .day-b-exec{stroke:var(--d-exec-bd)}
+.day-follow{fill:var(--d-follow-bg)} .day-b-follow{stroke:var(--d-follow-bd)}
+.day-coord{fill:var(--d-coord-bg)}   .day-b-coord{stroke:var(--d-coord-bd)}
+.day-biz{fill:var(--d-biz-bg)}       .day-b-biz{stroke:var(--d-biz-bd)}
+.day-other{fill:var(--d-other-bg)}   .day-b-other{stroke:var(--d-other-bd)}
+.day-hatch{fill:url(#day-hz)}        .day-b-hatch{stroke:var(--d-hatch-bd)}
+
+/* BEGIN style-navigation */
+
+header.top{
+  position:sticky;top:0;z-index:50;
+  background:var(--nav-bg);
+  -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+  border-bottom:1px solid var(--line);
+}
+.top .in{max-width:var(--maxw);margin:0 auto;padding:0 var(--gut);height:var(--navh);display:flex;align-items:center;gap:16px}
+.brand{max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none;font-weight:600;font-size:14px;white-space:nowrap;display:flex;align-items:center;gap:10px;letter-spacing:.01em}
+.brand .dot{width:7px;height:7px;border-radius:50%;background:var(--acc)}
+.brand span{color:var(--sub);font-weight:400;font-size:12.5px}
+.nav{display:flex;gap:2px;margin-left:auto;overflow-x:auto;scrollbar-width:none}
+.nav::-webkit-scrollbar{display:none}
+.nav a{
+  flex:none;display:flex;align-items:center;height:var(--navh);padding:0 8px;
+  font-size:13px;color:var(--sub);border-bottom:1.5px solid transparent;transition:color .18s,border-color .18s;
+}
+.nav a:hover{color:var(--ink)}
+.nav a.on{color:var(--ink);font-weight:600;border-bottom-color:var(--acc)}
+
+.theme-sw{
+  flex:none;display:inline-flex;align-items:center;padding:2px;border-radius:999px;
+  background:var(--surf-pill);border:1px solid var(--line2);gap:2px;margin-left:6px;
+}
+.theme-sw button{
+  border:0;background:transparent;color:var(--sub);font-size:11.5px;font-weight:600;
+  padding:4px 10px;border-radius:999px;line-height:1.2;white-space:nowrap;
+  display:inline-flex;align-items:center;gap:4px;transition:background .16s,color .16s;
+}
+.theme-sw button:hover{color:var(--ink)}
+.theme-sw button.active{background:var(--panel2);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,0.14)}
+html[data-theme="light"] .theme-sw button.active{background:#FFFFFF;color:var(--ink);box-shadow:0 1px 3px rgba(15,23,42,0.12)}
+@media(max-width:1020px){.brand span{display:none}}
+@media(max-width:780px){.brand{display:none}.nav{margin-left:0}.theme-sw button span{display:none}}
+
+/* END style-navigation */
+/* BEGIN style-hero */
+
+.hero{padding:clamp(54px,7vw,88px) 0 clamp(50px,6vw,74px);border-bottom:1px solid var(--line)}
+.hero h1{font-size:clamp(28px,4.3vw,48px);line-height:1.22;font-weight:800;letter-spacing:-.02em;max-width:20em;color:var(--ink)}
+.hero h1 em{font-style:normal;color:var(--acc)}
+.hero .lede{margin-top:20px;padding-top:18px;border-top:1px solid var(--line);max-width:44em;font-size:clamp(15.5px,1.45vw,17px);line-height:1.78;color:var(--ink2)}
+.hero .lede b{color:var(--ink);font-weight:600}
+
+.hero-evid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:clamp(28px,4vw,52px);margin-top:38px;align-items:center}
+.dm-card{
+  background:var(--panel);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+  border:1px solid var(--line2);border-radius:var(--r);padding:24px 26px;
+  box-shadow:var(--card-sheen),var(--card-shadow);
+}
+.dm-hd b{display:block;font-size:15px;font-weight:600;color:var(--ink)}
+.dm-hd span{display:block;font-size:12px;color:var(--sub);margin-top:3px}
+.dm-grid{display:grid;grid-template-columns:repeat(40,minmax(0,1fr));gap:5px;margin:20px 0 22px}
+.dm-grid i{display:block;aspect-ratio:1;border-radius:50%}
+.dm-grid i.dm-ai{background:var(--dm-ai)}
+.dm-grid i.dm-bot{background:var(--dm-bot-bg);border:1px solid var(--dm-bot-bd)}
+.dm-grid i.dm-hu{background:var(--dm-hu)}
+.dm-legend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.dm-part b{display:block;font:700 25px/1.05 var(--fm);margin-bottom:5px}
+.dm-part.ai b{color:var(--acc)}
+.dm-part.bot b{color:var(--dm-bot-txt)}
+.dm-part.hu b{color:var(--acc2)}
+.dm-part span{display:block;font-size:12.5px;color:var(--ink);font-weight:600;line-height:1.35}
+.dm-part small{display:block;font-size:11.5px;color:var(--sub);margin-top:3px;line-height:1.45}
+@media(max-width:600px){.dm-grid{grid-template-columns:repeat(20,minmax(0,1fr));gap:4px}.dm-legend{grid-template-columns:1fr}}
+
+.hero-figs{list-style:none;padding:0;border-top:1px solid var(--line2)}
+.hero-figs li{display:grid;grid-template-columns:126px minmax(0,1fr);gap:18px;align-items:center;padding:16px 0;border-bottom:1px solid var(--line)}
+.hf-stat{display:flex;flex-direction:column;gap:5px;padding-right:14px;border-right:1px solid var(--line)}
+.hf-stat b{font:800 26px/1 var(--fm);color:var(--ink);white-space:nowrap;display:inline-flex;align-items:baseline;gap:3px}
+.hf-stat b .unit{font:600 14px/1 var(--fb);font-style:normal;color:var(--ink2)}
+.hf-stat b.acc{color:var(--acc)}
+.hf-stat b.amb{color:var(--acc2)}
+.hf-stat small{font-size:11.5px;font-weight:600;color:var(--sub);letter-spacing:.01em;line-height:1.3}
+.hf-desc{display:flex;flex-direction:column;gap:4px}
+.hf-desc strong{font-size:14px;font-weight:700;color:var(--ink);line-height:1.4}
+.hf-desc span{font-size:12.5px;color:var(--ink2);line-height:1.56}
+.hf-desc span b{color:var(--ink);font-weight:600}
+@media(max-width:920px){.hero-evid{grid-template-columns:1fr}}
+@media(max-width:520px){.hero-figs li{grid-template-columns:108px minmax(0,1fr);gap:12px}.hf-stat b{font-size:21px}.hf-stat b .unit{font-size:12px}}
+
+.src-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:42px;padding-top:26px;border-top:1px solid var(--line2)}
+.src-item .sk{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px}
+.src-item .sk b{font-size:13px;font-weight:600;color:var(--acc);letter-spacing:.02em}
+.src-item .sk span{font:11.5px var(--fm);color:var(--sub)}
+.src-item .sv{font-size:15.5px;font-weight:700;color:var(--ink);line-height:1.45;margin-bottom:6px}
+.src-item p{font-size:13px;color:var(--ink2);line-height:1.65}
+.src-item p b{color:var(--ink);font-weight:500}
+@media(max-width:860px){.src-strip{grid-template-columns:1fr;gap:22px}}
+
+/* END style-hero */
+/* BEGIN style-sections */
+
+.sec{padding:clamp(64px,7.5vw,94px) 0;border-bottom:1px solid var(--line)}
+.sec.alt{background:var(--bg-alt)}
+.sec-head{max-width:56em}
+.sec-no{font:600 12px/1 var(--fm);letter-spacing:.12em;color:var(--acc);text-transform:uppercase;margin-bottom:14px}
+.sec-head h2{font-size:clamp(24px,2.9vw,34px);line-height:1.3;font-weight:700;letter-spacing:-.015em;color:var(--ink)}
+.sec-head .lead{margin-top:14px;font-size:15.5px;line-height:1.8;color:var(--ink2)}
+.sec-head .lead b{color:var(--ink);font-weight:600}
+.bd{margin-top:34px;display:flex;flex-direction:column;gap:28px}
+.sub-h{margin-top:14px;padding-top:26px;border-top:1px solid var(--line);display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.sub-h h3{font-size:18px;font-weight:700;color:var(--ink);letter-spacing:-.01em}
+.sub-h .s-note{font-size:12.5px;color:var(--sub)}
+
+/* END style-sections */
+/* BEGIN style-questions */
+
+.q3-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:30px}
+.q3-card{
+  background:var(--panel);border:1px solid var(--line2);border-radius:var(--r);
+  padding:24px 26px;display:flex;flex-direction:column;gap:12px;
+  box-shadow:var(--card-sheen),var(--card-shadow);
+}
+.q3-card .qn{font:600 12px var(--fm);color:var(--acc);letter-spacing:.08em}
+.q3-card h3{font-size:18px;font-weight:700;color:var(--ink);line-height:1.4}
+.q3-card p{font-size:13.5px;color:var(--ink2);line-height:1.7}
+.q3-card .q-ans{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--sub)}
+.q3-card .q-ans b{color:var(--ink2);font-weight:500}
+.q3-foot{margin-top:16px;font-size:13px;color:var(--sub);line-height:1.7}
+@media(max-width:860px){.q3-grid{grid-template-columns:1fr}}
+
+/* END style-questions */
+/* BEGIN style-figures */
+
+.fig{margin:0}
+.vis{
+  background:var(--panel);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+  border:1px solid var(--line2);border-radius:var(--r);padding:26px 28px;
+  box-shadow:var(--card-sheen),var(--card-shadow);
+}
+.vis-head{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.vis-head .vh-t{font-size:15.5px;font-weight:600;color:var(--ink);line-height:1.45}
+.vis-head .vh-sub{font-size:12px;color:var(--sub)}
+.vis svg{display:block;width:100%;height:auto}
+.cap{margin-top:12px;font-size:12.5px;line-height:1.7;color:var(--sub)}
+.cap b{color:var(--ink2);font-weight:600}
+@media(max-width:640px){.vis{padding:18px 16px}}
+
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media(max-width:860px){.g2,.g3{grid-template-columns:1fr}}
+
+.card{
+  background:var(--panel);border:1px solid var(--line2);border-radius:var(--r);
+  padding:22px 24px;box-shadow:var(--card-sheen),var(--card-shadow);
+}
+.card .ctag{font:600 11.5px var(--fm);color:var(--acc);letter-spacing:.04em;margin-bottom:8px}
+.card .ctag.amb{color:var(--acc2)}
+.card h4{font-size:15.5px;font-weight:700;color:var(--ink);margin-bottom:8px;line-height:1.45}
+.card p{font-size:13.5px;color:var(--ink2);line-height:1.72}
+.card p b{color:var(--ink);font-weight:600}
+.card .quote{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;color:var(--sub);line-height:1.65}
+
+/* END style-figures */
+/* BEGIN style-wecom */
+
+.wecom{background:var(--wc-shell);border:1px solid var(--line2);border-radius:var(--r);overflow:hidden;box-shadow:var(--wc-shadow)}
+.wc-bar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:11px 18px;background:var(--wc-bar);border-bottom:1px solid var(--line)}
+.wc-bar-l{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.wc-dots{display:flex;gap:6px}.wc-dots i{width:9px;height:9px;border-radius:50%;background:var(--line2)}
+.wc-title{font-size:13.5px;font-weight:700;color:var(--ink)}
+.wc-clock-hero{
+  display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;
+  padding:14px 18px;background:linear-gradient(90deg,var(--acc-soft),var(--panel) 55%,var(--acc2-soft));
+  border-bottom:1px solid var(--line2);
+}
+.wc-live-clock{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.wc-live-clock .pulse{width:10px;height:10px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 4px var(--acc-soft);flex:none}
+.wc-live-clock.running .pulse{animation:wcPulse 1s infinite}
+@keyframes wcPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.78)}}
+.wc-live-clock .clk-t{font:800 30px/1 var(--fm);color:var(--ink);letter-spacing:.02em;font-variant-numeric:tabular-nums}
+.wc-live-clock .clk-range{font:500 11.5px/1 var(--fm);color:var(--sub);display:block;margin-top:4px}
+.wc-live-clock .clk-el{
+  font:800 17px/1 var(--fm);color:var(--acc2);padding:7px 13px;border-radius:8px;
+  background:var(--acc2-soft);border:1px solid var(--acc2-line);white-space:nowrap;font-variant-numeric:tabular-nums
+}
+.wc-live-clock .clk-stage{
+  font-size:12.5px;color:var(--ink);font-weight:600;padding:5px 11px;border-radius:999px;
+  background:var(--panel2);border:1px solid var(--line2)
+}
+.wc-role-strip{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wc-role-chip{
+  display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;
+  border:1px solid var(--line);background:var(--panel);color:var(--sub);
+  font-size:11.5px;font-weight:600;cursor:pointer;transition:all .2s ease;
+}
+.wc-role-chip svg{width:16px !important;height:16px !important;flex:none;display:block}
+.wc-role-chip:hover{border-color:var(--line2);color:var(--ink)}
+.wc-role-chip.active{background:var(--acc-soft);border-color:var(--acc);color:var(--acc);box-shadow:0 0 0 1px var(--acc-line)}
+.wc-role-chip.active.warn{background:var(--acc2-soft);border-color:var(--acc2);color:var(--acc2);box-shadow:0 0 0 1px var(--acc2-line)}
+.wc-prog-wrap{background:var(--wc-bar);padding:0 18px 8px;border-bottom:1px solid var(--line)}
+.wc-prog{height:5px;background:var(--line);width:100%;border-radius:999px;overflow:hidden}
+.wc-prog-fill{height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));width:100%;transition:width .45s ease;border-radius:999px}
+.wc-prog-ticks{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:5px;font:10.5px var(--fm);color:var(--sub)}
+@media(max-width:640px){.wc-prog-ticks{display:none}}
+.wc-btn{display:inline-flex;align-items:center;gap:7px;padding:6px 14px;border-radius:7px;border:1px solid var(--acc-line);background:var(--acc-soft);color:var(--acc);font-size:12.5px;font-weight:600;transition:background .15s}
+.wc-btn:hover{background:var(--acc-line)}
+.wc-btn.playing{background:transparent;border-color:var(--line2);color:var(--ink2)}
+.wc-body{display:grid;grid-template-columns:236px minmax(0,1fr) 286px}
+@media(max-width:980px){.wc-body{grid-template-columns:1fr}}
+.wc-side{background:var(--wc-side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.wc-side-hd{padding:10px 14px;font-size:11.5px;color:var(--sub);border-bottom:1px solid var(--line);display:flex;justify-content:space-between}
+.wc-side-hd b{color:var(--acc2);font-family:var(--fm)}
+.wc-chat-item{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;padding:10px 12px;border-bottom:1px solid var(--line);align-items:center;cursor:pointer;border-left:3px solid transparent;transition:background .2s,border-color .2s}
+.wc-chat-item:hover{background:var(--surf-subtle)}
+.wc-chat-item.active{background:var(--acc-soft);border-left-color:var(--acc)}
+.wc-chat-item.active.warn{background:var(--acc2-soft);border-left-color:var(--acc2)}
+.wc-av{width:30px;height:30px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;background:var(--wc-av);color:var(--ink2)}
+.wc-av svg{width:17px !important;height:17px !important;display:block}
+.wc-av.t{background:var(--acc-soft);color:var(--acc)}
+.wc-av.w{background:var(--acc2-soft);color:var(--acc2)}
+.wc-ci-m{display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.wc-ci-top{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.wc-ci-top b{font-size:12px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wc-ci-top time{font:10.5px var(--fm);color:var(--sub)}
+.wc-ci-bot{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.wc-ci-bot span{font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wc-badge{min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:var(--acc2-soft);border:1px solid var(--acc2-line);color:var(--acc2);font:600 10px/15px var(--fm);text-align:center;flex:none;transition:opacity .2s}
+.wc-badge.zero{opacity:0}
+.wc-main{display:flex;flex-direction:column;background:var(--wc-main)}
+.wc-main-hd{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--wc-hd)}
+.wc-main-hd b{font-size:13px;color:var(--ink)}
+.wc-main-hd span{font-size:11.5px;color:var(--sub)}
+.wc-switch-tag{font:600 11px var(--fm);padding:2px 8px;border-radius:999px;background:var(--acc-soft);color:var(--acc);border:1px solid var(--acc-line)}
+.wc-msgs{padding:16px 18px;display:flex;flex-direction:column;gap:11px;min-height:460px}
+.wc-thread{display:none;flex-direction:column;gap:11px}
+.wc-thread.show{display:flex}
+.msg{display:flex;gap:10px;align-items:flex-start;transition:opacity .28s,transform .28s}
+.msg.me{flex-direction:row-reverse}
+.msg.dim{display:none}
+.msg-av{width:26px;height:26px;border-radius:6px;flex:none;display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;background:var(--wc-av);color:var(--ink2)}
+.msg.me .msg-av{background:var(--acc2-soft);color:var(--acc2)}
+.msg-col{display:flex;flex-direction:column;gap:3px;max-width:78%}
+.msg.me .msg-col{align-items:flex-end}
+.msg-meta{font:11px var(--fm);color:var(--sub);display:flex;gap:8px;align-items:center}
+.msg-meta .tag{font-family:var(--fb);font-size:10.5px;color:var(--acc2)}
+.bubble{padding:8px 12px;border-radius:9px;font-size:13px;line-height:1.55;background:var(--wc-bubble);color:var(--ink);border:1px solid var(--line)}
+.msg.me .bubble{background:var(--wc-me-bg);border-color:var(--wc-me-bd)}
+.bubble.call{background:var(--acc-soft);border-color:var(--acc-line);color:var(--ink)}
+.sys-note{align-self:center;font-size:11.5px;color:var(--ink2);background:var(--surf-subtle);border:1px dashed var(--line2);padding:5px 14px;border-radius:999px;text-align:center;max-width:92%}
+.sys-note.dim{display:none}
+.wc-foot{margin-top:auto;padding:9px 16px;border-top:1px solid var(--line);background:var(--wc-side);font-size:11.5px;color:var(--sub);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.wc-notes{background:var(--wc-side);border-left:1px solid var(--line);padding:14px;display:flex;flex-direction:column;gap:10px}
+.wc-notes-hd{font-size:11.5px;font-weight:600;color:var(--sub);display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.wc-live-pill{display:inline-flex;align-items:center;gap:5px;font:600 10.5px var(--fm);color:var(--acc);padding:2px 8px;border-radius:999px;background:var(--acc-soft);border:1px solid var(--acc-line)}
+.wc-live-pill i{width:6px;height:6px;border-radius:50%;background:var(--acc);display:inline-block}
+.wc-route-viz{
+  padding:11px 12px;border-radius:9px;background:var(--panel);border:1px solid var(--line2);
+  display:flex;flex-direction:column;gap:8px;
+}
+.wc-route-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px}
+.wc-actor{display:flex;flex-direction:column;align-items:center;gap:4px;padding:7px 6px;border-radius:8px;background:var(--surf-subtle);border:1px solid var(--line)}
+.wc-actor.hub{border-color:var(--acc-line);background:var(--acc-soft)}
+.wc-actor.target{border-color:var(--acc2-line);background:var(--acc2-soft);transition:all .22s ease}
+.wc-actor.target.is-acc{border-color:var(--acc-line);background:var(--acc-soft)}
+.wc-actor svg{width:22px !important;height:22px !important;display:block}
+.wc-actor.hub svg{color:var(--acc)}
+.wc-actor.target svg{color:var(--acc2)}
+.wc-actor.target.is-acc svg{color:var(--acc)}
+.wc-actor b{font-size:11.5px;color:var(--ink);line-height:1.2;text-align:center}
+.wc-actor small{font:10px var(--fm);color:var(--sub);line-height:1.2}
+.wc-route-link{display:flex;flex-direction:column;align-items:center;gap:3px}
+.wc-route-arrow{font:700 14px/1 var(--fm);color:var(--acc);letter-spacing:1px}
+.wc-route-link span{font:600 10px var(--fb);color:var(--ink2);white-space:nowrap}
+.wc-route-cap{font-size:11px;color:var(--sub);text-align:center;line-height:1.45;padding-top:6px;border-top:1px dashed var(--line)}
+.wc-route-cap b{color:var(--ink)}
+.note-card{padding:10px 12px;border-radius:8px;background:var(--panel);border:1px solid var(--line);font-size:12px;line-height:1.58;color:var(--ink2);cursor:pointer;transition:opacity .25s,border-color .25s,background .25s,transform .18s}
+.note-card:hover{border-color:var(--line2);transform:translateY(-1px)}
+.note-card.dim{opacity:.28}
+.note-card.active-card{border-color:var(--acc);background:var(--acc-soft);box-shadow:0 0 0 1px var(--acc-line)}
+.note-card.active-card.hi-amb{border-color:var(--acc2);background:var(--acc2-soft);box-shadow:0 0 0 1px var(--acc2-line)}
+.note-card .nt{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px}
+.note-card .nt-l{display:flex;align-items:center;gap:7px;min-width:0}
+.note-card .nt-ico{width:22px;height:22px;border-radius:6px;background:var(--surf-pill);display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--ink2)}
+.note-card .nt-ico svg{width:14px !important;height:14px !important;display:block}
+.note-card.active-card .nt-ico{background:var(--acc);color:#081611}
+.note-card.active-card.hi-amb .nt-ico{background:var(--acc2);color:#1A1308}
+html[data-theme="light"] .note-card.active-card .nt-ico,html[data-theme="light"] .note-card.active-card.hi-amb .nt-ico{color:#fff}
+.note-card .nt b{font-size:12px;color:var(--ink)}
+.note-card .nt span{font:600 10.5px var(--fm);color:var(--sub);white-space:nowrap}
+.note-card .nt-live{display:none;font:600 10px var(--fb);color:var(--acc);margin-left:auto}
+.note-card.active-card .nt-live{display:inline-flex;align-items:center;gap:4px}
+.note-card.active-card.hi-amb .nt-live{color:var(--acc2)}
+.note-card.hi-acc{border-color:var(--acc-line)}.note-card.hi-acc .nt span{color:var(--acc)}
+.note-card.hi-amb{border-color:var(--acc2-line)}.note-card.hi-amb .nt span{color:var(--acc2)}
+.note-card strong{color:var(--ink);font-weight:600}
+
+/* END style-wecom */
+/* BEGIN style-segments */
+
+.seg-strip{margin-bottom:22px;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.seg-top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.seg-top b{font-size:14px;color:var(--ink)}
+.seg-top span{font-size:12.5px;color:var(--sub)}
+.seg-top span b{color:var(--ink);font-family:var(--fm)}
+.sbar{display:flex;height:36px;border-radius:7px;overflow:hidden;gap:2px}
+.sbar > div{display:flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden}
+.sbar .s-acc{background:var(--acc);color:#fff}
+html[data-theme="dark"] .sbar .s-acc{color:#081611}
+.sbar .s-mid{background:var(--acc-mid);color:#fff}
+html[data-theme="dark"] .sbar .s-mid{color:#020A07}
+.sbar .s-sub{background:var(--svg-muted);color:#fff}
+.sbar .s-amb{background:var(--acc2);color:#fff}
+html[data-theme="dark"] .sbar .s-amb{color:#1A1308}
+.seg-leg{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:9px;font-size:12px;color:var(--sub)}
+.seg-leg span{display:inline-flex;align-items:center;gap:6px}
+.seg-leg i{width:8px;height:8px;border-radius:2px}
+.seg-leg b{color:var(--ink);font-family:var(--fm)}
+
+/* END style-segments */
+/* BEGIN style-breakdown */
+
+.mt-method{
+  display:flex;align-items:flex-start;gap:12px;padding:12px 15px;margin-bottom:14px;
+  border-radius:9px;background:var(--acc-soft);border:1px solid var(--acc-line);
+  font-size:12.5px;line-height:1.65;color:var(--ink2);
+}
+.mt-method-ico{flex:none;width:20px;height:20px;color:var(--acc);margin-top:2px}
+.mt-method-ico svg{width:18px !important;height:18px !important;display:block}
+.mt-method b{color:var(--ink);font-weight:600}
+.mt-col-hdr{
+  display:grid;grid-template-columns:186px minmax(0,1fr) 64px 76px 76px;gap:12px;
+  padding:0 17px 8px;font:600 11px var(--fm);color:var(--sub);letter-spacing:.03em;
+}
+.mt-col-hdr span:nth-child(3),.mt-col-hdr span:nth-child(4),.mt-col-hdr span:nth-child(5){text-align:right}
+@media(max-width:740px){.mt-col-hdr{grid-template-columns:136px minmax(0,1fr) 56px}.mt-col-hdr span:nth-child(4),.mt-col-hdr span:nth-child(5){display:none}}
+.mt-wrap{display:flex;flex-direction:column;gap:11px}
+.mt-grp{
+  padding:14px 16px;border:1px solid var(--line2);border-radius:10px;
+  background:var(--surf-subtle);cursor:pointer;
+  transition:border-color .18s ease,background .18s ease,box-shadow .18s ease,transform .15s ease;
+}
+.mt-grp:hover{border-color:var(--acc-line);background:var(--panel2);transform:translateY(-1px)}
+.mt-grp.is-open{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc-line);background:var(--panel2)}
+.mt-ghead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px dashed var(--line);flex-wrap:wrap}
+.mt-gt{display:flex;align-items:center;gap:8px}
+.mt-gt .dot{width:8px;height:8px;border-radius:2px}
+.mt-gt .dot.acc{background:var(--acc)}.mt-gt .dot.mid{background:var(--acc-mid)}.mt-gt .dot.amb{background:var(--acc2)}.mt-gt .dot.risk{background:var(--svg-acc2-deep)}.mt-gt .dot.muted{background:var(--svg-muted)}
+.mt-gt b{font-size:14px;color:var(--ink)}
+.mt-gpct{font:800 15px var(--fm)}
+.mt-gpct.acc{color:var(--acc)}.mt-gpct.mid{color:var(--dm-bot-txt)}.mt-gpct.amb{color:var(--acc2)}.mt-gpct.risk{color:var(--svg-acc2-deep)}.mt-gpct.muted{color:var(--ink2)}
+.mt-gh-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mt-dest{font:600 11px var(--fb);padding:2px 9px;border-radius:999px;background:var(--surf-pill);color:var(--ink2)}
+.mt-dest.acc{background:var(--acc-soft);color:var(--acc)}.mt-dest.mid{background:var(--acc-soft);color:var(--dm-bot-txt)}.mt-dest.amb,.mt-dest.risk{background:var(--acc2-soft);color:var(--acc2)}
+.mt-cue{
+  display:inline-flex;align-items:center;gap:4px;font:600 11.5px var(--fb);color:var(--acc);
+  padding:2px 9px;border-radius:999px;border:1px solid var(--acc-line);background:transparent;
+  transition:background .15s,color .15s;
+}
+.mt-grp:hover .mt-cue{background:var(--acc-soft)}
+.mt-subs{display:flex;flex-direction:column;gap:8px;padding-left:0}
+.mt-sub{display:grid;grid-template-columns:186px minmax(0,1fr) 64px 76px 76px;gap:12px;align-items:center;font-size:13px}
+@media(max-width:740px){.mt-sub{grid-template-columns:136px minmax(0,1fr) 56px}.mt-freq,.mt-avg{display:none}}
+.mt-sname{color:var(--ink2)}
+.mt-bar-wrap{height:9px;background:var(--line);border-radius:999px;overflow:hidden}
+.mt-bar{height:100%;border-radius:999px}
+.mt-bar.acc{background:var(--acc)}.mt-bar.mid{background:var(--acc-mid)}.mt-bar.amb{background:var(--acc2)}.mt-bar.risk{background:var(--svg-acc2-deep)}.mt-bar.muted{background:var(--svg-muted)}
+.mt-pct{font:700 13px var(--fm);color:var(--ink);text-align:right}
+.mt-freq,.mt-avg{font:12px var(--fm);color:var(--sub);text-align:right}
+
+.mt-backdrop{
+  position:fixed;inset:0;z-index:120;background:rgba(4,6,10,0.62);
+  -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+  opacity:0;pointer-events:none;transition:opacity .22s ease;
+}
+.mt-backdrop.open{opacity:1;pointer-events:auto}
+.mt-drawer{
+  position:fixed;top:0;right:0;bottom:0;z-index:130;width:min(520px,96vw);
+  background:var(--bg);border-left:1px solid var(--line2);
+  box-shadow:-24px 0 60px rgba(0,0,0,0.45);
+  display:flex;flex-direction:column;
+  transform:translateX(102%);transition:transform .26s cubic-bezier(.22,.88,.32,1);
+}
+html[data-theme="light"] .mt-drawer{background:#FFFFFF;box-shadow:-18px 0 48px rgba(15,23,42,0.16)}
+.mt-drawer.open{transform:translateX(0)}
+.mtd-top{
+  padding:16px 20px;border-bottom:1px solid var(--line2);background:var(--panel2);
+  display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex:none;
+}
+.mtd-title-wrap{display:flex;flex-direction:column;gap:5px}
+.mtd-kicker{font:600 11px var(--fm);color:var(--acc);letter-spacing:.06em;text-transform:uppercase}
+.mtd-top h4{font-size:18px;font-weight:700;color:var(--ink);line-height:1.3;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mtd-close{
+  flex:none;width:32px;height:32px;border-radius:8px;border:1px solid var(--line2);
+  background:var(--surf-pill);color:var(--ink2);font-size:18px;line-height:1;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+}
+.mtd-close:hover{color:var(--ink);border-color:var(--acc-line);background:var(--acc-soft)}
+.mtd-tabs{
+  display:flex;gap:6px;padding:10px 20px;overflow-x:auto;scrollbar-width:none;
+  border-bottom:1px solid var(--line);background:var(--panel);flex:none;
+}
+.mtd-tabs::-webkit-scrollbar{display:none}
+.mtd-tab{
+  flex:none;padding:5px 10px;border-radius:999px;border:1px solid var(--line);
+  background:var(--surf-subtle);color:var(--sub);font-size:11.5px;font-weight:600;cursor:pointer;
+  transition:all .16s;
+}
+.mtd-tab:hover{color:var(--ink);border-color:var(--line2)}
+.mtd-tab.active{background:var(--acc-soft);border-color:var(--acc);color:var(--acc)}
+.mtd-body{padding:18px 20px 28px;overflow-y:auto;display:flex;flex-direction:column;gap:18px;flex:1}
+.mtd-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.mtd-kpi{padding:11px 12px;border-radius:9px;background:var(--panel);border:1px solid var(--line)}
+.mtd-kpi small{display:block;font-size:11px;color:var(--sub);margin-bottom:4px}
+.mtd-kpi b{font:800 18px/1.1 var(--fm);color:var(--ink)}
+.mtd-kpi.hi b{color:var(--acc)}
+.mtd-sec{display:flex;flex-direction:column;gap:8px}
+.mtd-sec-h{font:700 12px var(--fm);color:var(--acc);letter-spacing:.05em;text-transform:uppercase;display:flex;align-items:center;justify-content:space-between}
+.mtd-sec-h span{font-family:var(--fb);font-weight:500;color:var(--sub);letter-spacing:0;text-transform:none}
+.mtd-box{padding:12px 14px;border-radius:9px;background:var(--panel);border:1px solid var(--line);font-size:13px;line-height:1.7;color:var(--ink2)}
+.mtd-box b{color:var(--ink);font-weight:600}
+.mtd-box.amb{border-color:var(--acc2-line);background:var(--acc2-soft)}
+.mtd-words{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.mtd-word{font:600 11.5px var(--fm);padding:3px 9px;border-radius:6px;background:var(--surf-pill);border:1px solid var(--line);color:var(--ink)}
+.mtd-word em{font-style:normal;color:var(--sub);margin-left:4px;font-weight:500}
+.mtd-case{border:1px solid var(--line2);border-radius:10px;overflow:hidden;background:var(--wc-main)}
+.mtd-case-hd{padding:9px 13px;background:var(--wc-bar);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.mtd-case-hd b{font-size:12.5px;color:var(--ink)}
+.mtd-case-hd span{font:600 11px var(--fm);color:var(--acc2)}
+.mtd-chat{padding:12px 13px;display:flex;flex-direction:column;gap:9px}
+.mtd-m{display:flex;flex-direction:column;gap:3px;max-width:88%;align-self:flex-start}
+.mtd-m.me{align-self:flex-end;align-items:flex-end}
+.mtd-m-meta{font:10.5px var(--fm);color:var(--sub)}
+.mtd-m-bub{padding:7px 11px;border-radius:8px;font-size:12.5px;line-height:1.58;background:var(--wc-bubble);border:1px solid var(--line);color:var(--ink)}
+.mtd-m.me .mtd-m-bub{background:var(--wc-me-bg);border-color:var(--wc-me-bd)}
+.mtd-case-note{padding:8px 13px;background:var(--surf-subtle);border-top:1px dashed var(--line);font-size:11.5px;color:var(--sub);line-height:1.55}
+.mtd-case-note b{color:var(--ink2)}
+
+/* END style-breakdown */
+/* BEGIN style-lollipop */
+
+.lol-hdr{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);margin-bottom:14px}
+.dot-acc{width:8px;height:8px;border-radius:50%;background:var(--acc)}
+.dot-amb{width:8px;height:8px;border-radius:50%;background:var(--acc2)}
+.lol-list{display:flex;flex-direction:column;gap:12px}
+.lol-row{display:grid;grid-template-columns:148px minmax(0,1fr) 54px;gap:12px;align-items:center;font-size:13px}
+.lol-n{color:var(--ink2);overflow-wrap:anywhere}
+.lol-track{position:relative;height:14px;display:flex;align-items:center}
+.lol-track::before{content:"";position:absolute;left:0;right:0;height:1px;background:var(--line)}
+.lol-stem{height:2.5px;border-radius:2px;position:relative;z-index:1}
+.lol-stem.acc{background:var(--acc)}.lol-stem.amb{background:var(--acc2)}
+.lol-dot{position:absolute;width:9px;height:9px;border-radius:50%;transform:translateX(-50%);z-index:2;border:2px solid var(--svg-dot-stroke)}
+.lol-dot.acc{background:var(--acc)}.lol-dot.amb{background:var(--acc2)}
+.lol-v{font:700 12.5px var(--fm);color:var(--ink);text-align:right}
+
+.tmpl-strip{margin-top:24px;padding-top:18px;border-top:1px solid var(--line)}
+.ts-top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
+.ts-top b{color:var(--ink)}.ts-top span{color:var(--sub);font-size:12.5px}.ts-top span b{font-family:var(--fm)}
+.tbar{display:flex;height:26px;border-radius:6px;overflow:hidden;gap:2px}
+.tseg{display:flex;align-items:center;justify-content:center;font:600 11px var(--fm);color:#fff}
+html[data-theme="dark"] .tseg.s1,html[data-theme="dark"] .tseg.s2,html[data-theme="dark"] .tseg.s1b{color:#081611}
+html[data-theme="dark"] .tseg.s3,html[data-theme="dark"] .tseg.s4{color:#1A1308}
+.tseg.s1,.tseg-dot.s1{background:var(--acc)}
+.tseg.s2,.tseg-dot.s2{background:var(--acc-mid)}
+.tseg.s1b,.tseg-dot.s1b{background:var(--svg-acc-soft)}
+.tseg.s3,.tseg-dot.s3{background:var(--acc2)}
+.tseg.s4,.tseg-dot.s4{background:var(--svg-acc2-soft)}
+.tseg.s5,.tseg-dot.s5{background:var(--svg-muted)}
+.tleg{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:10px;font-size:12px;color:var(--sub)}
+.tleg span{display:inline-flex;align-items:center;gap:6px}
+.tseg-dot{width:8px;height:8px;border-radius:2px;display:inline-block}
+.tleg b{color:var(--ink);font-family:var(--fm)}
+
+/* END style-lollipop */
+/* BEGIN style-scatter */
+
+.sty-grid{display:grid;grid-template-columns:minmax(0,1.22fr) minmax(0,1fr);gap:22px;align-items:stretch}
+.sty-plot{display:flex;align-items:center;justify-content:center;padding:12px 14px;border-radius:10px;background:var(--surf-subtle);border:1px solid var(--line)}
+.sty-plot svg{width:100%;height:auto;max-height:100%}
+@media(max-width:900px){.sty-grid{grid-template-columns:1fr}}
+.sty-list{display:flex;flex-direction:column;justify-content:space-between;gap:10px}
+.sty-card{padding:13px 15px;border-radius:9px;background:var(--surf-subtle);border:1px solid var(--line)}
+.sty-card.acc{border-color:var(--acc-line);background:var(--acc-soft)}
+.sty-card.amb{border-color:var(--acc2-line);background:var(--acc2-soft)}
+.sty-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:7px;font-size:13.5px;color:var(--ink)}
+.sty-tag{font:600 11px var(--fb);color:var(--sub)}
+.sty-tag.acc{color:var(--acc)}.sty-tag.amb{color:var(--acc2)}
+.sty-bar-row{display:grid;grid-template-columns:minmax(0,1fr) 46px;gap:10px;align-items:center;margin-bottom:7px}
+.sty-track{height:8px;background:var(--line);border-radius:999px;overflow:hidden}
+.sty-fill{height:100%;border-radius:999px}
+.sty-fill.acc{background:var(--acc)}.sty-fill.mid{background:var(--acc-mid)}.sty-fill.muted{background:var(--svg-acc2-mute)}.sty-fill.amb{background:var(--acc2)}
+.sty-num{font:700 14px var(--fm);color:var(--ink);text-align:right}
+.sty-num.acc{color:var(--acc)}.sty-num.amb{color:var(--acc2)}
+.sty-meta{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--sub)}
+.sty-meta b{color:var(--ink2);font-family:var(--fm)}
+
+/* END style-scatter */
+/* BEGIN style-validation */
+
+.vt-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media(max-width:960px){.vt-grid{grid-template-columns:1fr}}
+.vt-card{background:var(--panel);border:1px solid var(--line2);border-radius:var(--r);padding:22px 24px;display:flex;flex-direction:column;box-shadow:var(--card-sheen),var(--card-shadow)}
+.vt-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.vt-head b{font-size:15px;color:var(--ink)}
+.vt-head span{font:11.5px var(--fm);color:var(--sub)}
+.vt-hero{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
+.vt-hero big{font:800 32px/1.05 var(--fm);color:var(--acc);white-space:nowrap}
+.vt-hero big.amb{color:var(--acc2)}
+.vt-hero span{font-size:12.5px;color:var(--ink2);line-height:1.55}
+.th-list{display:flex;flex-direction:column;gap:8px}
+.th-row{display:grid;grid-template-columns:72px minmax(0,1fr) 44px;gap:8px;align-items:center;font-size:12.5px}
+.th-n{color:var(--ink2)}
+.th-t{height:8px;background:var(--surf-subtle);border-radius:999px;overflow:hidden}
+.th-f{height:100%;border-radius:999px}.th-f.acc{background:var(--acc)}.th-f.amb{background:var(--acc2)}.th-f.muted{background:var(--svg-muted)}
+.th-v{font:700 12px var(--fm);color:var(--ink);text-align:right}
+.th-row.th-prof .th-n,.th-row.th-prof .th-v{color:var(--acc2);font-weight:700}
+
+.base-box{position:relative;display:flex;flex-direction:column;gap:14px;padding:6px 0 18px}
+.base-line{position:absolute;top:0;bottom:0;left:49.3%;border-left:1.5px dashed var(--sub);z-index:2;pointer-events:none}
+.base-tag{position:absolute;bottom:0;left:49.3%;transform:translateX(-50%);font:600 10.5px var(--fm);color:var(--sub);background:var(--panel);padding:0 4px;white-space:nowrap}
+.bb-item .bb-t{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:5px;color:var(--ink2)}
+.bb-item .bb-t b{font-family:var(--fm);color:var(--ink)}
+.bb-track{height:12px;background:var(--surf-subtle);border-radius:999px;overflow:hidden}
+.bb-fill{height:100%;border-radius:999px}.bb-fill.amb{background:var(--acc2)}.bb-fill.mid{background:var(--acc-mid)}
+
+.rep-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:4px 0 8px}
+.rep-box{padding:14px;border-radius:9px;background:var(--surf-subtle);border:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.rep-box.hi{background:var(--acc-soft);border-color:var(--acc-line)}
+.rep-box span{font-size:12px;color:var(--ink2)}
+.rep-box b{font:800 28px/1.1 var(--fm);color:var(--ink)}
+.rep-box.hi b{color:var(--acc)}
+.rep-box small{font:11.5px var(--fm);color:var(--sub)}
+/* END style-validation */
+
+.vt-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink2);line-height:1.6}
+.vt-foot b{color:var(--ink)}
+
+.takeaway{margin-top:16px;padding:12px 15px;border-radius:0 8px 8px 0;border-left:2.5px solid var(--acc);background:var(--surf-subtle);font-size:13px;color:var(--ink2);line-height:1.7}
+.takeaway.amb{border-left-color:var(--acc2);background:var(--acc2-soft)}
+.takeaway b{color:var(--ink);font-weight:600}
+.hl-vivid{
+  background:linear-gradient(180deg,transparent 42%,rgba(222,179,106,0.34) 42%,rgba(222,179,106,0.34) 94%,transparent 94%);
+  color:#FFF0C2;font-weight:700;padding:1px 5px;border-radius:3px;
+  border-bottom:2px solid var(--acc2);box-decoration-break:clone;-webkit-box-decoration-break:clone;
+}
+html[data-theme="light"] .hl-vivid{
+  background:linear-gradient(180deg,transparent 38%,rgba(245,158,11,0.28) 38%,rgba(245,158,11,0.28) 94%,transparent 94%);
+  color:#7C2D12;border-bottom-color:#D97706;
+}
+.hl-vivid-acc{
+  background:linear-gradient(180deg,transparent 42%,rgba(121,227,189,0.26) 42%,rgba(121,227,189,0.26) 94%,transparent 94%);
+  color:#B8F7DF;font-weight:700;padding:1px 5px;border-radius:3px;
+  border-bottom:2px solid var(--acc);box-decoration-break:clone;-webkit-box-decoration-break:clone;
+}
+html[data-theme="light"] .hl-vivid-acc{
+  background:linear-gradient(180deg,transparent 38%,rgba(29,95,214,0.18) 38%,rgba(29,95,214,0.18) 94%,transparent 94%);
+  color:#1E3A8A;border-bottom-color:#1D5FD6;
+}
+.tk-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+.tk-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font:600 11.5px var(--fm);border:1px solid var(--line2);background:var(--panel2);color:var(--ink2)}
+.tk-chip.hi{border-color:var(--acc2-line);background:var(--acc2-soft);color:var(--acc2)}
+.tk-chip.acc{border-color:var(--acc-line);background:var(--acc-soft);color:var(--acc)}
+
+/* BEGIN style-interview */
+
+.iv-dist-box{margin-top:22px;padding-top:18px;border-top:1px solid var(--line2)}
+.iv-dist-hd{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.iv-dist-hd b{font-size:14.5px;color:var(--ink)}
+.iv-dist-hd span{font-size:12px;color:var(--sub)}
+.iv-dist-bar{display:flex;height:38px;border-radius:8px;overflow:hidden;gap:3px;margin-bottom:14px}
+.iv-seg{display:flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;font-size:12.5px;font-weight:700;white-space:nowrap}
+.iv-seg.s-exec{background:var(--acc);color:#081611}
+.iv-seg.s-deep{background:var(--acc2);color:#1A1308}
+.iv-seg.s-ops{background:var(--acc-mid);color:#081611}
+html[data-theme="light"] .iv-seg{color:#fff}
+.iv-dist-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:820px){.iv-dist-grid{grid-template-columns:1fr}}
+.iv-col{padding:13px 14px;border-radius:9px;background:var(--surf-subtle);border:1px solid var(--line)}
+.iv-col.hi-acc{border-color:var(--acc-line)}
+.iv-col.hi-amb{border-color:var(--acc2-line)}
+.iv-col-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:6px}
+.iv-col-top b{font-size:13.5px;color:var(--ink)}
+.iv-col-top em{font:800 20px/1 var(--fm);font-style:normal}
+.iv-col-top em.acc{color:var(--acc)}.iv-col-top em.amb{color:var(--acc2)}.iv-col-top em.mid{color:var(--dm-bot-txt)}
+.iv-col p{font-size:12.5px;color:var(--ink2);line-height:1.6}
+.iv-col small{display:block;margin-top:6px;font-size:11.5px;color:var(--sub)}
+
+/* END style-interview */
+/* BEGIN style-dumbbell */
+
+.d-leg{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:12px;color:var(--sub);margin-bottom:14px}
+.d-leg span{display:inline-flex;align-items:center;gap:6px}
+.d-leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.sw-exec{background:var(--acc);opacity:.72}.sw-follow{background:var(--acc);opacity:.36}.sw-coord{background:var(--acc2);opacity:.50}.sw-biz{background:var(--acc2);opacity:1}.sw-hatch{background:var(--line2)}
+
+.db-list{display:flex;flex-direction:column;gap:26px;margin-top:16px}
+.db-row{display:grid;grid-template-columns:232px minmax(0,1fr);gap:18px;align-items:center}
+@media(max-width:760px){.db-row{grid-template-columns:1fr;gap:10px}}
+.db-l b{display:block;font-size:14px;color:var(--ink)}
+.db-l small{display:block;font-size:12px;color:var(--sub);margin-top:3px;line-height:1.45}
+.db-delta{display:inline-block;margin-top:5px;font:600 11px var(--fm);padding:2px 7px;border-radius:999px;background:var(--acc-soft);color:var(--acc);border:1px solid var(--acc-line)}
+.db-delta.amb{background:var(--acc2-soft);color:var(--acc2);border-color:var(--acc2-line)}
+.db-track{position:relative;height:46px;display:flex;align-items:center}
+.db-axis{position:absolute;left:0;right:0;height:2px;background:var(--line2);border-radius:2px}
+.db-span{position:absolute;height:3.5px;border-radius:2px;background:linear-gradient(90deg,var(--acc2),var(--acc))}
+.db-span.rev{background:linear-gradient(90deg,var(--acc),var(--acc2))}
+.db-dot{position:absolute;width:12px;height:12px;border-radius:50%;transform:translateX(-50%);border:2px solid var(--svg-dot-stroke);z-index:2}
+.db-dot.intv{background:var(--acc2)}.db-dot.real{background:var(--acc)}
+.db-lbl{position:absolute;font:600 11.5px var(--fm);transform:translateX(-50%);white-space:nowrap}
+.db-lbl.top{top:-3px;color:var(--acc2)}.db-lbl.bot{bottom:-3px;color:var(--acc)}
+.db-scale{display:grid;grid-template-columns:232px minmax(0,1fr);gap:18px;margin-top:8px}
+.db-ticks{position:relative;height:18px;font:11px var(--fm);color:var(--sub)}
+.db-ticks span{position:absolute;transform:translateX(-50%)}
+.db-ticks span:first-child{transform:none}
+.db-ticks span:last-child{transform:translateX(-100%)}
+@media(max-width:760px){
+  .db-scale{grid-template-columns:1fr}
+  .db-track{height:60px}
+  .db-lbl{font-size:10.5px;white-space:normal;max-width:100%;left:0 !important;transform:none !important}
+  .db-lbl.top{top:0}
+  .db-lbl.bot{bottom:0}
+}
+
+.tw{overflow-x:auto;border:1px solid var(--line2);border-radius:var(--r);background:var(--panel);box-shadow:var(--card-shadow)}
+.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+.tbl th{text-align:left;padding:12px 16px;font-size:12px;font-weight:600;color:var(--sub);border-bottom:1px solid var(--line2);background:var(--surf-subtle);white-space:nowrap}
+.tbl td{padding:13px 16px;border-bottom:1px solid var(--line);color:var(--ink2);vertical-align:top;line-height:1.65}
+.tbl tr:last-child td{border-bottom:0}
+.tbl td:first-child{color:var(--ink);font-weight:600;white-space:nowrap}
+.tbl td b{color:var(--ink);font-weight:600}
+.bdg{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.bdg.ok{background:var(--acc-soft);color:var(--acc);border:1px solid var(--acc-line)}
+.bdg.amb{background:var(--acc2-soft);color:var(--acc2);border:1px solid var(--acc2-line)}
+.st-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:1px}
+.st-dot.acc{background:var(--acc)}.st-dot.mid{background:var(--acc-mid)}.st-dot.amb{background:var(--acc2)}.st-dot.muted{background:var(--svg-acc2-mute)}
+
+.vbar{display:flex;height:46px;border-radius:8px;overflow:hidden;gap:2px;margin-bottom:18px}
+.vseg{display:flex;flex-direction:column;justify-content:center;padding:0 12px;overflow:hidden;white-space:nowrap}
+.vseg b{font:700 13.5px/1.15 var(--fm)}
+.vseg span{font-size:11px;opacity:.92}
+.vseg.s1{background:var(--acc);color:#fff}html[data-theme="dark"] .vseg.s1{color:#081611}
+.vseg.s2{background:var(--acc-mid);color:#fff}html[data-theme="dark"] .vseg.s2{color:#081611}
+.vseg.s3{background:var(--svg-acc2-soft);color:#fff}html[data-theme="dark"] .vseg.s3{color:#1A1308}
+.vseg.s4{background:var(--acc2);color:#fff}html[data-theme="dark"] .vseg.s4{color:#1A1308}
+
+/* END style-dumbbell */
+/* BEGIN style-comparison */
+
+.ba-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:20px}
+@media(max-width:760px){.ba-metrics{grid-template-columns:1fr}}
+.bam{background:var(--surf-subtle);border:1px solid var(--line);border-radius:var(--r2);padding:14px 18px;display:flex;flex-direction:column;gap:4px}
+.bam span{display:block;font-size:12px;color:var(--sub);line-height:1.4}
+.bam .bv{margin-top:2px;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.bam s{display:block;font:500 13px/1.3 var(--fm);color:var(--sub);text-decoration:line-through}
+.bam b{display:block;font:700 18px/1.25 var(--fm);color:var(--acc)}
+.ba-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+@media(max-width:860px){.ba-grid{grid-template-columns:1fr}}
+.ba-col{border-radius:var(--r);padding:20px 22px;border:1px solid var(--line2);background:var(--ba-bg);display:flex;flex-direction:column;gap:11px}
+.ba-col.after{border-color:var(--acc-line);background:var(--ba-after-bg)}
+.ba-col-hd{display:flex;justify-content:space-between;align-items:center;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.ba-col-hd b{font-size:14.5px;color:var(--ink)}
+.ba-col-hd span{font:600 11.5px var(--fm);color:var(--sub)}
+.ba-col.after .ba-col-hd span{color:var(--acc)}
+.ba-step{display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px;padding:10px 12px;border-radius:8px;background:var(--panel);border:1px solid var(--line)}
+.ba-step time{font:600 11.5px var(--fm);color:var(--sub);padding-top:2px}
+.ba-step .st-t{font-size:13px;color:var(--ink);font-weight:500;line-height:1.5}
+.ba-step .st-d{font-size:12px;color:var(--sub);margin-top:3px;line-height:1.5}
+.ba-step.ai{background:var(--acc-soft);border-color:var(--acc-line)}.ba-step.ai time{color:var(--acc)}
+.ba-step.hu{background:var(--acc2-soft);border-color:var(--acc2-line)}.ba-step.hu time{color:var(--acc2)}
+.pill{display:inline-block;padding:1px 7px;border-radius:4px;font:600 10.5px var(--fm);margin-right:6px;vertical-align:1px}
+.pill.muted{background:var(--surf-pill);color:var(--ink2)}.pill.ai{background:var(--acc-soft);color:var(--acc)}.pill.hu{background:var(--acc2-soft);color:var(--acc2)}
+.ba-sum{margin-top:auto;padding:11px 14px;border-radius:8px;font-size:12.5px;line-height:1.6;background:var(--surf-subtle);color:var(--ink2);border:1px solid var(--line)}
+.ba-sum.ok{background:var(--acc-soft);border-color:var(--acc-line)}
+
+/* END style-comparison */
+/* BEGIN style-answers */
+
+.ans-stack{display:flex;flex-direction:column;gap:16px}
+.ans-card{
+  background:var(--panel);border:1px solid var(--line2);border-left:3px solid var(--acc);
+  border-radius:0 var(--r) var(--r) 0;padding:28px 32px;
+  display:grid;grid-template-columns:16.8em minmax(0,1fr);gap:16px 32px;align-items:start;
+  box-shadow:var(--card-shadow);
+}
+.ans-card.amb{border-left-color:var(--acc2)}
+.ans-card .aq span{display:block;font:600 12px var(--fm);color:var(--acc);letter-spacing:.08em;margin-bottom:8px}
+.ans-card.amb .aq span{color:var(--acc2)}
+.ans-card .aq b{font-size:17px;font-weight:700;color:var(--ink);line-height:1.45}
+.ans-body{font-size:16.5px;line-height:1.92;color:var(--ink2);font-weight:400}
+.ans-body b{color:var(--ink);font-weight:700}
+.ans-body mark{background:var(--mark-acc-bg);color:var(--acc);font-weight:700;padding:1px 6px;border-radius:4px}
+.ans-card.amb .ans-body mark{background:var(--mark-amb-bg);color:var(--acc2)}
+@media(max-width:820px){.ans-card{grid-template-columns:1fr;padding:22px 20px}.ans-body{font-size:15.5px}}
+
+.ledger{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.ld-c{background:var(--panel);border:1px solid var(--line2);border-radius:var(--r);padding:20px 22px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--card-shadow)}
+.ld-c b{font-size:14.5px;color:var(--ink)}
+.ld-c p{font-size:13px;color:var(--ink2);line-height:1.68}
+.ld-c .bdg{align-self:flex-start;margin-top:auto}
+@media(max-width:920px){.ledger{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:520px){.ledger{grid-template-columns:1fr}}
+
+.chk{list-style:none;padding:0;border-top:1px solid var(--line2)}
+.chk li{display:grid;grid-template-columns:46px minmax(0,1fr);gap:14px;padding:15px 0;border-bottom:1px solid var(--line);align-items:start}
+.pp{display:inline-block;font:600 11.5px/1.7 var(--fm);padding:0 8px;border-radius:4px;text-align:center}
+.pp.p0{background:var(--acc2-soft);color:var(--acc2);border:1px solid var(--acc2-line)}
+.pp.p1{background:var(--surf-pill);color:var(--ink2);border:1px solid var(--line2)}
+.pp.p2{background:transparent;color:var(--sub);border:1px solid var(--line)}
+.chk b{display:block;font-size:14.5px;color:var(--ink);margin-bottom:3px}
+.chk p{font-size:13px;color:var(--ink2);line-height:1.65}
+
+.callout{border-left:2.5px solid var(--acc);background:var(--panel);border-radius:0 var(--r) var(--r) 0;padding:18px 22px;font-size:13.5px;color:var(--ink2);line-height:1.78;border-top:1px solid var(--line);border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.callout b{color:var(--ink)}
+.callout .ct{display:block;font-size:13.5px;font-weight:700;color:var(--acc);margin-bottom:6px}
+.readout{margin-top:12px;padding:10px 14px;border-radius:8px;background:var(--surf-subtle);border:1px solid var(--line);font-size:12.5px;color:var(--ink2);display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
+.readout b{font-family:var(--fm);color:var(--ink)}
+.readout .r-wd{color:var(--acc);font-weight:600}
+.readout .r-we{color:var(--acc2);font-weight:600}
+
+.onode{cursor:pointer;transition:opacity .2s}
+#org-svg.focus .onode:not(.hl){opacity:.3}
+#org-svg.focus .oe:not(.hl){opacity:.16}
+
+/* END style-answers */
+/* BEGIN style-profiles */
+
+.prof-wrap{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
+.prof-lead{font-size:13.5px;color:var(--ink2);margin-bottom:12px;line-height:1.6}
+.prof-lead b{color:var(--ink);font-weight:700}
+.prof-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@media(max-width:740px){.prof-grid{grid-template-columns:1fr}}
+.prof-card{padding:16px 18px;border-radius:10px;background:var(--surf-subtle);border:1px solid var(--line2);display:flex;flex-direction:column;gap:8px}
+.prof-card.hi{background:var(--acc-soft);border-color:var(--acc-line)}
+.prof-card .pt{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.prof-card .pt b{font-size:15px;color:var(--ink);font-weight:700}
+.prof-card.hi .pt b{color:var(--acc)}
+.prof-card .pt span{font:600 11px var(--fm);color:var(--sub);padding:2px 8px;border-radius:999px;background:var(--surf-pill)}
+.prof-card.hi .pt span{background:var(--panel);color:var(--acc);border:1px solid var(--acc-line)}
+.prof-card p{font-size:13.5px;color:var(--ink2);line-height:1.65}
+.prof-card .po{margin-top:auto;padding-top:8px;border-top:1px solid var(--line);font-size:12.5px;font-weight:600;color:var(--ink)}
+
+.vt-tag{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font:600 11.5px var(--fm);color:var(--acc);letter-spacing:.05em;margin-bottom:7px}
+.vt-tag.amb{color:var(--acc2)}
+.vt-tag span{font:500 11px var(--fm);color:var(--sub);letter-spacing:0;white-space:nowrap}
+
+/* END style-profiles */
+/* BEGIN style-decision */
+
+.sim-flow{position:relative;padding-right:66px;display:flex;flex-direction:column;gap:0}
+@media(max-width:860px){.sim-flow{padding-right:0}}
+.sf-row{display:grid;grid-template-columns:136px minmax(0,1fr);gap:18px;align-items:center}
+@media(max-width:760px){.sf-row{grid-template-columns:1fr;gap:8px}}
+.sf-rail{padding-left:12px;border-left:2px solid var(--line2)}
+.sf-rail.hi{border-left-color:var(--acc2)}
+.sf-rail.acc{border-left-color:var(--acc)}
+.sf-rail b{display:block;font-size:13.5px;color:var(--ink);font-weight:700}
+.sf-rail span{display:block;font-size:11.5px;color:var(--sub);line-height:1.5;margin-top:2px}
+.sf-box{border:1px solid var(--line2);border-radius:12px;padding:14px;background:var(--surf-subtle)}
+.sf-box.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.sf-box.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(max-width:760px){.sf-box.g3,.sf-box.g2{grid-template-columns:1fr}}
+.sf-node{display:flex;align-items:center;gap:11px;padding:11px 13px;border-radius:9px;background:var(--panel);border:1px solid var(--line)}
+.sf-ico{width:34px;height:34px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:var(--acc-soft);color:var(--acc);border:1px solid var(--acc-line)}
+.sf-ico.amb{background:var(--acc2-soft);color:var(--acc2);border-color:var(--acc2-line)}
+.sf-ico.neu{background:var(--surf-pill);color:var(--ink2);border-color:var(--line2)}
+.sf-ico svg{width:16px!important;height:16px!important;flex:none}
+.sf-nt b{display:block;font-size:13px;color:var(--ink);line-height:1.35}
+.sf-nt span{display:block;font-size:11.5px;color:var(--sub);margin-top:2px;line-height:1.4}
+.sf-conn{display:grid;grid-template-columns:136px minmax(0,1fr);gap:18px;height:26px}
+@media(max-width:760px){.sf-conn{grid-template-columns:1fr}}
+.sf-conn-line{display:flex;align-items:center;justify-content:center;position:relative}
+.sf-conn-line::before{content:"";width:1.5px;height:20px;background:var(--acc2);opacity:.7}
+.sf-conn-line::after{content:"";position:absolute;bottom:2px;border-left:4.5px solid transparent;border-right:4.5px solid transparent;border-top:6px solid var(--acc2);opacity:.85}
+.sf-conn-line.acc::before{background:var(--acc)}
+.sf-conn-line.acc::after{border-top-color:var(--acc)}
+.p0-card{
+  border:1.5px solid var(--acc2-line);border-radius:13px;padding:18px 22px;
+  background:var(--panel2);box-shadow:0 12px 32px rgba(0,0,0,0.22);
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px 24px;align-items:center;
+  transition:border-color .22s,background .22s;
+}
+html[data-theme="light"] .p0-card{background:#FFFFFF;box-shadow:0 10px 28px rgba(180,105,24,0.10)}
+.p0-card.done{border-color:var(--acc-line)}
+@media(max-width:860px){.p0-card{grid-template-columns:1fr}}
+.p0-tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.p0-pill{font:700 11px var(--fm);padding:3px 9px;border-radius:5px;display:inline-flex;align-items:center;gap:4px}
+.p0-pill.crit{background:rgba(217,75,75,0.18);color:#F08080;border:1px solid rgba(217,75,75,0.38)}
+html[data-theme="light"] .p0-pill.crit{background:rgba(205,54,54,0.10);color:#B92B2B;border-color:rgba(205,54,54,0.26)}
+.p0-pill.warn{background:var(--acc2-soft);color:var(--acc2);border:1px solid var(--acc2-line)}
+.p0-pill.ok{background:var(--acc-soft);color:var(--acc);border:1px solid var(--acc-line)}
+.p0-meta{font-size:14.5px;font-weight:700;color:var(--ink);margin-bottom:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.p0-meta span{font-weight:500;color:var(--sub);font-size:12.5px}
+.p0-quote{font-size:16px;font-weight:700;color:var(--ink);margin-bottom:10px;line-height:1.45}
+.p0-why{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:7px;background:var(--surf-subtle);border:1px solid var(--line);font-size:12px;color:var(--ink2);line-height:1.5}
+.p0-why svg{width:15px!important;height:15px!important;flex:none;color:var(--acc2)}
+.p0-acts{display:flex;flex-direction:column;gap:8px;padding-left:20px;border-left:1px dashed var(--line2);min-width:196px}
+@media(max-width:860px){.p0-acts{padding-left:0;border-left:0;border-top:1px dashed var(--line2);padding-top:14px;flex-direction:row;flex-wrap:wrap}}
+.p0-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:9px 14px;border-radius:8px;font-size:12.5px;font-weight:600;border:1px solid var(--line2);background:var(--surf-pill);color:var(--ink);transition:all .15s}
+.p0-btn:hover{border-color:var(--acc-line);color:var(--acc)}
+.p0-btn.prim{background:var(--acc);border-color:var(--acc);color:#fff}
+html[data-theme="dark"] .p0-btn.prim{color:#081611}
+.p0-btn.prim:hover{filter:brightness(1.06)}
+.p0-status{font-size:11.5px;color:var(--acc);font-weight:600;margin-top:6px;display:none}
+.p0-card.done .p0-status{display:block}
+.sf-loop{position:absolute;right:0;top:116px;bottom:34px;width:58px!important;height:calc(100% - 150px)!important;pointer-events:none}
+@media(max-width:860px){.sf-loop{display:none}}
+
+/* END style-decision */
+/* BEGIN style-summary */
+
+.ans-body p+p{margin-top:10px}
+.ans-list{list-style:none;padding:0;margin:12px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}
+@media(max-width:740px){.ans-list{grid-template-columns:1fr}}
+.ans-list li{font-size:14.5px;line-height:1.68;color:var(--ink2);padding:10px 13px;border-radius:8px;background:var(--surf-subtle);border:1px solid var(--line)}
+.ans-list li b{color:var(--ink);font-weight:700}
+
+.ld-no{font:600 11.5px var(--fm);color:var(--sub);letter-spacing:.08em}
+.ld-verdict{font-size:16px;font-weight:800;color:var(--acc);line-height:1.3}
+.ld-verdict.amb{color:var(--acc2)}
+
+.final-thesis{
+  margin-top:14px;padding:30px 34px;border-radius:var(--r);
+  background:var(--panel);border:1px solid var(--acc-line);border-left:4px solid var(--acc);
+  box-shadow:var(--card-sheen),var(--card-shadow);
+}
+.final-thesis .ft-k{font:600 11.5px var(--fm);color:var(--acc);letter-spacing:.1em;text-transform:uppercase;margin-bottom:10px}
+.final-thesis h3{font-size:clamp(22px,2.5vw,28px);font-weight:800;color:var(--ink);letter-spacing:-.015em;margin-bottom:14px;line-height:1.3}
+.final-thesis p{font-size:15.5px;line-height:1.85;color:var(--ink2);max-width:56em}
+.final-thesis p+p{margin-top:8px}
+.final-thesis p b{color:var(--ink);font-weight:700}
+
+.org-units-hd{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.org-units-hd b{font-size:14.5px;color:var(--ink)}
+.org-units-hd span{font-size:12px;color:var(--sub)}
+.org-units-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(max-width:780px){.org-units-grid{grid-template-columns:1fr}}
+.org-unit-card{
+  padding:15px 16px;border-radius:10px;background:var(--surf-subtle);border:1px solid var(--line2);
+  cursor:pointer;display:flex;flex-direction:column;gap:8px;
+  transition:border-color .18s,background .18s,box-shadow .18s,transform .15s;
+}
+.org-unit-card:hover{border-color:var(--acc-line);background:var(--panel2);transform:translateY(-1px)}
+.org-unit-card.hl{border-color:var(--acc);background:var(--acc-soft);box-shadow:0 0 0 1px var(--acc-line)}
+.org-unit-card.amb.hl{border-color:var(--acc2);background:var(--acc2-soft);box-shadow:0 0 0 1px var(--acc2-line)}
+.ouc-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.ouc-top b{font-size:15px;font-weight:700;color:var(--ink);display:block;line-height:1.3}
+.ouc-top small{font-size:12px;color:var(--sub);display:block;margin-top:2px}
+.ouc-no{font:700 13px var(--fm);color:var(--acc);padding:2px 8px;border-radius:6px;background:var(--acc-soft);border:1px solid var(--acc-line);flex:none}
+.org-unit-card.amb .ouc-no{color:var(--acc2);background:var(--acc2-soft);border-color:var(--acc2-line)}
+.ouc-caps{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 10px;border-radius:7px;background:var(--panel);border:1px solid var(--line);font-size:12.5px;font-weight:600;color:var(--ink)}
+.ouc-caps i{font-style:normal;color:var(--line2);font-weight:400}
+.ouc-desc{font-size:12.5px;color:var(--ink2);line-height:1.62}
+.ouc-desc em{font-style:normal;color:var(--acc2);font-weight:600}
+
+/* END style-summary */
+/* BEGIN style-roadmap */
+
+.ap-thesis{
+  background:var(--panel);border:1px solid var(--acc-line);border-radius:var(--r);
+  padding:24px 26px;box-shadow:var(--card-sheen),var(--card-shadow);
+  display:flex;flex-direction:column;gap:18px;
+}
+.ap-thesis-top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.ap-thesis-top .ap-k{font:700 11.5px var(--fm);color:var(--acc);letter-spacing:.08em;text-transform:uppercase}
+.ap-thesis-top h3{font-size:clamp(19px,2.2vw,23px);font-weight:800;color:var(--ink);margin-top:4px;line-height:1.35}
+.ap-thesis-top span{font-size:12px;color:var(--sub)}
+.ap-acts{display:grid;grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr);gap:12px;align-items:stretch}
+@media(max-width:860px){.ap-acts{grid-template-columns:1fr}.ap-act-arr{transform:rotate(90deg);margin:0 auto}}
+.ap-act{
+  padding:18px 20px;border-radius:10px;border:1px solid var(--line2);background:var(--surf-subtle);
+  display:flex;flex-direction:column;gap:9px;
+}
+.ap-act.a1{border-color:var(--acc-line);background:var(--acc-soft)}
+.ap-act.a2{border-color:var(--acc2-line);background:var(--acc2-soft)}
+.ap-act-tag{display:flex;justify-content:space-between;align-items:center;gap:8px;font:700 11.5px var(--fm)}
+.ap-act.a1 .ap-act-tag{color:var(--acc)}
+.ap-act.a2 .ap-act-tag{color:var(--acc2)}
+.ap-act h4{font-size:16.5px;font-weight:800;color:var(--ink);line-height:1.4}
+.ap-act p{font-size:13px;color:var(--ink2);line-height:1.68}
+.ap-act p b{color:var(--ink);font-weight:600}
+.ap-act-foot{margin-top:auto;padding-top:9px;border-top:1px dashed var(--line2);font:600 12px var(--fm);color:var(--ink)}
+.ap-act-arr{display:flex;align-items:center;justify-content:center;color:var(--acc);font:700 22px/1 var(--fm)}
+.ap-northstar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:12px 16px;border-radius:9px;background:var(--panel2);border:1px solid var(--line2);
+  font-size:13px;color:var(--ink2);
+}
+.ap-ns-flow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-weight:600}
+.ap-ns-old{color:var(--sub);text-decoration:line-through;text-decoration-color:var(--line2)}
+.ap-ns-arr{color:var(--acc);font-family:var(--fm);font-weight:800}
+.ap-ns-new{color:var(--acc);font-weight:700}
+
+.ap-bar{display:flex;height:42px;border-radius:8px;overflow:hidden;gap:3px;margin-bottom:20px}
+.ap-bseg{display:flex;align-items:center;justify-content:center;gap:8px;padding:0 12px;font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden}
+.ap-bseg em{font:800 13.5px var(--fm);font-style:normal}
+.ap-bseg.p1{background:var(--acc);color:#081611}
+.ap-bseg.p2{background:var(--acc-mid);color:#081611}
+.ap-bseg.p3{background:var(--acc2);color:#1A1308}
+html[data-theme="light"] .ap-bseg{color:#fff}
+@media(max-width:680px){.ap-bseg span{display:none}}
+
+.ap-phases{display:flex;flex-direction:column;gap:16px}
+.ap-phase{
+  border:1px solid var(--line2);border-radius:11px;padding:20px 22px;background:var(--surf-subtle);
+  display:flex;flex-direction:column;gap:14px;
+}
+.ap-phase.p1{border-left:3.5px solid var(--acc)}
+.ap-phase.p2{border-left:3.5px solid var(--acc-mid)}
+.ap-phase.p3{border-left:3.5px solid var(--acc2)}
+.ap-ph-hd{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
+.ap-ph-l{display:flex;flex-direction:column;gap:5px}
+.ap-ph-no{display:inline-flex;align-items:center;gap:8px;font:700 11.5px var(--fm);letter-spacing:.05em}
+.ap-phase.p1 .ap-ph-no{color:var(--acc)}
+.ap-phase.p2 .ap-ph-no{color:var(--dm-bot-txt)}
+.ap-phase.p3 .ap-ph-no{color:var(--acc2)}
+.ap-ph-l h4{font-size:17px;font-weight:700;color:var(--ink);line-height:1.38}
+.ap-ph-pct{font:800 26px/1 var(--fm);white-space:nowrap}
+.ap-phase.p1 .ap-ph-pct{color:var(--acc)}
+.ap-phase.p2 .ap-ph-pct{color:var(--dm-bot-txt)}
+.ap-phase.p3 .ap-ph-pct{color:var(--acc2)}
+.ap-ph-pct small{display:block;font:500 11px var(--fb);color:var(--sub);text-align:right;margin-top:4px}
+.ap-tags{display:flex;flex-wrap:wrap;gap:6px}
+.ap-tag{font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--ink2)}
+.ap-tag.hi{background:var(--acc-soft);border-color:var(--acc-line);color:var(--acc)}
+.ap-tag.amb{background:var(--acc2-soft);border-color:var(--acc2-line);color:var(--acc2)}
+
+.ap-pipe{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+@media(max-width:860px){.ap-pipe{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.ap-pipe{grid-template-columns:1fr}}
+.ap-step{
+  position:relative;padding:12px 13px;border-radius:9px;background:var(--panel);border:1px solid var(--line2);
+  display:flex;flex-direction:column;gap:5px;
+}
+.ap-step.final{border-color:var(--acc-line);background:var(--acc-soft)}
+.ap-step-k{font:700 11px var(--fm);color:var(--acc);display:flex;justify-content:space-between;align-items:center}
+.ap-step b{font-size:13.5px;color:var(--ink)}
+.ap-step p{font-size:12px;color:var(--ink2);line-height:1.58}
+
+.ap-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(max-width:780px){.ap-duo{grid-template-columns:1fr}}
+.ap-subbox{padding:14px 16px;border-radius:9px;background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column;gap:7px}
+.ap-subbox.hi-amb{border-color:var(--acc2-line);background:var(--acc2-soft)}
+.ap-subbox .sb-k{font:700 11.5px var(--fm);color:var(--acc);letter-spacing:.03em}
+.ap-subbox.hi-amb .sb-k{color:var(--acc2)}
+.ap-subbox b{font-size:14px;color:var(--ink);line-height:1.4}
+.ap-subbox p{font-size:12.5px;color:var(--ink2);line-height:1.68}
+.ap-subbox p strong{color:var(--ink);font-weight:600}
+
+.ap-pilot{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 13px;border-radius:8px;
+  background:var(--panel);border:1px dashed var(--acc-line);font-size:12.5px;color:var(--ink2);line-height:1.6;
+}
+.ap-pilot b{color:var(--acc);font-weight:700}
+
+.ap-closing{
+  padding:22px 26px;border-radius:var(--r);background:var(--panel);
+  border:1px solid var(--acc2-line);border-left:4px solid var(--acc2);
+  box-shadow:var(--card-sheen),var(--card-shadow);
+}
+.ap-closing .ac-k{font:700 11.5px var(--fm);color:var(--acc2);letter-spacing:.08em;text-transform:uppercase;margin-bottom:8px}
+.ap-closing p{font-size:14.5px;line-height:1.82;color:var(--ink2)}
+.ap-closing p b{color:var(--ink);font-weight:700}
+
+/* END style-roadmap */
+/* BEGIN style-cases */
+
+.x-cases{display:flex;flex-direction:column;gap:8px}
+.x-case{background:var(--panel);border:1px solid var(--line);border-radius:var(--r2);overflow:hidden}
+.x-case>summary{list-style:none;cursor:pointer;padding:12px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px}
+.x-case>summary::-webkit-details-marker{display:none}
+.x-case>summary::after{content:"展开";margin-left:auto;font-size:12px;color:var(--acc);font-weight:600}
+.x-case[open]>summary::after{content:"收起"}
+.x-case>summary b{font:600 12.5px var(--fm);color:var(--acc)}
+.x-case>summary .t{color:var(--ink);font-weight:600;flex:1;min-width:200px}
+.x-case>summary .m{font:11.5px var(--fm);color:var(--sub)}
+.x-case>.in{padding:0 16px 16px;border-top:1px solid var(--line)}
+.x-fn{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ink);background:var(--surf-pill);padding:2px 8px;border-radius:4px}
+.x-fn::before{content:"";width:6px;height:6px;border-radius:2px;background:var(--acc)}
+.x-cd{display:grid;grid-template-columns:6.2em minmax(0,1fr);gap:6px 14px;margin:12px 0;font-size:13px}
+.x-cd dt{color:var(--sub);font-weight:600}
+.x-cd dd{color:var(--ink2);line-height:1.65}
+.x-more>summary{cursor:pointer;font-size:12px;color:var(--acc);font-weight:600;padding:6px 0}
+.x-chat{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:12px;background:var(--cases-chat);border-radius:8px;border:1px solid var(--line)}
+.x-chat .m{display:grid;grid-template-columns:8em minmax(0,1fr);gap:10px;font-size:12.5px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.x-chat .m:last-child{border-bottom:0;padding-bottom:0}
+.x-chat .m>span{font:11px var(--fm);color:var(--sub)}
+.x-chat .m>span small{display:block;font-family:var(--fb);color:var(--ink2)}
+.x-chat .m.t>span small{color:var(--acc2)}
+.x-chat .m p{color:var(--ink2);white-space:pre-wrap;line-height:1.6}
+.x-chat .m.t p{color:var(--ink)}
+.x-case.grp>summary{background:var(--cases-grp)}
+.x-case.sub{margin-top:8px;background:var(--cases-sub)}
+
+/* END style-cases */
+.colophon{padding:38px 0 54px;border-top:1px solid var(--line);color:var(--sub);font-size:12.5px}
+.colophon .wrap{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px 24px}
+.colophon b{color:var(--ink2);font-weight:600}
+
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+@media print{
+  html[data-theme]{--bg:white;--panel:white}
+  #rk-bg,header.top,.theme-sw{display:none!important}
+  html,body{background:white;print-color-adjust:exact}
+  *{transition:none!important}
+  .card,.vt-card,.ans-card,.sec-head,tr,.ap-phase{break-inside:avoid}
+  h2,h3,.sub-h{break-after:avoid}
+  .sec{padding:24px 0}.vis{padding:12px} .tw{overflow:visible}
+  .hl-vivid,.hl-vivid-acc{color:#111!important}
+  .sbar>div:not(.s-sub),.ap-bar .ap-bseg{color:white!important}
+}
+
+.sim-note-pill{display:inline-flex;align-items:center;gap:6px;margin-bottom:14px;padding:4px 11px;border-radius:999px;font:600 11.5px var(--fm);background:var(--acc2-soft);color:var(--acc2);border:1px solid var(--acc2-line)}
+.sbar > div{min-width:0;text-overflow:ellipsis}
+.sbar .s-sub{background:#526071 !important;color:#FFFFFF !important}
+[data-theme="light"] .sbar .s-sub{background:#4B596B !important;color:#FFFFFF !important}
+@media(max-width:640px){.sbar > div{font-size:11px;padding:0 5px}}
+.std-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:14px 0 18px}
+@media(max-width:740px){.std-list{grid-template-columns:1fr}}
+.std-item{padding:12px 14px;border-radius:9px;background:var(--panel);border:1px solid var(--line);font-size:13px;line-height:1.65;color:var(--ink2)}
+.std-item b{color:var(--ink);font-weight:700}
+/* BEGIN style-charts */
+.mt-sname,.mt-gt b,.db-l b{white-space:normal;overflow-wrap:anywhere}
+.th-row{grid-template-columns:84px minmax(0,1fr) 48px}
+.seg-leg span{flex-wrap:wrap}
+.seg-leg i{flex:none}
+.seg-strip+.seg-leg{margin-bottom:12px}
+.bb-item .bb-t{position:relative;z-index:3;background:var(--panel)}
+.fig summary{cursor:pointer;color:var(--ink2);font-size:13px;padding:10px 0}
+.fig summary:focus-visible,.hr-hit:focus-visible{outline:2px solid var(--acc)}
+.fig .tbl{font-variant-numeric:tabular-nums}
+.hr-hit{cursor:pointer}
+hr{border-color:var(--line)}
+@media(max-width:900px){
+ .ap-bseg{padding:0 4px}.ap-bseg span{display:none}
+ .sbar>div{font-size:0!important;padding:0!important}
+ .sbar{height:17px}
+ .mt-gt{flex-wrap:wrap}
+ .mt-ghead{align-items:start;flex-wrap:wrap}
+ .mt-gh-r{flex-wrap:wrap}
+ .mt-sub{grid-template-columns:minmax(0,1fr) minmax(38px,.5fr) 52px}
+ .th-row{grid-template-columns:84px minmax(0,1fr) 48px}
+ .tbl td,.tbl th{white-space:normal}
+ .tbl{min-width:540px}
+}
+@media print{.tbl{min-width:0}.tbl td,.tbl th{white-space:normal;padding:5px;font-size:11px}}
+/* END style-charts */
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="in">
+  <div class="brand"><i class="dot"></i>申诉客诉与急单管理<span>模拟报告</span></div>
+  <nav class="nav" id="nav">
+   <a href="#s0">研究目的</a>
+   <a href="#s1">访谈分析</a>
+   <a href="#s2">数据与会话</a>
+   <a href="#s3">对照验证</a>
+   <a href="#s4">验证与改造</a>
+   <a href="#s5">研究结论</a>
+   <a href="#s6">行动规划</a>
+   <a href="#sa">口径附录</a>
+  </nav>
+  <div class="theme-sw" role="group" aria-label="切换亮色或暗色主题">
+   <button type="button" data-set-theme="light" aria-label="切换为亮色主题">☀<span> 亮色</span></button>
+   <button type="button" data-set-theme="dark" aria-label="切换为暗色主题">☾<span> 暗色</span></button>
+  </div>
+  </div>
+</header>
+
+<!-- =========================== HERO 首屏 =========================== -->
+<header class="hero">
+  <div class="wrap">
+  <div class="sim-note-pill">模拟研究 · 12 周订单队列 · 完成后跟踪 30 天</div>
+  <h1>申诉客诉率上升，<br>优先核查<em>两类急单的交付过程</em></h1>
+  <p class="lede">模拟订单中，客诉率从 <b data-rate="57/840">6.8%</b> 升至 <b data-rate="52/440">11.8%</b>。两类急单的订单占比略降，组内客诉率却从 9.0% 升至 20.0%。建议先核查签约告知、材料交接和进度同步，再决定要不要收紧承接条件。</p>
+
+  <div class="hero-evid">
+   <div class="dm-card" role="img" aria-label="200格点阵图：53.8%归入签约与交接环节流程缺口，25.0%归入写稿与进度同步环节流程缺口，21.2%归入客观结果与证据风险">
+    <div class="dm-hd">
+     <b>后 4 周 52 单客诉按主要争议分类</b>
+     <span>每点约占 0.5%，按最接近的整点绘制。图例按原始单数计算。</span>
+    </div>
+    <div class="dm-grid" data-counts="[28,13,11]"></div>
+    <div class="dm-legend">
+     <div class="dm-part ai"><b>53.8%</b><span>归入签约与交接环节流程缺口</span><small>签约未书面确认 20 单，交接缺件 8 单</small></div>
+     <div class="dm-part bot"><b>25.0%</b><span>归入写稿与进度同步环节流程缺口</span><small>超 48 小时无同步、改稿反复等问题（13 单）</small></div>
+     <div class="dm-part hu"><b>21.2%</b><span>归入客观结果与证据风险</span><small>主要争议为审核结果或证据条件（11 单）</small></div>
+    </div>
+   </div>
+
+   <ul class="hero-figs">
+    <li>
+     <div class="hf-stat"><b class="amb">+5.0<em class="unit">百分点</em></b><small>后 4 周客诉率变化</small></div>
+     <div class="hf-desc"><strong>两类急单贡献了 4.81 个百分点</strong><span>占整体客诉率增幅的 <b>95.5%</b>，按两期订单总量分别加权。</span></div>
+    </li>
+    <li>
+     <div class="hf-stat"><b class="acc" data-rate="41/52" data-metric="process-dispute">78.8%</b><small>主要争议涉及流程</small></div>
+     <div class="hf-desc"><strong>41 / 52 单主要涉及签约、交接或交付</strong><span>每单按主要争议计一次。实际可减少多少投诉仍待验证。</span></div>
+    </li>
+    <li>
+     <div class="hf-stat"><b>3.6<em class="unit">倍</em></b><small>风险告知未书面确认</small></div>
+     <div class="hf-desc"><strong>客诉单未书面确认的比例是配对顺单的 3.6 倍</strong><span>客诉单中 <b data-rate="36/52" data-metric="missing-confirmation">69.2%</b> 未在聊天记录中形成书面确认，配对顺单这一比例为 <b data-rate="10/52">19.2%</b></span></div>
+    </li>
+    <li>
+     <div class="hf-stat"><b class="amb">3.4<em class="unit">倍</em></b><small>进度同步不足</small></div>
+     <div class="hf-desc"><strong>客诉单超 48 小时无同步的比例是配对顺单的 3.4 倍</strong><span>客诉单中 <b data-rate="31/52" data-metric="late-update">59.6%</b> 出现超过 48 小时的进度空档，配对顺单这一比例为 <b data-rate="9/52">17.3%</b></span></div>
+    </li>
+   </ul>
+  </div>
+
+  <div class="src-strip" aria-label="模拟数据来源与分析口径">
+   <div class="src-item">
+    <div class="sk"><b>模拟订单与客诉台账</b><span>12 周对照</span></div>
+    <div class="sv">1,280 单模拟订单 · 覆盖 5 类业务</div>
+    <p>前 8 周完成 <b>840 单</b>，客诉 57 单。后 4 周完成 <b>440 单</b>，客诉 52 单。每单均观察至完成后第 30 天。</p>
+   </div>
+   <div class="src-item">
+    <div class="sk"><b>销售与文书模拟访谈</b><span>6 场 1v1 复盘</span></div>
+    <div class="sv">申诉销售 3 位 · 文书角色 3 位</div>
+    <p>围绕模拟客诉订单与配对顺单进行复盘，结合低客诉对照案例，识别前后端流程中的执行缺口。</p>
+   </div>
+   <div class="src-item">
+    <div class="sk"><b>模拟企微文字记录与口径</b><span>52 组配对样本</span></div>
+    <div class="sv">52 单客诉 + 52 单顺单 · 4.68 万条记录</div>
+    <p>数据基于申诉业务结构构建，不包含微信语音及电话沟通内容，相关证据覆盖边界在报告末尾单独说明。</p>
+   </div>
+  </div>
+  </div>
+</header>
+
+<main>
+<!-- =========================== 00 研究目的与核心问题 =========================== -->
+<section class="sec" id="s0">
+  <div class="wrap">
+  <div class="sec-head">
+   <div class="sec-no">00 · 研究目的与核心问题</div>
+   <h2>先判断哪些业务变了，再决定收紧哪道流程</h2>
+   <p class="lead">如果只有高风险订单占比上升，应重估业务组合。如果同类订单也在恶化，须查清交付负荷、个案难度和预期沟通各自的作用。两种情况不宜沿用同一套整改办法。</p>
+  </div>
+
+  <div class="q3-grid">
+   <div class="q3-card">
+    <span class="qn">QUESTION 01</span>
+    <h3>哪些业务贡献了客诉率的增幅？</h3>
+    <p>按业务类型与时间窗口拆解订单与客诉变化，识别上涨属于全线波动，还是集中于少数高风险急单。</p>
+    <div class="q-ans">对应章节：<b>02 数据与会话 · 05 研究结论</b></div>
+   </div>
+   <div class="q3-card">
+    <span class="qn">QUESTION 02</span>
+    <h3>投诉提出前，哪些争议已有迹可查？</h3>
+    <p>沿「签约告知 → 材料交接 → 写稿交付 → 结果反馈」回溯配对会话记录，区分投诉时间、主要争议和各环节可见的风险。</p>
+    <div class="q-ans">对应章节：<b>01 访谈调研 · 02 数据与会话 · 03 对照验证</b></div>
+   </div>
+   <div class="q3-card">
+    <span class="qn">QUESTION 03</span>
+    <h3>哪些流程控制应当优先建立？</h3>
+    <p>核对外部审理变化和内部流程记录，判断是否值得增加承接前审核，以及谁有权暂停交付。</p>
+    <div class="q-ans">对应章节：<b>03 对照验证 · 04 流程改造 · 05 研究结论</b></div>
+   </div>
+  </div>
+  <p class="q3-foot">注：访谈用于理解流程执行中的实际顾虑与判断依据。企微文字记录用于回溯可观察的沟通行为，但无法覆盖语音、电话等非文字沟通。本报告结论仅适用于本次模拟样本，真实业务仍需进一步验证。</p>
+  </div>
+</section>
+
+<!-- =========================== 01 访谈调研 =========================== -->
+<section class="sec alt" id="s1">
+  <div class="wrap">
+  <div class="sec-head">
+   <div class="sec-no">01 · 访谈分析：一线流程执行与协作现状</div>
+   <h2>先接单再补材料，交付压力可能提前形成</h2>
+   <p class="lead">销售担心评估延误会失去订单，文书担心退回补件会错过截止日。模拟案例 AP-2041 展示了双方当时面对的选择。要区分规则缺失、执行困难和沟通未被记录，还需核对制度版本、审批记录及通话摘要。</p>
+  </div>
+
+  <div class="bd">
+   <!-- 图 1：1:1 三栏企微多窗口实时回放器 -->
+   <figure class="fig" data-component="wecom" data-meta='{"preSale":{"title":"签约前沟通（模拟）","sub":"Day 1 · 临近截止高风险订单承接","role":"环节：签约告知","time":"Day 1 · 19:20","el":"缺口 1 / 3","stage":"风险告知未书面确认","prog":22,"name":"签约告知","rsub":"Day 1","act":"风险未留痕","cap":"未核验关键证明能否取得，也未取得风险与退费书面确认","warn":true,"st":"Day 1 · 风险告知缺少书面留痕，需核实客户当时如何理解退费条件"},"handoff":{"title":"销售与文书交接（模拟）","sub":"Day 2 · 关键材料缺失未退回","role":"环节：材料交接","time":"Day 2 · 11:05","el":"缺口 2 / 3","stage":"材料缺失仍进入交付","prog":48,"name":"材料交接","rsub":"Day 2","act":"缺少校验退回","cap":"校方指控邮件与证明缺失，但记录未见退回决定","warn":false,"st":"Day 2 · 关键材料缺失仍进入正式撰写流程"},"svcGrp":{"title":"三方服务群（模拟）","sub":"Day 3–5 · 交付期 56 小时未同步","role":"环节：交付推进","time":"Day 5 · 16:40","el":"缺口 3 / 3","stage":"过程同步超时 56h","prog":76,"name":"交付推进","rsub":"Day 5","act":"未见进度更新","cap":"并行处理多单期间连续 56 小时无进度同步，客户追问进展","warn":true,"st":"Day 5 · 群内未见超时提醒，客户在截止前追问"},"escalate":{"title":"结果反馈与退费争议","sub":"Day 9 · 校方驳回后提出退费投诉","role":"环节：结果投诉","time":"Day 9 · 14:30","el":"3 处流程缺口","stage":"结果公布后转化为退费投诉","prog":100,"name":"结果投诉","rsub":"Day 9","act":"退费争议升级","cap":"客户在结果未通过后引用签约时的对话提出投诉与退费要求","warn":true,"st":"状态：全流程演变已呈现（先后出现 3 处流程缺口和退费争议）"}}'>
+    <div class="wecom" id="scene-replay">
+     <div class="wc-bar">
+      <div class="wc-bar-l">
+       <div class="wc-dots"><i></i><i></i><i></i></div>
+       <span class="wc-title">模拟案例回放 · 高风险订单的 9 天演变（案例 AP-2041）</span>
+      </div>
+      <button class="wc-btn" id="sim-toggle" type="button">↻ 重新演示经过</button>
+     </div>
+     <div class="wc-clock-hero">
+      <div class="wc-live-clock" id="sim-clock-box">
+       <i class="pulse"></i>
+       <div>
+        <span class="clk-t" id="sim-time">Day 9 · 14:30</span>
+        <span class="clk-range">学术不端听证 · 距截止 5 天</span>
+       </div>
+       <span class="clk-el" id="sim-elapsed">3 处流程缺口</span>
+       <span class="clk-stage" id="sim-stage">结果公布后转化为退费投诉</span>
+      </div>
+      <div class="wc-role-strip" id="wc-role-strip" aria-label="切换沟通环节">
+       <button type="button" class="wc-role-chip active" data-chat="preSale">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+        <span>签约告知</span>
+       </button>
+       <button type="button" class="wc-role-chip" data-chat="handoff">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 13h18"/></svg>
+        <span>材料交接</span>
+       </button>
+       <button type="button" class="wc-role-chip" data-chat="svcGrp">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 19h5a4.5 4.5 0 0 0-3.5-4.4"/></svg>
+        <span>交付推进</span>
+       </button>
+       <button type="button" class="wc-role-chip" data-chat="escalate">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <span>结果投诉</span>
+       </button>
+      </div>
+     </div>
+     <div class="wc-prog-wrap">
+      <div class="wc-prog"><div class="wc-prog-fill" id="sim-prog"></div></div>
+      <div class="wc-prog-ticks"><span>Day 1 风险未书面确认</span><span>Day 2 关键材料缺失未退回</span><span>Day 3–5 交付同步超时 56h</span><span>Day 6 仓促提交</span><span>Day 9 结果驳回转退费争议</span></div>
+     </div>
+
+     <div class="wc-body">
+      <aside class="wc-side" id="wc-side">
+       <div class="wc-side-hd"><span>模拟会话节点（可点击）</span><b>4 个阶段</b></div>
+       <div class="wc-chat-item active" data-chat="preSale">
+        <div class="wc-av t"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg></div>
+        <div class="wc-ci-m"><div class="wc-ci-top"><b>签约前沟通（模拟）</b><time>Day 1</time></div><div class="wc-ci-bot"><span>材料补齐大概率能过</span><span class="wc-badge zero">0</span></div></div>
+       </div>
+       <div class="wc-chat-item" data-chat="handoff">
+        <div class="wc-av w"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 13h18"/></svg></div>
+        <div class="wc-ci-m"><div class="wc-ci-top"><b>销售与文书交接（模拟）</b><time>Day 2</time></div><div class="wc-ci-bot"><span>缺少校方原始邮件…</span><span class="wc-badge">1</span></div></div>
+       </div>
+       <div class="wc-chat-item" data-chat="svcGrp">
+        <div class="wc-av"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 19h5a4.5 4.5 0 0 0-3.5-4.4"/></svg></div>
+        <div class="wc-ci-m"><div class="wc-ci-top"><b>三方服务群（模拟）</b><time>Day 5</time></div><div class="wc-ci-bot"><span>两天多未收到进度更新</span><span class="wc-badge">3</span></div></div>
+       </div>
+       <div class="wc-chat-item" data-chat="escalate">
+        <div class="wc-av w"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
+        <div class="wc-ci-m"><div class="wc-ci-top"><b>结果反馈与退费争议</b><time>Day 9</time></div><div class="wc-ci-bot"><span>提出投诉并要求全额退费</span><span class="wc-badge">1</span></div></div>
+       </div>
+      </aside>
+
+      <div class="wc-main">
+       <div class="wc-main-hd">
+        <div><b id="wc-cur-title">签约前沟通（模拟）</b> <span id="wc-cur-sub">Day 1 · 临近截止高风险订单承接</span></div>
+        <span class="wc-switch-tag" id="wc-cur-role">环节：签约告知</span>
+       </div>
+       <div class="wc-msgs" id="sim-stream">
+        <div class="wc-thread show" data-thread="preSale">
+         <div class="msg"><div class="msg-av">家</div><div class="msg-col"><div class="msg-meta">Day 1 · 19:12 客户（模拟）</div><div class="bubble">学校发了学术不端听证通知，只剩 5 天时间，你们能保证通过吗？未通过怎么退费？</div></div></div>
+         <div class="msg me"><div class="msg-av">销</div><div class="msg-col"><div class="msg-meta"><span class="tag">风险未落书面</span>Day 1 · 19:20</div><div class="bubble">这类听证我们经验较多，您尽快签约安排老师加急撰写，材料补齐大概率可以通过，退费规则以合同约定为准。</div></div></div>
+         <div class="sys-note">↳ 缺口 1：未评估关键证明的可获得性，也未就结果不确定性与退费边界取得客户书面确认</div>
+        </div>
+        <div class="wc-thread" data-thread="handoff">
+         <div class="sys-note">↳ 签约次日进入交接环节，后端识别出关键材料缺失</div>
+         <div class="msg me"><div class="msg-av">文</div><div class="msg-col"><div class="msg-meta"><span class="tag">材料缺口提示</span>Day 2 · 11:05</div><div class="bubble">交接单缺少校方指控邮件原文，医疗证明尚未开具，且距截止仅剩 4 天，是否应先补齐材料再启动撰写？</div></div></div>
+         <div class="sys-note">↳ 缺口 2：材料不全仍开始写稿。经办人能否退回、退回后延期由谁承担，需另查审批规则</div>
+        </div>
+        <div class="wc-thread" data-thread="svcGrp">
+         <div class="msg"><div class="msg-av">家</div><div class="msg-col"><div class="msg-meta">Day 3 · 08:40 客户（模拟）</div><div class="bubble">补充说明已发送，请问预计什么时间可以查看初稿？</div></div></div>
+         <div class="sys-note">↳ 缺口 3：文书并行处理多单急件并等待补件，群内连续 56 小时无进度更新</div>
+         <div class="msg"><div class="msg-av">家</div><div class="msg-col"><div class="msg-meta">Day 5 · 16:40 客户再次追问</div><div class="bubble">请问老师目前进展如何？两天多未收到回复，明天晚上即将截止，初稿是否已经完成？</div></div></div>
+         <div class="msg me"><div class="msg-av">文</div><div class="msg-col"><div class="msg-meta"><span class="tag">超时响应</span>Day 5 · 16:40</div><div class="bubble">抱歉久等，刚完成前序急件，今晚立刻发送初稿并安排修改提交。</div></div></div>
+        </div>
+        <div class="wc-thread" data-thread="escalate">
+         <div class="sys-note">↳ Day 9 校方公布申诉驳回结果，客户截取 Day 1 对话提出投诉</div>
+         <div class="msg"><div class="msg-av">家</div><div class="msg-col"><div class="msg-meta">Day 9 · 14:30 客户（模拟）</div><div class="bubble call">申诉结果未通过。签约前表示大概率能过，撰写期间连续两天未回复进度，最终仓促提交，现要求投诉并全额退费。</div></div></div>
+         <div class="sys-note">↳ 投诉虽提出于结果公布后，但风险告知、材料交接与进度同步三个前序控制点均已出现缺口</div>
+        </div>
+       </div>
+       <div class="wc-foot"><span id="sim-status">状态：全流程演变已呈现（先后出现 3 处流程缺口和退费争议）</span><span>点击左侧任意节点可切换查看记录</span></div>
+      </div>
+
+      <aside class="wc-notes">
+       <div class="wc-notes-hd">
+        <span>流程节点 · 风险追踪</span>
+        <span class="wc-live-pill"><i></i><span id="wc-live-target">当前：签约告知</span></span>
+       </div>
+       <div class="wc-route-viz">
+        <div class="wc-route-row">
+         <div class="wc-actor hub">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <b>AP-2041</b>
+          <small>模拟急单</small>
+         </div>
+         <div class="wc-route-link">
+          <div class="wc-route-arrow">→</div>
+          <span id="wc-route-action">风险未留痕</span>
+         </div>
+         <div class="wc-actor target is-acc" id="wc-route-target">
+          <span id="wc-route-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg></span>
+          <b id="wc-route-name">签约告知</b>
+          <small id="wc-route-sub">Day 1</small>
+         </div>
+        </div>
+        <div class="wc-route-cap" id="wc-route-cap">点击下方卡片或左侧窗口，查看各环节对应的控制缺口</div>
+       </div>
+       <div class="note-card hi-amb" data-ns="1" data-card="preSale">
+        <div class="nt"><div class="nt-l"><span class="nt-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg></span><b>① 签约告知缺口</b></div><span>Day 1</span></div>
+        销售称通过希望较大，客户未书面确认风险与退费条件。
+       </div>
+       <div class="note-card" data-ns="2" data-card="handoff">
+        <div class="nt"><div class="nt-l"><span class="nt-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span><b>② 交接校验缺口</b></div><span>Day 2</span></div>
+        校方原始邮件与关键证明缺失仍进入交付，文书表示不确定能否退回补件。
+       </div>
+       <div class="note-card hi-amb" data-ns="3" data-card="svcGrp">
+        <div class="nt"><div class="nt-l"><span class="nt-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span><b>③ 过程监控缺口</b></div><span>Day 5</span></div>
+        交付期间连续 56 小时无状态同步，文字记录未见超时提醒。
+       </div>
+       <div class="note-card hi-acc" data-ns="4" data-card="escalate">
+        <div class="nt"><div class="nt-l"><span class="nt-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg></span><b>④ 退费争议升级</b></div><span>Day 9</span></div>
+        客户在结果未通过后引用签约时的对话提出投诉与退费要求。
+       </div>
+      </aside>
+     </div>
+    </div>
+    <figcaption class="cap"><b>图 1｜模拟案例 AP-2041 的 9 天演变：</b>风险告知、材料交接和进度同步三个环节先后出现缺口，客户在收到结果后提出退费投诉。</figcaption>
+   </figure>
+
+   <div class="sub-h">
+    <h3>1.1 六次模拟访谈提出四项待核判断</h3>
+    <span class="s-note">汇总 3 位申诉销售与 3 位文书角色的模拟访谈发现，并结合配对顺单执行情况进行对照</span>
+   </div>
+
+   <div class="g2">
+    <div class="card">
+     <div class="ctag amb">缺口 01 · 风险准入</div>
+     <h4>紧急承接时，材料能否补齐常被留到签约后判断</h4>
+     <p>销售受访者提到，催单压力下会先签约再评估。应对照被暂停和被放行的同类订单，核实评估规则是否明确、谁有权例外放行。</p>
+     <div class="quote"><b>模拟访谈摘录（销售侧）：</b>“部分加急订单风险较高，但我不清楚哪些情况需要暂停，客户催促紧迫时往往先完成承接再交后端评估。”</div>
+    </div>
+    <div class="card">
+     <div class="ctag amb">缺口 02 · 知情确认</div>
+     <h4>风险告知缺少书面确认，客户预期难以追溯</h4>
+     <p>销售受访者认为口头提示与电子合同已涵盖风险条款，但在争议发生时，对话记录中缺少简洁明确的风险与退费书面确认。一位客诉较少的受访者称会先取得书面回复。</p>
+     <div class="quote"><b>模拟访谈摘录（低客诉经验者）：</b>“收款前我会发一段文字说明风险和退费条件，请客户回复。”</div>
+    </div>
+    <div class="card">
+     <div class="ctag">缺口 03 · 交付校验</div>
+     <h4>交件时间与补件要求冲突时，谁有权暂停撰写？</h4>
+     <p>文书受访者担心，等齐关键邮件可能错过截止日。需调取被退回的订单，区分没有退回权限和有权退回却承担延期损失。</p>
+     <div class="quote"><b>模拟访谈摘录（文书侧）：</b>“接单后发现缺少核心证据且客户预期偏高，但流程中缺少退回重评机制，只能边催材料边撰写。”</div>
+    </div>
+    <div class="card">
+     <div class="ctag">缺口 04 · 过程监控</div>
+     <h4>并行订单多时，等待补件可能中断同步</h4>
+     <p>文书自述在高峰期并行承接 8–10 单，在等待补件或处理其他急件期间容易出现超过 48 小时无群内更新。销售是否收到超时提醒、能否安排代班，需查通知与排班记录。</p>
+     <div class="quote"><b>模拟访谈摘录（低客诉经验者）：</b>“即使当天处于等待材料阶段，固定时段在群内发送简短状态说明，也能维持客户对交付进度的确定感。”</div>
+    </div>
+   </div>
+  </div>
+  </div>
+</section>
+
+<!-- =========================== 02 数据与会话分析 =========================== -->
+<section class="sec" id="s2">
+  <div class="wrap">
+  <div class="sec-head">
+   <div class="sec-no">02 · 数据与会话分析：比较客诉率与流程缺口</div>
+   <h2>两类急单客诉率上升，业务占比略有下降</h2>
+   <p class="lead">基于 12 周 <b>1,280 单</b>模拟订单台账，以及 <b>52 单客诉</b>与 <b>52 单配对顺单</b>的模拟企微记录，从业务类型、争议环节和流程执行差异三个方面展开分析，识别客诉率增幅来源与优先改进环节。</p>
+  </div>
+
+  <div class="bd">
+   <div class="sub-h">
+    <h3>2.1 急单的组内变化解释了大部分增幅</h3>
+    <span class="s-note">前 8 周基准期（840 单）vs 后 4 周观察期（440 单）</span>
+   </div>
+
+   <figure class="fig" data-component="bars" data-totals="57,840,52,440">
+    <div class="vis">
+     <div class="vis-head">
+      <div class="vh-t">听证和临期补申诉的客诉率均上升，论文申诉保持在 5.0%</div>
+      <div class="vh-sub">按业务比较两期客诉率。右侧列示该类对整体客诉率变化的贡献，单位为百分点。</div>
+     </div>
+     <svg data-emphasis="2" data-labels="前 8 周|后 4 周|贡献百分点" role="img" aria-label="五类业务客诉率与增幅贡献" data-rows='[["学术不端听证",20,220,24,112],["临期挂科补申诉",16,180,16,88],["常规成绩复核",9,180,6,100],["常规论文申诉",7,140,4,80],["休学与延期",5,120,2,60]]'></svg>
+<details><summary>复算各类贡献 · 展开模拟订单底表</summary><div class="tw"><table class="tbl"><thead><tr><th>业务</th><th>前期客诉 / 订单</th><th>后期客诉 / 订单</th><th>贡献百分点</th></tr></thead><tbody></tbody></table></div></details>
+     <div class="takeaway amb">
+      <b>核查重点。</b>两类急单占订单的比例从 400/840 降至 200/440，客诉率从 36/400 升至 40/200。按前期急单和常规单的权重重算，整体仍会上升约 <span class="hl-vivid">5.36 个百分点</span>。仅靠业务组合变化解释不了这次上涨。
+     </div>
+    </div>
+    <figcaption class="cap"><b>图 2｜两类急单贡献约 4.81 个百分点。</b>计算为 40/440 − 36/840，除以整体变动 52/440 − 57/840，得 95.5%。先按未舍入数计算，分项显示时可能有尾差。</figcaption>
+   </figure>
+
+   <div class="sub-h">
+    <h3>2.2 投诉集中在结果公布后，风险信号更早出现</h3>
+    <span class="s-note">模拟样本 n = 52 单全周期会话前溯标注</span>
+   </div>
+
+   <figure class="fig" data-component="segments">
+    <div class="vis">
+     <div class="vis-head">
+      <div class="vh-t">多数投诉在结果公布后提出，部分风险在签约时已可观察</div>
+      <div class="vh-sub">按提出时间和主要争议分别归类。每单各计一次，两种分布不能相加。</div>
+     </div>
+
+     <div class="seg-strip">
+      <div class="seg-top"><b>投诉提出时间</b><span>后 4 周模拟客诉 <b>52 单</b></span></div>
+      <div class="sbar">
+       <div class="s-sub" style="width:9.6154%">9.6%</div>
+       <div class="s-mid" style="width:28.8462%">交付与修改期提出 28.8%</div>
+       <div class="s-amb" style="width:61.5385%">结果公布后提出（驳回与退费争议）61.5%</div>
+      </div>
+      <div class="seg-leg">
+       <span><i style="background:var(--svg-muted)"></i>承接/交接期提出 <b data-rate="5/52">9.6%</b>（5 单）</span>
+       <span><i style="background:var(--acc-mid)"></i>交付/修改期提出 <b data-rate="15/52">28.8%</b>（15 单）</span>
+       <span><i style="background:var(--acc2)"></i>结果公布后提出 <b data-rate="32/52">61.5%</b>（32 单）</span>
+      </div>
+     </div>
+
+     <div class="seg-strip" style="margin-bottom:18px">
+      <div class="seg-top"><b>主要争议环节（单选）</b><span>流程可干预环节合计占 <b data-metric="process-dispute" data-rate="41/52">78.8%</b></span></div>
+      <div class="sbar">
+       <div class="s-acc" style="width:38.4615%">签约风险未确认 38.5%</div>
+       <div class="s-mid" style="width:15.3846%">交接缺件 15.4%</div>
+       <div class="s-mid" style="width:25.0000%;opacity:1">交付监控缺口 25.0%</div>
+       <div class="s-amb" style="width:21.1538%">客观结果风险 21.2%</div>
+      </div>
+     </div>
+<div class="seg-leg"><span>签约 38.5%</span><span>交接 15.4%</span><span>交付 25.0%</span><span>外部因素 21.2%</span></div>
+
+     <div class="mt-wrap">
+      <div class="mt-grp">
+       <div class="mt-ghead">
+        <div class="mt-gt"><i class="dot acc"></i><b>签约前风险告知缺口</b><span class="mt-gpct acc">38.5%（20 单）</span></div>
+        <div class="mt-gh-r"><span class="mt-dest acc">准入与书面确认环节</span></div>
+       </div>
+       <div class="mt-subs">
+        <div class="mt-sub"><div class="mt-sname">预期沟通缺乏书面留痕，退费边界未形成客户确认</div><div class="mt-bar-wrap"><div class="mt-bar acc" style="width:100%"></div></div><div class="mt-pct">20 单</div><div class="mt-freq">样本占比</div><div class="mt-avg">38.5%</div></div>
+       </div>
+      </div>
+      <div class="mt-grp">
+       <div class="mt-ghead">
+        <div class="mt-gt"><i class="dot mid"></i><b>材料交接校验缺口</b><span class="mt-gpct mid">15.4%（8 单）</span></div>
+        <div class="mt-gh-r"><span class="mt-dest mid">交付前材料校验环节</span></div>
+       </div>
+       <div class="mt-subs">
+        <div class="mt-sub"><div class="mt-sname">校方原始邮件、关键证明或准确截止时间缺失</div><div class="mt-bar-wrap"><div class="mt-bar mid" style="width:40%"></div></div><div class="mt-pct">8 单</div><div class="mt-freq">样本占比</div><div class="mt-avg">15.4%</div></div>
+       </div>
+      </div>
+      <div class="mt-grp">
+       <div class="mt-ghead">
+        <div class="mt-gt"><i class="dot mid"></i><b>交付过程监控缺口</b><span class="mt-gpct mid">25.0%（13 单）</span></div>
+        <div class="mt-gh-r"><span class="mt-dest mid">过程同步与预警环节</span></div>
+       </div>
+       <div class="mt-subs">
+        <div class="mt-sub"><div class="mt-sname">超 48 小时无进度同步，或改稿多轮未锁定修改方向</div><div class="mt-bar-wrap"><div class="mt-bar mid" style="width:65%"></div></div><div class="mt-pct">13 单</div><div class="mt-freq">样本占比</div><div class="mt-avg">25.0%</div></div>
+       </div>
+      </div>
+      <div class="mt-grp">
+       <div class="mt-ghead">
+        <div class="mt-gt"><i class="dot amb"></i><b>外部结果与证据因素</b><span class="mt-gpct amb">21.2%（11 单）</span></div>
+        <div class="mt-gh-r"><span class="mt-dest amb">外部变量 · 依托条款缓冲</span></div>
+       </div>
+       <div class="mt-subs">
+        <div class="mt-sub"><div class="mt-sname">主要诉求涉及校方决定或证据限制，仍可能伴有流程问题</div><div class="mt-bar-wrap"><div class="mt-bar amb" style="width:55%"></div></div><div class="mt-pct">11 单</div><div class="mt-freq">样本占比</div><div class="mt-avg">21.2%</div></div>
+       </div>
+      </div>
+     </div>
+    </div>
+    <figcaption class="cap"><b>图 3｜结果公布后投诉的 32 单中，21 单主要涉及前期流程。</b>全样本 20 单主要争议为签约未书面确认。图 4 另按记录逐项标注，有 36 单未见书面确认，其中 16 单的主要争议在其他环节。</figcaption>
+   </figure>
+
+   <div class="sub-h">
+    <h3>2.3 配对样本显示，风险确认、材料齐备与进度同步是关键差异</h3>
+    <span class="s-note">52 单客诉 vs 同业务类型、同周别 1:1 配对的 52 单顺单</span>
+   </div>
+
+   <figure class="fig" data-component="lollipop">
+    <div class="vis">
+     <div class="vis-head">
+      <div class="vh-t">五项操作差异及一项紧急程度差异均值得追查</div>
+      <div class="vh-sub">客诉单和顺单各 52 单，同业务、同周配对。交付难度仍可能不同，例如距截止不足 7 天的比例相差 26.9 个百分点。</div>
+     </div>
+     <div class="g2">
+      <div>
+       <div class="lol-hdr"><i class="dot-amb"></i><b>52 单客诉样本（特征出现比例）</b></div>
+       <div class="lol-list">
+<div class="lol-row"><div class="lol-n">提交前未做二次风险校准</div><div class="lol-track"><div class="lol-stem amb" style="width:71.1538%"></div><i class="lol-dot amb" style="left:71.1538%"></i></div><div class="lol-v" data-rate="37/52">71.2%</div></div>
+<div class="lol-row"><div class="lol-n">签约前未书面确认风险与退费</div><div class="lol-track"><div class="lol-stem amb" style="width:69.2308%"></div><i class="lol-dot amb" style="left:69.2308%"></i></div><div class="lol-v" data-rate="36/52" data-metric="missing-confirmation">69.2%</div></div>
+<div class="lol-row"><div class="lol-n">距截止不足 7 天</div><div class="lol-track"><div class="lol-stem amb" style="width:65.3846%"></div><i class="lol-dot amb" style="left:65.3846%"></i></div><div class="lol-v" data-rate="34/52">65.4%</div></div>
+<div class="lol-row"><div class="lol-n">交付期超过 48 小时无进度同步</div><div class="lol-track"><div class="lol-stem amb" style="width:59.6154%"></div><i class="lol-dot amb" style="left:59.6154%"></i></div><div class="lol-v" data-rate="31/52" data-metric="late-update">59.6%</div></div>
+<div class="lol-row"><div class="lol-n">交接缺少原始邮件或关键证明</div><div class="lol-track"><div class="lol-stem amb" style="width:57.6923%"></div><i class="lol-dot amb" style="left:57.6923%"></i></div><div class="lol-v" data-rate="30/52">57.7%</div></div>
+<div class="lol-row"><div class="lol-n">改稿超过 3 轮未锁定修改方向</div><div class="lol-track"><div class="lol-stem amb" style="width:44.2308%"></div><i class="lol-dot amb" style="left:44.2308%"></i></div><div class="lol-v" data-rate="23/52">44.2%</div></div></div>
+      </div>
+      <div>
+       <div class="lol-hdr"><i class="dot-acc"></i><b>52 单配对顺单（特征出现比例）</b></div>
+       <div class="lol-list">
+<div class="lol-row"><div class="lol-n">提交前未做二次风险校准</div><div class="lol-track"><div class="lol-stem acc" style="width:26.9231%"></div><i class="lol-dot acc" style="left:26.9231%"></i></div><div class="lol-v" data-rate="14/52">26.9%</div></div>
+<div class="lol-row"><div class="lol-n">签约前未书面确认风险与退费</div><div class="lol-track"><div class="lol-stem acc" style="width:19.2308%"></div><i class="lol-dot acc" style="left:19.2308%"></i></div><div class="lol-v" data-rate="10/52">19.2%</div></div>
+<div class="lol-row"><div class="lol-n">距截止不足 7 天</div><div class="lol-track"><div class="lol-stem acc" style="width:38.4615%"></div><i class="lol-dot acc" style="left:38.4615%"></i></div><div class="lol-v" data-rate="20/52">38.5%</div></div>
+<div class="lol-row"><div class="lol-n">交付期超过 48 小时无进度同步</div><div class="lol-track"><div class="lol-stem acc" style="width:17.3077%"></div><i class="lol-dot acc" style="left:17.3077%"></i></div><div class="lol-v" data-rate="9/52">17.3%</div></div>
+<div class="lol-row"><div class="lol-n">交接缺少原始邮件或关键证明</div><div class="lol-track"><div class="lol-stem acc" style="width:15.3846%"></div><i class="lol-dot acc" style="left:15.3846%"></i></div><div class="lol-v" data-rate="8/52">15.4%</div></div>
+<div class="lol-row"><div class="lol-n">改稿超过 3 轮未锁定修改方向</div><div class="lol-track"><div class="lol-stem acc" style="width:11.5385%"></div><i class="lol-dot acc" style="left:11.5385%"></i></div><div class="lol-v" data-rate="6/52">11.5%</div></div></div>
+      </div>
+     </div>
+     <div class="takeaway">
+      <b>配对结果。</b>52 单顺单中，有 42 单完成风险书面确认、44 单材料齐备、43 单未出现超过 48 小时的同步间隔。<span class="hl-vivid-acc">8 单未一次通过的顺单</span>另见图 8。
+     </div>
+    </div>
+    <figcaption class="cap"><b>图 4｜客诉和顺单特征对照。</b>“距截止不足 7 天”反映订单约束，不能记作员工操作缺口。优先复查同等紧迫程度下的签约与交接情况。</figcaption>
+   </figure>
+
+   <div class="sub-h">
+    <h3>2.4 急单客诉率在第 9 周开始偏离前期区间</h3>
+    <span class="s-note">连续 12 周周度客诉率走势（n = 1,280 单）与 52 单客诉最大无同步间隔分布</span>
+   </div>
+
+   <figure class="fig" data-component="hourly" data-totals="57,840,52,440">
+    <div class="vis">
+     <div class="seg-strip">
+      <div class="seg-top">
+       <b>交付期最长同步间隔超过 48 小时的客诉单有 31 单</b>
+       <span>48 小时内同步的顺单为 43/52，客诉单为 21/52</span>
+      </div>
+      <div class="sbar" role="img" aria-label="52单客诉最大无同步间隔：24小时内21.2%，24-48小时19.2%，48-72小时34.6%，超72小时25.0%">
+       <div class="s-acc" style="width:21.1538%">24h 内 21.2%</div>
+       <div class="s-mid" style="width:19.2308%">24–48h 19.2%</div>
+       <div class="s-amb" style="width:34.6154%">48–72h 无同步 34.6%</div>
+       <div class="s-sub" style="width:25.0000%">超 72h 25.0%</div>
+      </div>
+      <div class="seg-leg">
+       <span><i style="background:var(--acc)"></i>≤24 小时 <b>21.2%</b>（11 单）</span>
+       <span><i style="background:var(--acc-mid)"></i>(24,48] 小时 <b>19.2%</b>（10 单）</span>
+       <span><i style="background:var(--acc2)"></i>(48,72] 小时 <b>34.6%</b>（18 单）</span>
+       <span><i style="background:var(--svg-muted)"></i>>72 小时 <b>25.0%</b>（13 单）</span>
+      </div>
+     </div>
+
+     <div class="d-leg" style="margin-bottom:8px">
+      <span><i style="background:var(--acc2);height:3px;width:16px"></i>高风险急单（听证 + 距截止不足 7 天的挂科补申诉）</span>
+      <span><i style="background:var(--acc);height:3px;width:16px"></i>常规申诉业务（复核 + 论文 + 休学延期）</span>
+      <span style="margin-left:auto;color:var(--sub)">悬停曲线查看每周对照读数 · W1–W8 基准期 / W9–W12 观察期</span>
+     </div>
+     <svg data-cut="8" data-labels="前 8 周|后 4 周|W|急单|常规" id="hourly-svg" role="img" aria-label="急单和常规单每周客诉率" data-rows='[[4,50,3,55],[5,50,2,55],[4,50,3,55],[5,50,3,55],[5,50,2,55],[4,50,3,55],[4,50,3,55],[5,50,2,55],[8,50,3,60],[10,50,4,60],[12,50,3,60],[10,50,2,60]]'></svg>
+     <div class="readout" id="hr-readout">
+      <span>移入、点选或聚焦图中周次查看底数。</span>
+      <span class="r-we">W11 急单客诉率最高，12/50（24.0%）</span>
+      <span class="r-wd">同期常规业务 3/60（5.0%）</span>
+     </div>
+     <div class="takeaway amb" style="margin-top:14px">
+      <b>下一项核查。</b>急单客诉率在 W9–W12 达到 <span class="hl-vivid">16%–24%</span>。先按周核对经办人并发负荷、剩余时限和校方驳回率。若同负荷下差异缩小，应优先调配容量。
+     </div>
+    </div>
+    <figcaption class="cap"><b>图 5｜连续 12 周模拟订单。</b>每周急单 50 单，常规单前 8 周每周 55 单、后 4 周每周 60 单。最长同步间隔分布仅覆盖后 4 周的客诉样本。</figcaption>
+   </figure>
+  </div>
+  </div>
+</section>
+
+<!-- =========================== 03 对照验证 =========================== -->
+<section class="sec alt" id="s3">
+  <div class="wrap">
+  <div class="sec-head">
+   <div class="sec-no">03 · 对照验证：一线判断与模拟会话记录对照</div>
+   <h2>受访者低估了书面确认缺口</h2>
+   <p class="lead">六位模拟受访者先分别估计后 4 周客诉单的各项比例，再对照同一批 52 单记录。未找到文字确认不能推定从未口头告知，宜先抽核电话和语音记录。</p>
+  </div>
+
+  <div class="bd">
+   <figure class="fig" data-component="dumbbell">
+    <div class="vis">
+     <div class="vis-head">
+      <div class="vh-t">受访者估计与客诉记录的差异</div>
+      <div class="vh-sub">暖点为六位受访者的简单平均估计，冷点为记录占比。前四项可重复出现，末项按主要争议归类。</div>
+     </div>
+     <div class="db-list">
+    <div class="db-row">
+     <div class="db-l">
+      <b>签约前未书面确认风险与退费</b>
+      <small>一线多认为口头已提醒且合同有条款，样本记录中未留痕比例较高</small>
+      <span class="db-delta amb">低估 44.2 个百分点</span>
+     </div>
+     <div class="db-track">
+      <div class="db-axis"></div>
+      <div class="db-span" style="left:31.25%;width:55.29%"></div>
+      <div class="db-dot intv" style="left:31.2%"></div>
+      <div class="db-lbl top" style="left:31.2%">访谈估计 25%</div>
+      <div class="db-dot real" style="left:86.5%"></div>
+      <div class="db-lbl bot" style="left:86.5%">样本记录 69.2%</div>
+     </div>
+    </div>
+    <div class="db-row">
+     <div class="db-l">
+      <b>交付期超过 48 小时无进度同步</b>
+      <small>等待补件可能拉长更新间隔，需核实各单等待时长</small>
+      <span class="db-delta amb">低估 29.6 个百分点</span>
+     </div>
+     <div class="db-track">
+      <div class="db-axis"></div>
+      <div class="db-span" style="left:37.5%;width:37.0%"></div>
+      <div class="db-dot intv" style="left:37.5%"></div>
+      <div class="db-lbl top" style="left:37.5%">访谈估计 30%</div>
+      <div class="db-dot real" style="left:74.5%"></div>
+      <div class="db-lbl bot" style="left:74.5%">样本记录 59.6%</div>
+     </div>
+    </div>
+    <div class="db-row">
+     <div class="db-l">
+      <b>交接缺少原始邮件或关键证明</b>
+      <small>上下游均感知到材料缺口，记录核验显示发生比例更高</small>
+      <span class="db-delta amb">低估 15.7 个百分点</span>
+     </div>
+     <div class="db-track">
+      <div class="db-axis"></div>
+      <div class="db-span" style="left:52.5%;width:19.6%"></div>
+      <div class="db-dot intv" style="left:52.5%"></div>
+      <div class="db-lbl top" style="left:52.5%">访谈估计 42%</div>
+      <div class="db-dot real" style="left:72.1%"></div>
+      <div class="db-lbl bot" style="left:72.1%">样本记录 57.7%</div>
+     </div>
+    </div>
+    <div class="db-row">
+     <div class="db-l">
+      <b>改稿超过 3 轮未锁定修改方向</b>
+      <small>一线估计与样本记录基本一致，返工拉锯是过程损耗焦点</small>
+      <span class="db-delta">相差 4.2 个百分点</span>
+     </div>
+     <div class="db-track">
+      <div class="db-axis"></div>
+      <div class="db-span" style="left:50.0%;width:5.2%"></div>
+      <div class="db-dot intv" style="left:50.0%"></div>
+      <div class="db-lbl top" style="left:50.0%">访谈估计 40%</div>
+      <div class="db-dot real" style="left:55.2%"></div>
+      <div class="db-lbl bot" style="left:55.2%">样本记录 44.2%</div>
+     </div>
+    </div>
+    <div class="db-row">
+     <div class="db-l">
+      <b>主要争议为外部结果或证据限制</b>
+      <small>受访者估计超过一半，记录分类约两成</small>
+      <span class="db-delta amb">高估 33.8 个百分点</span>
+     </div>
+     <div class="db-track">
+      <div class="db-axis"></div>
+      <div class="db-span rev" style="left:26.44%;width:42.31%"></div>
+      <div class="db-dot intv" style="left:68.8%"></div>
+      <div class="db-lbl top" style="left:68.8%">访谈估计 55%</div>
+      <div class="db-dot real" style="left:26.5%"></div>
+      <div class="db-lbl bot" style="left:26.5%">样本记录 21.2%</div>
+     </div>
+    </div></div>
+     <div class="db-scale">
+      <div></div>
+      <div class="db-ticks"><span>0%</span><span style="left:25%">20%</span><span style="left:50%">40%</span><span style="left:75%">60%</span><span style="left:100%">80%</span></div>
+     </div>
+    </div>
+    <figcaption class="cap"><b>图 6｜受访者估计，四单里约有一单未书面确认。</b>同一批记录中，36/52 单未见书面确认。先抽查语音和电话，再判断口头提醒是否充分。</figcaption>
+   </figure>
+
+   <div class="tw">
+    <table class="tbl">
+     <thead>
+      <tr>
+       <th>核验结论</th>
+       <th>关注环节</th>
+       <th>模拟访谈估计</th>
+       <th>模拟会话记录核验</th>
+       <th>管理启示</th>
+      </tr>
+     </thead>
+     <tbody>
+      <tr>
+       <td><span class="bdg">交集待核</span></td>
+       <td><b>紧急订单与材料缺口</b></td>
+       <td>两方均提到急单交接时偶有关键材料缺失。</td>
+       <td>客诉记录中 34/52 单距截止不足 7 天，30/52 单缺原始证据。至少 12 单同时具备两项（34＋30−52），至多 30 单。</td>
+       <td>按订单对齐两项记录，再决定是否只对临期订单增加校验。</td>
+      </tr>
+      <tr>
+       <td><span class="bdg amb">估计偏低</span></td>
+       <td><b>风险告知书面留痕</b></td>
+       <td>受访者估计，约 25% 的客诉单未留书面确认。</td>
+       <td><b>69.2%</b> 的客诉样本缺少书面风险确认，比例为配对顺单的 <b>3.6 倍</b>。</td>
+       <td>抽查口头沟通，在急单试行收款前书面确认。</td>
+      </tr>
+      <tr>
+       <td><span class="bdg amb">估计偏高</span></td>
+       <td><b>外部政策与结果因素</b></td>
+       <td>受访者估计 55% 的主要争议涉及外部结果或证据限制。</td>
+       <td>按主要争议分类，此项占 <b>21.2%</b>。</td>
+       <td>核对投诉原文与政策变动时间，避免仅凭访谈调整承接范围。</td>
+      </tr>
+      <tr>
+       <td><span class="bdg amb">估计偏低</span></td>
+       <td><b>交付期间进度同步</b></td>
+       <td>受访者估计，约三成客诉单有超过 48 小时未同步的记录。</td>
+       <td><b>59.6%</b> 的客诉群出现超过 48 小时无更新，比例为配对顺单的 <b>3.4 倍</b>。</td>
+       <td>需建立明确的同步时限与超时提醒机制，保持状态透明。</td>
+      </tr>
+      <tr>
+       <td><span class="bdg ok">记录边界</span></td>
+       <td><b>电话与语音口头沟通</b></td>
+       <td>高客单听证订单常涉及语音或电话方式开展预期沟通。</td>
+       <td>纯文字会话记录无法完整覆盖电话及语音中的口头承诺。</td>
+       <td>凡涉及结果预期、退费条件与服务范围的口头沟通，均需补充书面确认。</td>
+      </tr>
+     </tbody>
+    </table>
+   </div>
+  </div>
+  </div>
+</section>
+
+<!-- =========================== 04 规律验证与流程改造 =========================== -->
+<section class="sec" id="s4">
+  <div class="wrap">
+  <div class="sec-head">
+   <div class="sec-no">04 · 规律验证与流程改造：建立高风险订单全过程控制标准</div>
+   <h2>先验证留痕要求，再决定是否限制承接</h2>
+   <p class="lead">同样接手较多急单的两组经办人，客诉率仍有差距。若绩效只奖励成交，暂停接单的代价由销售承担。若延期由交付承担，文书可能选择带着缺件继续写。需核对实际考核规则和例外审批。</p>
+  </div>
+
+  <div class="bd">
+   <div class="sub-h" style="margin-top:0;padding-top:0;border-top:0">
+    <h3>4.1 在急单占比相近的两组中，留痕水平与客诉率有差异</h3>
+    <span class="s-note">24 位模拟经办人的高风险订单占比 × 流程控制综合达标率四象限分布</span>
+   </div>
+
+   <figure class="fig" data-component="scatter" data-totals="440,200,52">
+    <div class="vis">
+     <div class="vis-head">
+      <div class="vh-t">按经办人急单占比和双项达标率分组，比较各组客诉率</div>
+      <div class="vh-sub">示例分界为急单占比 45%、双项达标率 65%，仅用于分组。每点代表一位经办人，两项达标要求书面确认且同步间隔不超过 48 小时。</div>
+     </div>
+     <div class="sty-grid">
+      <div class="sty-plot"><svg data-cut="[0.45,0.65]" data-labels="双项达标率|急单占比|常规 · 较高达标|急单 · 较高达标|常规 · 较低达标|急单 · 较低达标|客诉|人" role="img" aria-label="24 位经办人的急单占比和双项达标率" data-rows='[[19,4,16,1],[19,5,15,1],[18,6,17,1],[18,6,14,0],[18,7,13,1],[18,8,15,1],[19,9,15,1],[19,10,17,2],[18,10,13,3],[18,11,15,2],[18,11,17,2],[18,13,14,1],[19,4,8,2],[19,5,10,2],[18,6,6,1],[18,6,10,2],[18,7,8,1],[18,8,9,1],[19,9,7,4],[19,10,9,4],[18,10,6,5],[18,11,10,5],[18,11,5,4],[18,13,7,5]]'></svg></div>
+      <div class="sty-list"></div>
+
+     </div>
+<details><summary>复算分组结果 · 24 位经办人的模拟底表</summary><div class="tw"><table class="tbl"><thead><tr><th>经办编号</th><th>订单</th><th>急单</th><th>双项达标</th><th>客诉</th></tr></thead><tbody></tbody></table></div></details>
+     <div class="takeaway amb">
+      <b>高急单占比的两组分别承接 110 单，均含 64 单急单。</b>双项达标率较高组有 11 单客诉，较低组有 27 单，差距为 <b>14.5 个百分点</b>。两组的分单难度与工作负荷仍可能不同。
+     </div>
+
+     <div class="prof-wrap">
+      <div class="prof-lead"><b>定向试点的四项要求。</b>销售在收款前核对风险，交付人员可暂停不具备条件的订单，主管负责例外决定。</div>
+      <div class="std-list">
+       <div class="std-item"><b>1. 风险评估：</b>承接前识别业务风险、剩余时间与关键证据完整性，明确是否具备承接条件。</div>
+       <div class="std-item"><b>2. 知情确认：</b>收款前书面说明申诉风险、服务范围与退费规则，并取得客户明确确认。</div>
+       <div class="std-item"><b>3. 交付校验：</b>关键材料未齐备时，不进入正式写稿流程，允许按规则退回补件。</div>
+       <div class="std-item"><b>4. 过程监控：</b>建立进度同步时限、超时提醒与异常升级机制，确保服务状态可追踪。</div>
+      </div>
+      <div class="prof-grid">
+       <div class="prof-card">
+        <div class="pt"><b>维持现状</b><span>减少新增审核时间</span></div>
+        <p>可保留临近截止时的成交速度。出现争议时，若沟通承诺与材料交接未留痕，复核成本由交付和售后共同承担。</p>
+        <div class="po">优先核对已有流程和语音记录，避免重复登记。</div>
+       </div>
+       <div class="prof-card hi">
+        <div class="pt"><b>仅对两类急单增加核查</b><span>先测净收益</span></div>
+        <p>全量增加审核会占用常规单的交付时间。直接限制急单量则可能放弃可盈利订单。先在急单内比较定向核查和原流程，记录拒单与延期。</p>
+        <div class="po">若减少的退款及返工成本不足以覆盖新增工时和流失毛利，暂停扩围。</div>
+       </div>
+      </div>
+     </div>
+    </div>
+    <figcaption class="cap"><b>图 7｜24 位模拟经办人，合计 440 单。</b>右栏按组内客诉数除以组内订单数排序。分组关联可用于选择试点，不能据此归责个人。</figcaption>
+   </figure>
+
+   <div class="sub-h">
+    <h3>4.2 首次未通过后，哪些记录值得继续跟踪？</h3>
+    <span class="s-note">同一批 104 单的三个切面，后两项共用其中 32 单首次未通过的订单</span>
+   </div>
+
+   <figure class="fig" data-component="validation">
+    <div class="vt-grid">
+     <div class="vt-card">
+      <div class="vt-tag"><b>01 / 争议触发结构</b><span>52 单模拟客诉</span></div>
+      <div class="vt-head"><b>多数主要争议涉及签约或交接</b></div>
+      <div class="vt-hero"><big data-metric="process-dispute" data-rate="41/52">78.8%</big><span>的模拟客诉样本归入流程可干预环节。<b>结果与证据限制占 21.2%</b></span></div>
+      <div class="th-list">
+       <div class="th-row"><span class="th-n">风险未确认</span><div class="th-t"><div class="th-f acc" style="width:100.0%"></div></div><b class="th-v">38.5%</b></div>
+       <div class="th-row"><span class="th-n">客观结果限制</span><div class="th-t"><div class="th-f muted" style="width:55.0%"></div></div><b class="th-v">21.2%</b></div>
+       <div class="th-row"><span class="th-n">48h 无同步</span><div class="th-t"><div class="th-f acc" style="width:45.0%"></div></div><b class="th-v">17.3%</b></div>
+       <div class="th-row"><span class="th-n">交接缺原件</span><div class="th-t"><div class="th-f acc" style="width:40.0%"></div></div><b class="th-v">15.4%</b></div>
+       <div class="th-row th-prof"><span class="th-n">改稿未锁口径</span><div class="th-t"><div class="th-f amb" style="width:20.0%"></div></div><b class="th-v">7.7%</b></div>
+      </div>
+      <div class="vt-foot">该比例反映流程改造的<b>潜在覆盖空间</b>，具体客诉降幅需通过真实业务试点验证。</div>
+     </div>
+
+     <div class="vt-card">
+      <div class="vt-tag amb"><b>02 / 首次未通过</b><span>8 单顺单、24 单客诉</span></div>
+      <div class="vt-head">同样首次未通过，顺单更常见书面确认</div>
+      <div class="vt-hero"><big class="amb" data-rate="7/8">87.5%</big><span>顺单中 7/8 有书面确认，客诉单中 8/24 有确认。两组相差 <b>54.2 个百分点</b>。</span></div>
+      <div class="base-box">
+       <div class="base-line" style="left:33.33%"></div>
+       <span class="base-tag" style="left:calc(33.33% + 6px);transform:none">客诉单 33.3%</span>
+       <div class="bb-item">
+        <div class="bb-t"><span>收款前完成书面风险确认（7 / 8 单）</span><b>87.5%</b></div>
+        <div class="bb-track"><div class="bb-fill amb" style="width:87.5%"></div></div>
+       </div>
+       <div class="bb-item">
+        <div class="bb-t"><span>客诉单书面确认（8 / 24 单）</span><b data-rate="8/24">33.3%</b></div>
+        <div class="bb-track"><div class="bb-fill mid" style="width:33.33%"></div></div>
+       </div>
+      </div>
+      <div class="vt-foot">同一子样本中，顺单有 7/8 交接材料齐备。样本少，个案差异可能改变观察方向。</div>
+     </div>
+
+     <div class="vt-card">
+      <div class="vt-tag"><b>03 / 进度同步</b><span>同一批 32 单</span></div>
+      <div class="vt-head">按时同步的订单更常收到二申材料</div>
+      <div class="vt-hero"><big>4.0 倍</big><span>按时同步组的补件比例是超时组的 4 倍。补件定义为首次未通过后 7 天内提交二申材料。</span></div>
+      <div class="rep-pair">
+       <div class="rep-box hi">
+        <span>最长间隔 ≤ 48h</span>
+        <b data-rate="12/16">75.0%</b>
+        <small>12 / 16 单补件</small>
+       </div>
+       <div class="rep-box">
+        <span>最长间隔超过 48h</span>
+        <b data-rate="3/16">18.8%</b>
+        <small>3 / 16 单补件</small>
+       </div>
+      </div>
+      <div class="vt-foot">客户原先的配合程度、补件难度均可能影响两项行为。试点应同步记录这两项。</div>
+     </div>
+    </div>
+    <figcaption class="cap"><b>图 8｜同一批数据的多角度观察。</b>后两项来自按投诉结果配对的样本，不能外推总体补件率。需在连续订单中验证同步频率与后续补件的关系。</figcaption>
+   </figure>
+
+   <div class="sub-h">
+    <h3>4.3 试点中谁能暂停交付，谁负责处理例外</h3>
+    <span class="s-note">风险定义 → 管理标准 → 流程节点 → 人机责任</span>
+   </div>
+
+   <!-- 图 9：1:1 五层静态事件仿真流 (.sim-flow) -->
+   <figure class="fig" data-component="decision">
+    <div class="vis">
+     <div class="vis-head">
+      <div class="vh-t">系统负责风险识别、规则校验与超时预警，人工负责风险判断、例外决策与客户沟通</div>
+      <div class="vh-sub">以下为高风险订单全过程控制流程示意，异常待办卡支持点击体验回写状态</div>
+     </div>
+
+     <div class="ba-metrics">
+      <div class="bam"><span>签约前风险书面确认</span><div class="bv"><s>客诉样本仅 30.8% 完成留痕</s><b>→ 收款前 100% 书面确认卡</b></div></div>
+      <div class="bam"><span>交付期超 48 小时无同步</span><div class="bv"><s>客诉样本占比达 59.6%</s><b>→ 24h 提醒 · 48h 升级</b></div></div>
+      <div class="bam"><span>两类急单客诉率</span><div class="bv"><s>模拟观察期 40/200</s><b>试点与同期同类对照比较</b></div></div>
+     </div>
+
+     <div class="sim-flow">
+      <svg class="sf-loop" viewBox="0 0 58 340" preserveAspectRatio="none" aria-hidden="true">
+       <defs>
+        <marker id="loop-arr" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+         <path d="M1 1.5 L8.5 5 L1 8.5 Z" fill="var(--svg-acc)"/>
+        </marker>
+       </defs>
+       <path d="M 4 304 C 46 304, 46 36, 10 36" fill="none" stroke="var(--svg-acc)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#loop-arr)"/>
+       <rect x="15" y="138" width="42" height="58" rx="6" fill="var(--svg-badge-bg)" stroke="var(--acc-line)"/>
+       <text x="36" y="156" text-anchor="middle" font-size="10" font-weight="600" fill="var(--svg-acc)">全程</text>
+       <text x="36" y="170" text-anchor="middle" font-size="10" font-weight="600" fill="var(--svg-acc)">追踪</text>
+       <text x="36" y="184" text-anchor="middle" font-size="10" font-weight="600" fill="var(--svg-acc)">闭环</text>
+      </svg>
+
+      <!-- Row 1 -->
+      <div class="sf-row">
+       <div class="sf-rail">
+        <b>风险识别与信息接入</b>
+        <span>三路业务信息实时汇聚，前置识别高风险特征</span>
+       </div>
+       <div class="sf-box g3">
+        <div class="sf-node">
+         <div class="sf-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></div>
+         <div class="sf-nt"><b>订单与截止日历</b><span>自动标记听证类与 &lt;7 天急单</span></div>
+        </div>
+        <div class="sf-node">
+         <div class="sf-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
+         <div class="sf-nt"><b>关键材料清单</b><span>核验原始邮件、证明与确认记录</span></div>
+        </div>
+        <div class="sf-node">
+         <div class="sf-ico neu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+         <div class="sf-nt"><b>服务群状态监测</b><span>持续统计最近一次进度更新间隔</span></div>
+        </div>
+       </div>
+      </div>
+
+      <div class="sf-conn"><div></div><div class="sf-conn-line acc"></div></div>
+
+      <!-- Row 2 -->
+      <div class="sf-row">
+       <div class="sf-rail acc">
+        <b>准入校验与过程预警</b>
+        <span>系统承担标准化校验与时限提醒，仅异常升级</span>
+       </div>
+       <div class="sf-box g2">
+        <div class="sf-node">
+         <div class="sf-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg></div>
+         <div class="sf-nt"><b>签约书面确认 + 交接材料校验</b><span>未完成书面风险确认不予排单。缺关键材料支持退回补件</span></div>
+        </div>
+        <div class="sf-node">
+         <div class="sf-ico amb"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
+         <div class="sf-nt"><b>24h 自动提醒 / 48h 异常升级</b><span>超 24 小时未更新提醒交付人员，超 48 小时升级销售与主管介入</span></div>
+        </div>
+       </div>
+      </div>
+
+      <div class="sf-conn"><div></div><div class="sf-conn-line"></div></div>
+
+      <!-- Row 3 -->
+      <div class="sf-row">
+       <div class="sf-rail hi">
+        <b>异常任务与人工处置</b>
+        <span>关键异常定向推送，由人工完成风险判断与沟通</span>
+       </div>
+       <div class="p0-card" id="p0-demo-card">
+        <div>
+         <div class="p0-tags">
+          <span class="p0-pill crit">P0 · 交付预警</span>
+          <span class="p0-pill warn">服务群已 50h 未更新进度</span>
+          <span class="p0-pill ok">听证急单 · 距截止 4 天</span>
+         </div>
+         <div class="p0-meta">模拟订单 #AP-2098 · 三方服务群 <span>系统规则自动升级</span></div>
+         <div class="p0-quote">“交付端等待补充证明期间未在群内同步，客户已私聊询问进展”</div>
+         <div class="p0-why">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span><b>建议动作：</b>向客户同步当前处理状态，并将缺失材料补充任务分派至销售责任人</span>
+         </div>
+         <div class="p0-status" id="p0-demo-status">✓ 模拟处理完成：服务群已更新当前进度，补件任务已同步至对应责任人，后续跟进时间已重新记录</div>
+        </div>
+        <div class="p0-acts">
+         <button data-result="✓ 模拟处理完成：服务群已更新当前进度，补件任务已同步至对应责任人，后续跟进时间已重新记录" type="button" class="p0-btn prim" id="p0-act-sync">✓ 同步进度并发起补件任务</button>
+         <button data-result="✓ 模拟处理完成：订单已按规则标记「待补齐关键材料」并退回销售责任人补充，暂停正式写稿" type="button" class="p0-btn" id="p0-act-ret">退回销售补充关键材料</button>
+        </div>
+       </div>
+      </div>
+
+      <div class="sf-conn"><div></div><div class="sf-conn-line acc"></div></div>
+
+      <!-- Row 4 -->
+      <div class="sf-row">
+       <div class="sf-rail acc">
+        <b>过程留痕与交付复核</b>
+        <span>关键确认与状态变更自动归档，确保全过程可追溯</span>
+       </div>
+       <div class="sf-box g3">
+        <div class="sf-node">
+         <div class="sf-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+         <div class="sf-nt"><b>书面确认自动归档</b><span>签约风险与退费确认绑定订单档案</span></div>
+        </div>
+        <div class="sf-node">
+         <div class="sf-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
+         <div class="sf-nt"><b>同步状态留痕闭环</b><span>按时更新自动重置预警，减少信息盲区</span></div>
+        </div>
+        <div class="sf-node">
+         <div class="sf-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+         <div class="sf-nt"><b>终稿前二次风险校准</b><span>提交前书面明确审理周期与结果边界</span></div>
+        </div>
+       </div>
+      </div>
+     </div>
+    </div>
+    <figcaption class="cap"><b>图 9｜高风险订单全过程控制流程（方案示意）：</b>在承接前完成风险确认，在交付前校验关键材料，在交付过程中监控进度并触发异常升级。系统负责规则提示与过程留痕，人工负责风险判断和例外处置。</figcaption>
+   </figure>
+  </div>
+  </div>
+</section>
+
+<!-- =========================== 05 研究结论 =========================== -->
+<section class="sec alt" id="s5">
+  <div class="wrap">
+  <div class="sec-head">
+   <div class="sec-no">05 · 研究结论与管理建议</div>
+   <h2>先核实急单的书面确认和交付负荷</h2>
+   <p class="lead">模拟样本显示，两类急单贡献了大部分客诉率增幅，风险告知、材料交接和进度同步是优先改进的流程环节。应先核实风险提示的记录是否完整，再选择增设检查或调整人手。</p>
+  </div>
+
+  <div class="bd">
+   <div class="ans-stack">
+    <div class="ans-card amb">
+     <div class="aq"><span>ANSWER 01</span><b>哪些业务贡献了客诉率的增幅？</b></div>
+     <div class="ans-body">两类急单客诉率从 9.0% 升至 20.0%，常规业务从 4.8% 升至 5.0%。<mark>两类急单贡献了整体客诉率增幅的 95.5%</mark>。<b>管理判断：</b>优先在急单中核对交付负荷和个案难度，暂不扩大常规订单的审批范围。</div>
+    </div>
+
+    <div class="ans-card">
+     <div class="aq"><span>ANSWER 02</span><b>投诉提出前，哪些争议已有迹可查？</b></div>
+     <div class="ans-body">32 单在结果公布后提出投诉，其中 <mark>21 单的主要争议涉及签约、交接或交付</mark>。全体 52 单中，这三类分别有 20、8、13 单。<b>管理判断：</b>复盘时应从客户主诉回查收款前确认和交付记录，只看驳回结果会遗漏此前的争议。</div>
+    </div>
+
+    <div class="ans-card">
+     <div class="aq"><span>ANSWER 03</span><b>哪些流程控制应当优先建立？</b></div>
+     <div class="ans-body">在 52 单模拟客诉中，21.2% 的主要争议涉及外部结果或证据限制，<mark>其余 78.8% 归入流程可干预环节（反映流程改造的潜在覆盖空间，而非已验证的实际可避免比例）</mark>。应优先建立三项控制标准：收款前完成风险与退费规则书面确认、交付前完成关键材料校验并明确退回权限、交付过程中超过 24 小时提醒、超过 48 小时升级。<b>管理判断：</b>优先在两类高风险急单开展 30 天试点，通过真实客诉率、退费率及流程执行指标验证效果后再决定推广范围。</div>
+    </div>
+   </div>
+
+   <div class="sub-h">
+    <h3>5.1 落地配套：四项关键管理机制</h3>
+    <span class="s-note">确保流程标准落实到承接、交付、异常处理与绩效管理环节</span>
+   </div>
+
+   <div class="ledger">
+    <div class="ld-c">
+     <span class="ld-no">01 · 分级准入</span>
+     <div class="ld-verdict">明确高风险承接条件</div>
+     <p>高风险订单可以承接，但必须完成前置风险评估与书面知情确认。</p>
+     <span class="bdg ok">优先落地</span>
+    </div>
+    <div class="ld-c">
+     <span class="ld-no">02 · 材料校验</span>
+     <div class="ld-verdict">明确交接与退回权限</div>
+     <p>缺少校方原始邮件、关键证明或准确截止时间时，允许交付端按规则退回补件。</p>
+     <span class="bdg ok">优先落地</span>
+    </div>
+    <div class="ld-c">
+     <span class="ld-no">03 · 过程监控</span>
+     <div class="ld-verdict amb">建立时限与异常升级</div>
+     <p>群内超过 24 小时未更新自动提醒，超过 48 小时未更新升级至销售与主管。</p>
+     <span class="bdg amb">工具配套</span>
+    </div>
+    <div class="ld-c">
+     <span class="ld-no">04 · 绩效联动</span>
+     <div class="ld-verdict amb">保护合规拒单行为</div>
+     <p>对不符合承接条件的订单建立合理保护机制，避免单纯以成交结果驱动接单。</p>
+     <span class="bdg amb">制度同步</span>
+    </div>
+   </div>
+
+   <div class="sub-h">
+    <h3>5.2 真实业务试点前，必须明确的四项验证边界</h3>
+    <span class="s-note">明确模拟研究的适用范围、数据覆盖局限、结论验证要求与实际执行约束</span>
+   </div>
+
+   <ul class="chk">
+    <li><span class="pp p0">P0</span><div><b>真实订单复核</b><p>先核对真实 12 周订单与脱敏沟通记录。若增幅仅来自业务组合变化，应先重估承接结构。</p></div></li>
+    <li><span class="pp p0">P0</span><div><b>记录覆盖边界：现有文字记录无法完整覆盖语音与电话沟通</b><p>凡涉及申诉结果预期、退费条件及服务范围的口头沟通，均应补充书面确认，确保关键信息可追溯。</p></div></li>
+    <li><span class="pp p1">P1</span><div><b>因果验证边界：流程缺口与客诉之间的关联需通过试点验证</b><p>3.6 倍与 3.4 倍反映配对样本中流程缺口的发生比例差异，不单独证明因果关系。建议开展 30 天真实业务试点观察客诉率与退费率变化。</p></div></li>
+    <li><span class="pp p2">P2</span><div><b>产能约束边界：高峰期需同步评估交付能力与接单上限</b><p>出分与听证高峰期若订单短期集中，需结合文书并发负荷同步评估接单上限与弹性审核资源。</p></div></li>
+   </ul>
+
+   <div class="final-thesis">
+    <div class="ft-k">FINAL VERDICT · 核心结论</div>
+    <h3>先查清急单的额外风险，再决定增加哪一步审核</h3>
+    <p>模拟记录显示，急单占比略降，急单内部客诉率升高。签约前确认和交付期同步都值得核查，但个案难度、产能和线下沟通尚未充分排除。</p>
+    <p>建议保留合理承接空间。试点先检验<b>收款前书面确认</b>，其余动作分批验证。若高峰负荷比记录完整度更能解释差异，优先调整排班与容量。</p>
+   </div>
+  </div>
+  </div>
+</section>
+
+<!-- =========================== 06 行动规划 =========================== -->
+<section class="sec" id="s6">
+  <div class="wrap">
+  <div class="sec-head">
+   <div class="sec-no">06 · 行动规划：高风险订单风控试点与推广路径</div>
+   <h2>只在急单上试点，兼顾投诉、转化和交付成本</h2>
+   <p class="lead">由运营负责人核对真实基线。两组保持既有必要保障，按业务类型、剩余时限和经办负荷分层，在可行时随机分配新增措施，避免混淆季节变化。</p>
+  </div>
+
+  <div class="bd">
+   <div class="ap-thesis">
+    <div class="ap-thesis-top">
+     <div>
+      <div class="ap-k">演进逻辑 · TWO-STAGE ROLLOUT</div>
+      <h3>先验证单项动作的净收益，再决定推广或调整</h3>
+     </div>
+     <span>首次招募 30 天，结果以最后一单完成后满 30 天为准</span>
+    </div>
+
+    <div class="ap-acts">
+     <div class="ap-act a1">
+      <div class="ap-act-tag"><span>第一阶段 · 定向验证</span><span>高风险急单</span></div>
+      <h4>销售验证收款前确认，运营核对成交损失</h4>
+      <p>听证与临期补申诉先试书面确认卡。记录每组符合条件的咨询数、成交、退费、客诉和审核用时。既比较每百笔成交的客诉，也看每百次合格咨询的净收益，避免靠拒单改善比例。</p>
+      <div class="ap-act-foot">成交若下降，重查拒单结构和净收益。样本不足时不扩大试点。</div>
+     </div>
+     <div class="ap-act-arr" aria-hidden="true">→</div>
+     <div class="ap-act a2">
+      <div class="ap-act-tag"><span>第二阶段 · 分项复测</span><span>交付与产能</span></div>
+      <h4>分开检验补件退回权和进度提醒</h4>
+      <p>确认卡通过复核后，交付负责人分批测试材料退回与 24 小时提醒、48 小时升级。若高峰延误持续，改测并发上限。</p>
+      <div class="ap-act-foot">只有客诉改善可信、净收益未降、延期未恶化时才扩围。其余情况保留原流程。</div>
+     </div>
+    </div>
+
+    <div class="ap-northstar">
+     <span>治理模式演进</span>
+     <div class="ap-ns-flow">
+      <span class="ap-ns-old">结果发生后的被动补救与退费协商</span>
+      <span class="ap-ns-arr">→</span>
+      <span class="ap-ns-new">签约前确认风险，交付时检查材料，超时通知主管</span>
+     </div>
+    </div>
+   </div>
+
+   <figure class="fig" data-component="roadmap">
+    <div class="vis">
+     <div class="vis-head">
+      <div class="vh-t">从 52 单模拟客诉回看三类管理动作</div>
+      <div class="vh-sub">下方比例表示主要争议的构成，不代表试点实际覆盖、资源分配或预期改善幅度。</div>
+     </div>
+
+     <div class="ap-bar" role="img" aria-label="模拟客诉分类占比：前端签约确认与交接校验53.8%，交付过程监控25.0%，客观风险缓冲与制度联动21.2%">
+      <div class="ap-bseg p1" style="width:53.8%"><em>53.8%</em><span>第一层 · 签约确认与交接校验</span></div>
+      <div class="ap-bseg p2" style="width:25.0%"><em>25.0%</em><span>交付进度监控</span></div>
+      <div class="ap-bseg p3" style="width:21.2%"><em>21.2%</em><span>客观风险缓冲</span></div>
+     </div>
+
+     <div class="ap-phases">
+      <div class="ap-phase p1">
+       <div class="ap-ph-hd">
+        <div class="ap-ph-l">
+         <div class="ap-ph-no"><span>LAYER 01 · 先试确认，再测交接</span><span>签约未确认 20 单，交接缺件 8 单</span></div>
+         <h4>收款前书面风险确认与交付前材料校验</h4>
+        </div>
+        <div class="ap-ph-pct">53.8%<small>28 / 52 模拟客诉样本</small></div>
+       </div>
+       <div class="ap-tags">
+        <span class="ap-tag hi">听证风险确认模板</span>
+        <span class="ap-tag hi">退费边界书面回复</span>
+        <span class="ap-tag hi">5 项关键材料清单</span>
+        <span class="ap-tag hi">缺件退回补齐权</span>
+       </div>
+       <div class="ap-pipe" aria-label="第一层四步闭环">
+        <div class="ap-step"><div class="ap-step-k"><span>STEP 01</span><span>→</span></div><b>风险识别</b><p>接单时自动标记听证与距截止不足 7 天订单，进入分级评估。</p></div>
+        <div class="ap-step"><div class="ap-step-k"><span>STEP 02</span><span>→</span></div><b>书面知情</b><p>收款前发送标准文本确认申诉风险、服务范围与退费规则。</p></div>
+        <div class="ap-step"><div class="ap-step-k"><span>STEP 03</span><span>→</span></div><b>材料校验</b><p>核查学校原始邮件、准确截止时间与核心证明是否齐备。</p></div>
+        <div class="ap-step final"><div class="ap-step-k"><span>STEP 04</span><span>✓</span></div><b>准入留痕</b><p>缺件按规则退回补充，确认与校验记录自动归档至订单档案。</p></div>
+       </div>
+      </div>
+
+      <div class="ap-phase p2">
+       <div class="ap-ph-hd">
+        <div class="ap-ph-l">
+         <div class="ap-ph-no"><span>LAYER 02 · 后续分项试验</span><span>对应 48h 未同步与改稿反复 25.0%</span></div>
+         <h4>交付期 24 小时进度提醒与 48 小时异常升级</h4>
+        </div>
+        <div class="ap-ph-pct">25.0%<small>13 / 52 模拟客诉样本</small></div>
+       </div>
+       <div class="ap-tags">
+        <span class="ap-tag">24h 自动提醒文书</span>
+        <span class="ap-tag">48h 升级销售与主管</span>
+        <span class="ap-tag">等待补件短进度卡</span>
+        <span class="ap-tag">两轮改稿锁口径</span>
+       </div>
+      </div>
+
+      <div class="ap-phase p3">
+       <div class="ap-ph-hd">
+        <div class="ap-ph-l">
+         <div class="ap-ph-no"><span>LAYER 03 · 制度与客观缓冲</span><span>对应客观结果限制 21.2% 与高峰产能约束</span></div>
+         <h4>绩效合规联动、高峰并发上限与驳回复盘规范</h4>
+        </div>
+        <div class="ap-ph-pct">21.2%<small>11 / 52 模拟客诉样本</small></div>
+       </div>
+       <div class="ap-tags">
+        <span class="ap-tag">合规拒单绩效保护</span>
+        <span class="ap-tag">高峰并发接单上限</span>
+        <span class="ap-tag">提交前二次风险校准</span>
+        <span class="ap-tag">驳回 24h 复盘与二申路径</span>
+       </div>
+      </div>
+     </div>
+    </div>
+    <figcaption class="cap"><b>图 10｜试点动作与风险类别的对应关系。</b>急单中有多少属于流程可干预类别，还需交叉核对业务类型和主要争议。</figcaption>
+   </figure>
+  </div>
+  </div>
+</section>
+
+<!-- =========================== 附录 =========================== -->
+<section class="sec alt" id="sa">
+  <div class="wrap">
+  <div class="sec-head">
+   <div class="sec-no">附录 · 分析口径与脱敏模拟案例索引</div>
+   <h2>核心口径说明与代表性模拟案例</h2>
+   <p class="lead">汇总本次模拟分析的关键统计口径与 4 条可展开查看的脱敏对照案例，确保每项结论具备可核查的指标定义与样本来源。</p>
+  </div>
+
+  <div class="bd">
+   <div class="sub-h" style="margin-top:0;padding-top:0;border-top:0">
+    <h3>A1 关键指标口径与配对规则</h3>
+    <span class="s-note">明确统计测量对象，避免百分比、百分点与因果关系混淆</span>
+   </div>
+
+   <div class="tw">
+    <table class="tbl">
+     <thead>
+      <tr><th>指标项</th><th>统计对象与定义</th><th>口径边界说明</th></tr>
+     </thead>
+     <tbody>
+      <tr><td>客诉率</td><td>按订单完成周分组，自签约至完成后第 30 天出现正式投诉的订单数除以该组有效订单数。多次投诉只计一单。</td><td>前 8 周 57/840，后 4 周 52/440。上升 5.0 个百分点。分业务底表见图 2。</td></tr>
+      <tr><td>流程可干预占比</td><td>按投诉主诉归类，涉及多项时取客户首要诉求，仍并列取最早明确提出的一项。41/52 单主诉涉及签约、交接或交付。</td><td>图 3 每单一类，图 4 每单可有多项特征。主要诉求不证明责任或可避免的比例。</td></tr>
+      <tr><td>配对与标注</td><td>后 4 周每单投诉配一单同周同业务未投诉订单，不重复。按图 4 顺序，两组计数为 37、36、34、31、30、23 和 14、10、20、9、8、6。</td><td>两组各 52 单。各项可重叠，未发现文字记录仅代表文字渠道未见。语音与电话待核。</td></tr>
+<tr><td>结构复算</td><td>固定前期两组权重。400/840 × (40/200 − 36/400) + 440/840 × (12/240 − 21/440)。</td><td>固定急单和常规单权重后上升 5.36 个百分点，组内业务组合仍可能变化。</td></tr>
+<tr><td>访谈估计</td><td>图 6 各行六人估计值合计为 150、180、252、240、330 个百分点，分别除以 6。</td><td>口径为同一批客诉单的各项记录比例。模拟估计不代表团队总体认知。</td></tr>
+     </tbody>
+    </table>
+   </div>
+
+   <div class="sub-h">
+    <h3>A2 代表性脱敏模拟案例（可点击展开）</h3>
+    <span class="s-note">2 单模拟客诉单 vs 2 单模拟配对顺单</span>
+   </div>
+
+   <div class="x-cases">
+    <details class="x-case">
+     <summary><b>#AP-2041</b><span class="t">学术不端听证（距截止 5 天）— 风险未书面确认且交付期 56h 未同步</span><span class="m">模拟客诉单 · 流程可干预</span></summary>
+     <div class="in">
+      <dl class="x-cd">
+       <dt>流程缺口</dt><dd>签约前未就结果不确定性与退费边界取得书面确认，交接缺少校方指控邮件原文，交付期连续 56 小时无进度同步，驳回后转化为全额退费投诉。</dd>
+       <dt>对应标准</dt><dd>需在前置知情确认、交接材料校验与 24 小时进度预警三项控制点建立明确流程标准。</dd>
+      </dl>
+      <details class="x-more"><summary>查看模拟对话摘录（3 条）</summary>
+       <div class="x-chat">
+        <div class="m t"><span>Day 1 19:20<small>销售（模拟）</small></span><p>材料补齐大概率可以通过，退费规则以合同约定为准，您尽快签约安排老师加急撰写。</p></div>
+        <div class="m"><span>Day 5 16:40<small>客户（模拟）</small></span><p>请问目前进展如何？两天多未收到回复，明天晚上即将截止，初稿是否已经完成？</p></div>
+        <div class="m"><span>Day 9 14:30<small>客户（模拟）</small></span><p>申诉结果未通过，签约前表述与交付过程均不达预期，现提出投诉并要求全额退费。</p></div>
+       </div>
+      </details>
+     </div>
+    </details>
+
+    <details class="x-case">
+     <summary><b>#AP-2057</b><span class="t">挂科紧急补申诉（距截止 4 天）— 关键证明缺失仍启动撰写引发返工争议</span><span class="m">模拟客诉单 · 交接缺口</span></summary>
+     <div class="in">
+      <dl class="x-cd">
+       <dt>流程缺口</dt><dd>承接前未核验关键医疗证明的可获得性，交付中途被迫变更申诉理由并多轮返工，客户对专业度产生质疑并要求退费。</dd>
+       <dt>对应标准</dt><dd>交付前材料校验未通过时，应暂停正式撰写并按规则退回前端补件或重新评估方案。</dd>
+      </dl>
+     </div>
+    </details>
+
+    <details class="x-case">
+     <summary><b>#AP-2033</b><span class="t">学术不端听证（距截止 6 天）— 签约书面确认且按日同步，一申未过仍零投诉</span><span class="m">模拟配对顺单</span></summary>
+     <div class="in">
+      <dl class="x-cd">
+       <dt>执行特征</dt><dd>收款前书面明确结果不确定性、二申安排及退费规则并获客户回复确认。交付期每日固定同步状态，一申未通过后客户仍理性配合进入二申。</dd>
+      </dl>
+     </div>
+    </details>
+
+    <details class="x-case">
+     <summary><b>#AP-2048</b><span class="t">挂科紧急补申诉（距截止 5 天）— 交接材料齐备，提前 18 小时顺利提交</span><span class="m">模拟配对顺单</span></summary>
+     <div class="in">
+      <dl class="x-cd">
+       <dt>执行特征</dt><dd>签约当日一次性备齐校方原始邮件、成绩单与核心证明，24 小时内产出初稿框架，两轮修改即锁定定稿，交付满意度高。</dd>
+      </dl>
+     </div>
+    </details>
+   </div>
+  </div>
+  </div>
+</section>
+</main>
+
+<footer class="colophon">
+  <div class="wrap">
+  <div><b>申诉客诉率变化与急单试点建议报告</b> · 模拟演练版</div>
+  <div>支持顶部一键切换暗/亮双主题 · 打印自动适配亮色纸面</div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const htmlEl = document.documentElement;
+  const defTheme = htmlEl.getAttribute('data-default-theme') || 'dark';
+  let redrawBg = () => {};
+
+  // 0. Theme Switcher
+  const swBtns = [...document.querySelectorAll('[data-set-theme]')];
+  function syncThemeUI() {
+    const cur = htmlEl.getAttribute('data-theme') || defTheme;
+    swBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-set-theme') === cur));
+    redrawBg();
+  }
+  swBtns.forEach(b => {
+    b.addEventListener('click', () => {
+      const next = b.getAttribute('data-set-theme');
+      htmlEl.setAttribute('data-theme', next);
+      try { localStorage.setItem('rk_theme_' + defTheme, next); } catch(e) {}
+      syncThemeUI();
+    });
+  });
+
+  // 1. Theme-Aware Flowing Aurora Canvas (#rk-bg)
+  (() => {
+    const c = document.createElement('canvas');
+    c.id = 'rk-bg'; c.setAttribute('aria-hidden', 'true');
+    document.body.prepend(c);
+    const ctx = c.getContext('2d'), S = 0.5;
+    let W = 0, H = 0, t = 0, last = 0, seed = 7;
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    const pts = Array.from({ length: 22 }, (_, k) => ({
+      a: rnd() * 6.283, r: 0.25 + rnd() * 0.86,
+      sp: (0.00028 + rnd() * 0.00058) * (k % 2 ? 1 : -1), o: 0.042 + rnd() * 0.072
+    }));
+    const paint = () => {
+      ctx.clearRect(0, 0, W, H);
+      const isLight = htmlEl.getAttribute('data-theme') === 'light';
+      const cx = W * 0.72, cy = H * 0.46, R = Math.min(W, H) * 0.62;
+      for (const p of pts) {
+        const x = cx + Math.cos(p.a) * R * p.r, y = cy + Math.sin(p.a * 0.8) * R * p.r * 0.58;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, R * 0.36);
+        if (isLight) {
+          g.addColorStop(0, `rgba(45,118,232,${(p.o * 1.15).toFixed(4)})`);
+          g.addColorStop(1, 'rgba(45,118,232,0)');
+        } else {
+          g.addColorStop(0, `rgba(121,227,189,${p.o.toFixed(4)})`);
+          g.addColorStop(1, 'rgba(121,227,189,0)');
+        }
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R * 0.36, 0, 6.283); ctx.fill();
+      }
+      ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.03)' : 'rgba(255,255,255,0.03)';
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 14; k++) {
+        const y = Math.round(((k * H / 14) + (reduce ? 0 : t * 0.06)) % H) + 0.5;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+    };
+    redrawBg = paint;
+    const rs = () => { W = c.width = Math.ceil(innerWidth * S); H = c.height = Math.ceil(innerHeight * S); paint(); };
+    function tick(ts) {
+      if (!reduce && ts - last < 33) { requestAnimationFrame(tick); return; }
+      last = ts; t++;
+      if (!reduce) for (const p of pts) p.a += p.sp * 2;
+      paint();
+      if (!reduce) requestAnimationFrame(tick);
+    }
+    addEventListener('resize', rs); rs();
+    if (!reduce) requestAnimationFrame(tick);
+  })();
+  syncThemeUI();
+
+  /* BEGIN dots */
+  // Integer allocation preserves the grid size, including on ties.
+  for (const grid of document.querySelectorAll('.dm-grid[data-counts]')) {
+    const counts=JSON.parse(grid.dataset.counts);
+    const sum=counts.reduce((n,c)=>n+c,0);
+    if (counts.length!==3 || !sum || counts.some(c=>!Number.isSafeInteger(c)||c<0)) throw Error('点阵需三项非负整数且总数为正');
+    const sizes=counts.map(n=>Math.floor(200*n/sum));
+    const remainder=counts.map((n,i)=>[i,200*n%sum]).sort((a,b)=>b[1]-a[1]);
+    for (const [i] of remainder.slice(0,200-sizes.reduce((a,b)=>a+b))) sizes[i]++;
+    grid.replaceChildren();
+    sizes.forEach((n,i)=>{
+      for(let k=0;k<n;k++) grid.append(Object.assign(document.createElement('i'),{className:['dm-ai','dm-bot','dm-hu'][i]}));
+    });
+  }
+
+  /* END dots */
+  // 2. Scrollspy
+  const links = [...document.querySelectorAll('#nav a[href^="#"]')];
+  const secs = [...document.querySelectorAll('section.sec[id]')];
+  // A short last section may never reach the top of a tall viewport.
+  function highlight() {
+    const target=secs.find(s=>'#'+s.id===location.hash);
+    const y=target?.querySelector('h2')?.getBoundingClientRect().top;
+    const selected=y>=0 && y<innerHeight ? target :
+      secs.filter(s=>s.getBoundingClientRect().top<innerHeight*.38).pop() || secs[0];
+    links.forEach(a=>{
+      const active=selected && a.hash==='#'+selected.id;
+      a.classList.toggle('on',!!active);
+      if (active) a.setAttribute('aria-current','location');
+      else a.removeAttribute('aria-current');
+    });
+  }
+  for(const event of ['scroll','hashchange','resize']) addEventListener(event,highlight,{passive:true});
+  highlight();
+  /* BEGIN plot */
+  // Shared SVG primitives. Draw at the measured width to retain legible type.
+  function plot(kind, draw) {
+    for (const svg of document.querySelectorAll('[data-component="'+kind+'"] svg[data-rows]')) {
+      const fig=svg.closest('figure'), rows=JSON.parse(svg.dataset.rows);
+      const add=(tag,attrs,text)=>{
+        const el=document.createElementNS(svg.namespaceURI,tag);
+        for(const [key,value] of Object.entries(attrs)) el.setAttribute(key,value);
+        if(text!=null) el.textContent=text;
+        svg.append(el);
+        return el;
+      };
+      const label=(x,y,s,anchor='start',color='ink2')=>add('text',{x,y,fill:'var(--svg-'+color+')','font-size':12,'text-anchor':anchor},s);
+      const line=(x1,y1,x2,y2,color='grid')=>add('line',{x1,y1,x2,y2,stroke:'var(--svg-'+color+')'});
+      const table=(data)=>{
+        const body=fig.querySelector('tbody');
+        if(!body) return;
+        body.replaceChildren();
+        data.forEach(values=>{const tr=body.insertRow();values.forEach(v=>tr.insertCell().textContent=v)});
+      };
+      let prev=0;
+      const update=()=>{
+        const w=Math.round(svg.getBoundingClientRect().width);
+        if(!w || w===prev) return;
+        prev=w; svg.replaceChildren();
+        draw({svg,w,fig,rows,add,label,line,table,frame:h=>svg.setAttribute('viewBox','0 0 '+w+' '+h)});
+      };
+      update();
+      if(window.ResizeObserver) new ResizeObserver(update).observe(svg);
+      else addEventListener('resize',update);
+    }
+  }
+
+/* END plot */
+/* BEGIN wecom */
+  (() => {
+  const sceneEl = document.querySelector('[data-component="wecom"] .wecom');
+  if(!sceneEl) return;
+  const simBtn = document.getElementById('sim-toggle');
+  const clkBox = document.getElementById('sim-clock-box');
+  const simTime = document.getElementById('sim-time');
+  const simElapsed = document.getElementById('sim-elapsed');
+  const simStage = document.getElementById('sim-stage');
+  const simProg = document.getElementById('sim-prog');
+  const simStatus = document.getElementById('sim-status');
+  const curTitle = document.getElementById('wc-cur-title');
+  const curSub = document.getElementById('wc-cur-sub');
+  const curRole = document.getElementById('wc-cur-role');
+  const chatItems = [...document.querySelectorAll('#wc-side .wc-chat-item')];
+  const roleChips = [...document.querySelectorAll('#wc-role-strip .wc-role-chip')];
+  const threads = [...document.querySelectorAll('#sim-stream .wc-thread')];
+  const notes = [...document.querySelectorAll('.wc-notes [data-ns]')];
+  const liveTargetEl = document.getElementById('wc-live-target');
+  const routeTargetBox = document.getElementById('wc-route-target');
+  const routeName = document.getElementById('wc-route-name');
+  const routeSub = document.getElementById('wc-route-sub');
+  const routeAction = document.getElementById('wc-route-action');
+  const routeCap = document.getElementById('wc-route-cap');
+
+  const META=JSON.parse(sceneEl.closest('figure').dataset.meta), ORDER=Object.keys(META);
+
+  let timers = [], played = false;
+
+  function showChat(key) {
+    const m = META[key]; if (!m) return;
+    curTitle.textContent = m.title;
+    curSub.textContent = m.sub;
+    curRole.textContent = m.role;
+    simTime.textContent = m.time;
+    simElapsed.textContent = m.el;
+    simStage.textContent = m.stage;
+    simProg.style.width = m.prog + '%';
+    simStatus.textContent = m.st;
+    liveTargetEl.textContent = '当前：' + m.name;
+    routeName.textContent = m.name;
+    routeSub.textContent = m.rsub;
+    routeAction.textContent = m.act;
+    routeCap.textContent = m.cap;
+    routeTargetBox.classList.toggle('is-acc', !m.warn);
+
+    chatItems.forEach(c => {
+      const on = c.getAttribute('data-chat') === key;
+      c.classList.toggle('active', on);
+      c.classList.toggle('warn', on && m.warn);
+    });
+    roleChips.forEach(c => {
+      const on = c.getAttribute('data-chat') === key;
+      c.classList.toggle('active', on);
+      c.classList.toggle('warn', on && m.warn);
+    });
+    threads.forEach(th => th.classList.toggle('show', th.getAttribute('data-thread') === key));
+    notes.forEach(n => {
+      const on = n.getAttribute('data-card') === key;
+      n.classList.toggle('active-card', on);
+      n.classList.remove('dim');
+    });
+  }
+
+  function clearT() { timers.forEach(id => clearTimeout(id)); timers = []; clkBox.classList.remove('running'); }
+
+  function playReplay() {
+    clearT();
+    if (reduce) { showChat(ORDER[ORDER.length-1]); return; }
+    clkBox.classList.add('running');
+    ORDER.forEach((k, i) => {
+      timers.push(setTimeout(() => {
+        showChat(k);
+        if (i === ORDER.length - 1) clkBox.classList.remove('running');
+      }, i === 0 ? 120 : i * 1650));
+    });
+  }
+
+  chatItems.forEach(c => c.addEventListener('click', () => { clearT(); showChat(c.getAttribute('data-chat')); }));
+  roleChips.forEach(c => c.addEventListener('click', () => { clearT(); showChat(c.getAttribute('data-chat')); }));
+  notes.forEach(n => n.addEventListener('click', () => { clearT(); showChat(n.getAttribute('data-card')); }));
+  if (simBtn) simBtn.addEventListener('click', () => { played = true; playReplay(); });
+
+  if (reduce) {
+    showChat(ORDER[ORDER.length-1]);
+  } else if ('IntersectionObserver' in window && sceneEl) {
+    showChat(ORDER[ORDER.length-1]);
+    const io = new IntersectionObserver(es => {
+      es.forEach(e => {
+        if (e.isIntersecting && !played) { played = true; playReplay(); io.disconnect(); }
+      });
+    }, { threshold: 0.25 });
+    io.observe(sceneEl);
+  } else {
+    showChat(ORDER[ORDER.length-1]);
+  }
+  })();
+/* END wecom */
+
+  /* BEGIN bars */
+  plot('bars',({rows,svg,w,add,label,line,table,frame})=>{
+    const narrow=w<700, x=narrow?0:151, bh=narrow?84:62, span=w-x-(narrow?66:163);
+    const totals=[2,4].map(i=>rows.reduce((n,row)=>n+row[i],0));
+    const max=Math.max(...rows.flatMap(([,a,b,c,d])=>[a/b,c/d])) || 1;
+    frame(32+bh*rows.length);
+    const [old,now,change]=svg.dataset.labels.split('|');
+    label(0,15,old,'start','sub');label(x+98,15,now,'start','acc');
+    if(!narrow) label(w-4,15,change,'end');
+    table(rows.map(([key,a,b,c,d],i)=>{
+      const top=31+bh*i, y=top+(narrow?21:0);
+      const delta=(100*(c/totals[1]-a/totals[0])).toFixed(2);
+      const color=i<Number(svg.dataset.emphasis)?'acc2':'acc';
+      label(0,top+(narrow?11:21),key);
+      label(w-4,top+(narrow?11:21),(narrow?change+' ':'')+(delta>0?'+':'')+delta,'end',color);
+      [a/b,c/d].forEach((rate,j)=>{
+        const width=span*rate/max;
+        add('rect',{x,y:y+j*18,width,height:10,rx:3,fill:'var(--svg-'+(j?color:'muted')+')'});
+        label(x+width+7,y+j*18+9,(rate*100).toFixed(1)+'%','start',j?color:'sub');
+      });
+      line(0,top+bh-10,w,top+bh-10);
+      return [key,a+'/'+b,c+'/'+d,delta];
+    }));
+  });
+/* END bars */
+/* BEGIN hourly */
+  plot('hourly',({rows,svg,fig,w,add,label,line,frame})=>{
+    const read=fig.querySelector('.readout'), names=svg.dataset.labels.split('|');
+    const n=rows.length, dx=(w-56)/Math.max(1,n-1), X=i=>40+i*dx;
+    const peak=Math.max(...rows.flatMap(([a,b,c,d])=>[a/b,c/d]));
+    const step=peak>.5 ? .2 : peak>.3 ? .1 : .05;
+    const ticks=Math.max(1,Math.ceil(peak/step)), max=ticks*step;
+    const Y=r=>221-r/max*180;
+    const cut=X(+svg.dataset.cut-.5);
+    frame(253);
+    add('rect',{x:cut,y:34,width:w-cut,height:187,fill:'var(--quad-amb-hi)'});
+    label(40,20,names[0]);label(w-9,20,names[1],'end','acc2');
+    for(let i=0;i<=ticks;i++){
+      const y=Y(step*i);
+      line(40,y,w-6,y);label(33,y+4,Math.round(100*step*i)+'%','end','sub');
+    }
+    const guide=line(0,38,0,221,'sub');
+    guide.setAttribute('visibility','hidden');
+    [0,2].forEach(j=>{
+      const ink='var(--svg-'+(j?'acc':'acc2')+')';
+      const pts=rows.map((r,i)=>[X(i),Y(r[j]/r[j+1])]);
+      const coords=pts.map(p=>p.join(',')).join(' ');
+      add('polygon',{points:'40,221 '+coords+' '+X(n-1)+',221',fill:ink,opacity:.065});
+      add('polyline',{points:coords,stroke:ink,'stroke-width':2.5,fill:'none'});
+      pts.forEach(([cx,cy],i)=>add('circle',{class:'hr-dot '+(j?'we':'wd'),'data-i':i,cx,cy,r:4,fill:ink,stroke:'var(--svg-dot-stroke)'}));
+    });
+    rows.forEach(([a,b,c,d],i)=>{
+      const x=X(i), name=names[2]+(i+1);
+      if(i===n-1 || (i%Math.ceil(38/dx)===0 && (n-1-i)*dx>37)) label(x,243,name,'middle');
+      const desc=name+' · '+names[3]+' '+a+'/'+b+' ('+(a*100/b).toFixed(1)+'%) · '+names[4]+' '+c+'/'+d+' ('+(c*100/d).toFixed(1)+'%) · 差 '+((a/b-c/d)*100).toFixed(1)+' 个百分点';
+      const hit=add('rect',{x:x-dx/2,y:35,width:dx,height:210,fill:'transparent',class:'hr-hit',tabindex:0,'aria-label':desc,'data-i':i});
+      const show=()=>{
+        guide.setAttribute('x1',x);guide.setAttribute('x2',x);guide.setAttribute('visibility','visible');
+        if(read) read.textContent=desc;
+      };
+      for(const evt of ['mouseenter','focus','click']) hit.addEventListener(evt,show);
+    });
+    if(read){
+      const restore=svg.originalReadout ||= read.cloneNode(true);
+      svg.onmouseleave=()=>{guide.setAttribute('visibility','hidden');read.replaceChildren(...restore.cloneNode(true).childNodes)};
+    }
+  });
+/* END hourly */
+/* BEGIN scatter */
+  plot('scatter',({rows,svg,fig,w,add,label,line,table,frame})=>{
+    const names=svg.dataset.labels.split('|'), [x0,y0]=JSON.parse(svg.dataset.cut);
+    const X=r=>45+(w-65)*r, Y=r=>300-r*260;
+    frame(360);
+    for(let i=0;i<=4;i++){
+      const v=i/4,x=X(v),y=Y(v);
+      line(x,40,x,300);line(45,y,w-17,y);
+      label(x,319,v*100+'%','middle','sub');label(39,y+4,v*100+'%','end','sub');
+    }
+    label(2,20,names[0]+' ↑');label(w-15,346,names[1]+' →','end');
+    add('rect',{x:X(x0),y:40,width:X(1)-X(x0),height:Y(y0)-40,fill:'var(--quad-acc)'});
+    add('rect',{x:X(x0),y:Y(y0),width:X(1)-X(x0),height:300-Y(y0),fill:'var(--quad-amb-hi)'});
+    line(X(x0),40,X(x0),300,'sub').setAttribute('stroke-dasharray','4 4');
+    line(45,Y(y0),X(1),Y(y0),'sub').setAttribute('stroke-dasharray','4 4');
+    const groups=['mid','acc','muted','amb'].map((tone,i)=>({tone,title:names[i+2],count:0,n:0,a:0,b:0,c:0}));
+    rows.forEach(([n,a,b,c])=>{
+      const x=a/n,y=b/n,g=+(x>=x0)+2*(y<y0),entry=groups[g];
+      entry.count++;entry.n+=n;entry.a+=a;entry.b+=b;entry.c+=c;
+      add('circle',{cx:X(x),cy:Y(y),r:w<400?3.5:5.6,fill:'var(--svg-'+['acc-mid','acc','muted','acc2'][g]+')',stroke:'var(--svg-dot-stroke)'});
+    });
+    const list=fig.querySelector('.sty-list');
+    if(list){
+      list.replaceChildren();
+      const sorted=groups.filter(g=>g.n).sort((a,b)=>a.c/a.n-b.c/b.n);
+      const max=Math.max(...sorted.map(g=>g.c/g.n))||1;
+      const pct=r=>(r*100).toFixed(1)+'%';
+      sorted.forEach(({tone,title,count,n,a,b,c})=>{
+        const card=document.createElement('div');
+        card.className='sty-card '+tone;
+        card.innerHTML='<div class="sty-top"><b></b><span class="sty-tag"></span></div><div class="sty-bar-row"><div class="sty-track"><div class="sty-fill"></div></div><b class="sty-num"></b></div><div class="sty-meta"></div>';
+        card.querySelector('b').textContent=title;
+        card.querySelector('.sty-tag').textContent=count+' '+(names[7]||'组')+' · '+names[6]+' '+c+'/'+n;
+        card.querySelector('.sty-fill').classList.add(tone);
+        card.querySelector('.sty-fill').style.width=pct(c/n/max);
+        card.querySelector('.sty-num').textContent=pct(c/n);
+        card.querySelector('.sty-meta').textContent=names[1]+' '+pct(a/n)+' · '+names[0]+' '+pct(b/n);
+        list.append(card);
+      });
+    }
+    table(rows.map((row,i)=>[i+1,...row]));
+  });
+/* END scatter */
+
+/* BEGIN decision */
+  (() => {
+  const p0Card = document.getElementById('p0-demo-card');
+  const p0Status = document.getElementById('p0-demo-status');
+  const bSync = document.getElementById('p0-act-sync');
+  const bRet = document.getElementById('p0-act-ret');
+  if (!p0Card || !p0Status) return;
+  if (bSync) bSync.addEventListener('click', () => {
+    p0Card.classList.add('done');
+    p0Status.textContent = bSync.dataset.result;
+  });
+  if (bRet) bRet.addEventListener('click', () => {
+    p0Card.classList.add('done');
+    p0Status.textContent = bRet.dataset.result;
+  });
+  })();
+/* END decision */
+})();
+</script>
+</body>
+</html>

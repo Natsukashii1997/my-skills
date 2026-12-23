@@ -1,0 +1,5 @@
+interface:
+  display_name: "用你的话说一遍"
+  short_description: "动手前复述目标和问题、答三问，等确认再做"
+policy:
+  allow_implicit_invocation: false

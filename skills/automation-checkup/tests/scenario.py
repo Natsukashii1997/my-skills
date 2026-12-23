@@ -170,8 +170,8 @@ def build_scenario(root: Path, now: dt.datetime = NOW, tools: set[str] | None = 
     _plist(agents, "local.digitalworld.old.plist", {
         "Label": "local.digitalworld.old", "ProgramArguments": [str(bash), f"{H}/projects/digitalworld/old.sh"],
         "StartInterval": 600, "WorkingDirectory": f"{H}/projects/digitalworld"})
-    _plist(agents, "cn.github-center.pull.plist", {
-        "Label": "cn.github-center.pull", "ProgramArguments": [str(bash), f"{H}/scripts/backup.sh"],
+    _plist(agents, "cn.github-tidings.pull.plist", {
+        "Label": "cn.github-tidings.pull", "ProgramArguments": [str(bash), f"{H}/scripts/backup.sh"],
         "StartInterval": 900})
     _plist(agents, "cn.personal-ai-workbench.server.plist", {
         "Label": "cn.personal-ai-workbench.server", "ProgramArguments": [str(node), f"{H}/projects/niuma/server.js"],

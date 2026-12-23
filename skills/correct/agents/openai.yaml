@@ -1,0 +1,5 @@
+interface:
+  display_name: "根除重犯"
+  short_description: "把反复犯的错按架构、类型、检查、测试的顺序做成不可能再犯"
+policy:
+  allow_implicit_invocation: false

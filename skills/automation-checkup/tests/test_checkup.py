@@ -552,7 +552,7 @@ class ScenarioTests(unittest.TestCase):
             "job:com.lumiedu.weekly-report": ACT,       # 上次退出码 127
             "job:cn.digital-twin.healthcheck": ACT,     # 每 30 分钟，日志停了 3 天
             "job:cn.digital-twin.report": ACT,          # 脚本路径写了 ~
-            "job:cn.github-center.pull": ACT,           # 文件在但没加载
+            "job:cn.github-tidings.pull": ACT,           # 文件在但没加载
             "job:local.digitalworld.sync": ACT,         # 脚本不在了 + 两个同名配置文件
             "job:ai.ops.codex": ACT,                    # 日志目录不存在
             "file:broken.plist": ACT,                   # plist 坏了
@@ -900,7 +900,7 @@ class AssessEdgeCaseTests(unittest.TestCase):
         return [{"Hour": h, "Minute": m} for h in range(6, 23) for m in (0, 30)]
 
     def test_same_day_retry_window_is_not_missed(self):
-        # 本机实测：GitHub 中心每天 09:00 起每 15 分钟一个点，当天成功后后面的点不写日志
+        # 本机实测：GitHub Tidings 快速中心每天 09:00 起每 15 分钟一个点，当天成功后后面的点不写日志
         it = self.assess({"StartCalendarInterval": self.retry_window(),
                           "StandardOutPath": self.log("out.log", 4.3)},
                          checkup.LaunchdState(loaded=True, state="not running", last_exit=0))
@@ -1014,7 +1014,7 @@ class FlowTests(unittest.TestCase):
         keys = {it.key: it for it in rep.items}
         self.assertEqual(keys["job:local.digitalworld.sync"].tier, ACT)  # 文件层面的问题照样查得出
         self.assertEqual(keys["file:broken.plist"].tier, ACT)
-        self.assertEqual(keys["job:cn.github-center.pull"].tier, OK)  # 没有状态时不判「没加载」
+        self.assertEqual(keys["job:cn.github-tidings.pull"].tier, OK)  # 没有状态时不判「没加载」
 
     def test_launchctl_unreadable_does_not_mark_everything_not_loaded(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1075,11 +1075,11 @@ class FlowTests(unittest.TestCase):
     def test_plist_permissions(self):
         with tempfile.TemporaryDirectory() as d:
             ctx = scenario.build_scenario(Path(d))
-            os.chmod(ctx.agents_dir / "cn.github-center.pull.plist", 0o664)
+            os.chmod(ctx.agents_dir / "cn.github-tidings.pull.plist", 0o664)
             os.chmod(ctx.agents_dir / "cn.niuma-home.web.plist", 0o666)
             rep = checkup.run_checkup(ctx)
         keys = {it.key: it for it in rep.items}
-        nl = next(f for f in keys["job:cn.github-center.pull"].findings if f.code == "not_loaded")
+        nl = next(f for f in keys["job:cn.github-tidings.pull"].findings if f.code == "not_loaded")
         self.assertIn("权限", nl.problem)  # 没加载的原因指向权限
         self.assertEqual([f.code for f in keys["job:cn.niuma-home.web"].findings], ["plist_perm"])
 
@@ -1262,7 +1262,8 @@ class FlowTests(unittest.TestCase):
         for i in range(3):
             self.assertIn(f"cn.lumiedu.p{i}", block)
         self.assertEqual(block.count("组或其他人可写"), 3)
-        self.assertIn("数字分身（cn.digital-twin.healthcheck）", md)  # 中文名重名时附上任务名
+        self.assertIn("DigitalTwin 数字分身（cn.digital-twin.healthcheck）", md)  # 显示名重名时附上任务名
+        self.assertIn("GitHub Tidings 快速中心", md)  # cn.github-tidings.* 的显示名映射生效
 
     def test_history_only_counts_checked_scopes_and_out_variants(self):
         with tempfile.TemporaryDirectory() as d:

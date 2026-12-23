@@ -45,7 +45,7 @@
 **没有照搬**：
 
 - 直接写 CLAUDE.md。这违反用户的规矩。
-- 效率类指标（读写比、并行度、出错率打分）。本 skill 要找的是「该沉淀什么」，不是「AI 用得好不好」；后者已经有 codex-usage-retrospective 在做。
+- 效率类指标（读写比、并行度、出错率打分）。本技能关注哪些纠正与决定值得沉淀，不评估 Codex 的周期使用效率。
 - 它没有中文纠正词识别，这部分是本 skill 自己补的。
 
 ## Session Intelligence（github.com/tetriz-ai/session-intelligence，Go）
