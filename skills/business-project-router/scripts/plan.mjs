@@ -1,0 +1,728 @@
+#!/usr/bin/env node
+// business-project-router · 计划交付分支：排期、校验、渲染、导出、对照。
+// 用法见 references/plan-delivery.md。只读写命令行给出的本地文件，不联网，不依赖第三方包（Node 18+）。
+//   node plan.mjs check  <plan.json> [--json]
+//   node plan.mjs render <plan.json> --out-dir <目录> [--baseline-state pending-calibration|test-baseline]
+//   node plan.mjs export <plan.json> --out <文件> --run-id <编号> [--baseline-state pending-calibration|test-baseline] [--previous <上一修订 plan.json>]
+//   node plan.mjs diff   <旧 plan.json> <新 plan.json> [--out <md 文件>] [--json]
+// 退出码：0 通过；1 有错误；2 用法不对，或这份输入不该产出项目计划（临时待办、现有项目子任务）。
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export const PLAN_FORMAT = 'bpr-plan/1';
+export const CLASSIFICATIONS = ['new-project', 'subtask', 'todo'];
+export const PROJECT_TYPES = ['功能型', '指标型', '混合'];
+export const BASELINE_STATES = ['pending-calibration', 'test-baseline']; // confirmed 只能由本人在牛马之家确认，脚本不接受
+export const TASK_KINDS = ['work', 'decision', 'review', 'buffer', 'acceptance'];
+export const OPTION_KINDS = ['cut-scope', 'add-resource', 'extend'];
+const KIND_LABEL = { work: '执行', decision: '决定', review: '审核', buffer: '返修余量', acceptance: '验收' };
+const OPTION_LABEL = { 'cut-scope': '缩范围', 'add-resource': '调资源', extend: '延期' };
+const GATES = {
+  功能型: ['delivery', 'launch', 'adoption', 'business-acceptance'],
+  指标型: ['metric-definition', 'sample', 'reconciliation', 'variance-explanation', 'business-acceptance'],
+};
+GATES.混合 = [...new Set([...GATES.功能型, ...GATES.指标型])];
+const GATE_LABEL = {
+  delivery: '交付确认', launch: '上线', adoption: '真实使用', 'business-acceptance': '业务验收',
+  'metric-definition': '口径定稿', sample: '样例', reconciliation: '对账', 'variance-explanation': '差异解释',
+};
+// 只能由本人给出的状态，计划里出现就是伪造
+const OWNER_ONLY_VALUES = ['已验收', '已确认交付', '已决定', '已定稿'];
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,79}$/;
+const ISO_TZ_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const SLACK_CAP = 20;
+const HORIZON_DAYS = 730;
+
+// ---------- 日期 ----------
+const DAY = 86400000;
+const toMs = (d) => Date.parse(`${d}T00:00:00Z`);
+const fromMs = (ms) => new Date(ms).toISOString().slice(0, 10);
+export const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(toMs(v)) && fromMs(toMs(v)) === v;
+export const addDays = (d, n) => fromMs(toMs(d) + n * DAY);
+export const isoWeekday = (d) => ((new Date(toMs(d)).getUTCDay() + 6) % 7) + 1; // 周一 = 1 … 周日 = 7
+const WEEKDAY_CN = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+export const showDate = (d) => (d ? `${d.slice(5)}（${WEEKDAY_CN[isoWeekday(d)]}）` : '—');
+
+export function makeCalendar(plan) {
+  const cal = plan.calendar || {};
+  const workdays = new Set(cal.workdays || [1, 2, 3, 4, 5]);
+  const holidays = new Set(cal.holidays || []);
+  const extra = new Set(cal.extraWorkdays || []);
+  const people = new Map((plan.people || []).map((p) => [p.id, p]));
+  const isWorkday = (d) => extra.has(d) || (workdays.has(isoWeekday(d)) && !holidays.has(d));
+  const personFree = (id, d) => {
+    const p = people.get(id);
+    if (!p) return true;
+    if ((p.unavailableDates || []).includes(d)) return false;
+    if ((p.extraDates || []).includes(d)) return true;
+    if (p.onlyDates) return p.onlyDates.includes(d);
+    if (p.availableWeekdays) return p.availableWeekdays.includes(isoWeekday(d));
+    return true;
+  };
+  const capacity = (id) => people.get(id)?.dailyCapacity ?? 1;
+  const nextWorkday = (d) => { let x = addDays(d, 1); while (!isWorkday(x)) x = addDays(x, 1); return x; };
+  const prevWorkday = (d) => { let x = addDays(d, -1); while (!isWorkday(x)) x = addDays(x, -1); return x; };
+  const addWorkdays = (d, n) => { let x = d; for (let i = 0; i < n; i += 1) x = nextWorkday(x); return x; };
+  // (a, b] 之间的工作日数；b 不晚于 a 时为 0
+  const workdaysBetween = (a, b) => { let n = 0; for (let x = addDays(a, 1); x <= b; x = addDays(x, 1)) if (isWorkday(x)) n += 1; return n; };
+  return { isWorkday, personFree, capacity, nextWorkday, prevWorkday, addWorkdays, workdaysBetween, people };
+}
+
+const label = (plan, id) => (plan.people || []).find((p) => p.id === id)?.label || id;
+const participants = (t) => [...new Set([t.owner, ...(t.needs || [])].filter(Boolean))];
+const depsOf = (item) => (item.dependsOnItems || []).map((d) => (typeof d === 'string' ? { itemId: d } : d));
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+// ---------- 排期 ----------
+// 节点：每个任务一个；每个里程碑两个虚节点 `<id>#deliver`（执行、决定、审核做完）和 `<id>#accept`（返修余量和验收也做完）。
+function buildGraph(plan) {
+  const items = plan.items || [];
+  const byId = new Map(items.map((i) => [i.itemId, i]));
+  const tasks = items.filter((i) => i.type === 'task');
+  const milestones = items.filter((i) => i.type === 'milestone');
+  const preds = new Map();
+  const edge = (from, to, sameDay = false) => { if (!preds.has(to)) preds.set(to, []); preds.get(to).push({ from, sameDay }); };
+  const nodes = [];
+  const depNode = (d) => {
+    const target = byId.get(d.itemId);
+    if (!target) return null;
+    return target.type === 'milestone' ? `${d.itemId}#${d.on === 'deliver' ? 'deliver' : 'accept'}` : d.itemId;
+  };
+  for (const t of tasks) {
+    nodes.push(t.itemId);
+    const ms = byId.get(t.milestoneId);
+    const own = depsOf(t);
+    // 里程碑的前置条件由它下面每个任务继承（指向本里程碑内任务的除外）
+    const inherited = ms ? depsOf(ms).filter((d) => byId.get(d.itemId)?.milestoneId !== ms.itemId) : [];
+    for (const d of [...own, ...inherited]) { const n = depNode(d); if (n && n !== t.itemId) edge(n, t.itemId, d.sameDay === true); }
+    if (ms) {
+      if (!['buffer', 'acceptance'].includes(t.kind || 'work')) edge(t.itemId, `${ms.itemId}#deliver`, true);
+      edge(t.itemId, `${ms.itemId}#accept`, true);
+    }
+  }
+  for (const m of milestones) { nodes.push(`${m.itemId}#deliver`, `${m.itemId}#accept`); edge(`${m.itemId}#deliver`, `${m.itemId}#accept`, true); }
+  return { byId, tasks, milestones, nodes, preds };
+}
+
+function findCycle(nodes, preds) {
+  const state = new Map();
+  const stack = [];
+  const visit = (n) => {
+    state.set(n, 1); stack.push(n);
+    for (const { from } of preds.get(n) || []) {
+      if (state.get(from) === 1) return [...stack.slice(stack.indexOf(from)), from];
+      if (!state.get(from)) { const c = visit(from); if (c) return c; }
+    }
+    state.set(n, 2); stack.pop();
+    return null;
+  };
+  for (const n of nodes) if (!state.get(n)) { const c = visit(n); if (c) return c.reverse(); }
+  return null;
+}
+
+// 排出每个任务的起止日。overrides.notBefore：{ 任务编号: 日期 }，用来模拟「这个任务最早只能从某天开始」。
+export function schedule(plan, overrides = {}) {
+  const cal = makeCalendar(plan);
+  const { byId, tasks, milestones, nodes, preds } = buildGraph(plan);
+  const errors = [];
+  const cycle = findCycle(nodes, preds);
+  if (cycle) return { errors: [{ code: 'DEP_CYCLE', at: cycle[0].split('#')[0], msg: `依赖成环：${cycle.map((n) => n.split('#')[0]).filter((n, i, a) => n !== a[i - 1]).join(' → ')}` }], dates: new Map(), load: new Map(), cal };
+  const asOfDate = String(plan.plan?.asOf || '').slice(0, 10);
+  const startOn = plan.plan?.startOn || cal.nextWorkday(asOfDate);
+  const order = new Map(nodes.map((n, i) => [n, i]));
+  const end = new Map(); // 节点 → 完成日
+  const dates = new Map(); // 条目编号 → { start, end, days }
+  const load = new Map(); // `${人}|${日}` → [{ itemId, load }]
+  const done = new Set();
+  const pending = new Set(nodes);
+  while (pending.size) {
+    const ready = [...pending].filter((n) => (preds.get(n) || []).every((p) => done.has(p.from))).sort((a, b) => order.get(a) - order.get(b));
+    const n = ready[0];
+    pending.delete(n); done.add(n);
+    const ps = preds.get(n) || [];
+    if (n.includes('#')) { // 里程碑虚节点：取前置里最晚的
+      end.set(n, ps.map((p) => end.get(p.from)).filter(Boolean).sort().pop() || null);
+      continue;
+    }
+    const t = byId.get(n);
+    let earliest = startOn;
+    for (const p of ps) { const e = end.get(p.from); if (e) { const c = p.sameDay ? e : addDays(e, 1); if (c > earliest) earliest = c; } }
+    if (t.notBefore && t.notBefore > earliest) earliest = t.notBefore;
+    const forced = overrides.notBefore?.[n];
+    if (forced && forced > earliest) earliest = forced;
+    const who = participants(t);
+    const weight = t.load ?? 1;
+    const pinned = t.pinned === true && isDate(t.planStart) && isDate(t.planEnd) && !forced;
+    const usable = (d, withLoad) => cal.isWorkday(d) && who.every((p) => cal.personFree(p, d))
+      && (!withLoad || who.every((p) => (load.get(`${p}|${d}`) || []).reduce((s, x) => s + x.load, 0) + weight <= cal.capacity(p) + 1e-9));
+    let days = [];
+    if (pinned) {
+      for (let d = t.planStart; d <= t.planEnd; d = addDays(d, 1)) if (usable(d, false)) days.push(d);
+      dates.set(n, { start: t.planStart, end: t.planEnd, days, pinned: true, earliest });
+    } else {
+      const need = Number.isInteger(t.durationDays) && t.durationDays > 0 ? t.durationDays : 1;
+      for (let d = earliest, i = 0; days.length < need && i < HORIZON_DAYS; d = addDays(d, 1), i += 1) if (usable(d, true)) days.push(d);
+      if (days.length < need) { errors.push({ code: 'UNSCHEDULABLE', at: n, msg: `从 ${earliest} 起两年内排不出 ${need} 个可用日（看参与人的可用日是否写死在过去）` }); days = [earliest]; }
+      dates.set(n, { start: days[0], end: days[days.length - 1], days, pinned: false, earliest });
+    }
+    for (const d of days) for (const p of who) { const k = `${p}|${d}`; if (!load.has(k)) load.set(k, []); load.get(k).push({ itemId: n, load: weight }); }
+    end.set(n, dates.get(n).end);
+  }
+  for (const m of milestones) {
+    const mine = tasks.filter((t) => t.milestoneId === m.itemId).map((t) => dates.get(t.itemId)).filter(Boolean);
+    dates.set(m.itemId, { start: mine.map((x) => x.start).sort()[0] || null, deliverBy: end.get(`${m.itemId}#deliver`), end: end.get(`${m.itemId}#accept`) });
+  }
+  const finish = tasks.map((t) => dates.get(t.itemId)?.end).filter(Boolean).sort().pop() || null;
+  return { errors, dates, load, finish, startOn, asOfDate, cal };
+}
+
+// ---------- 套用方案 ----------
+export function applyPatch(plan, patch = {}) {
+  const p = clone(plan);
+  delete p.options;
+  const removed = new Set(patch.removeItems || []);
+  // 拿掉一个条目时，依赖它的条目改为依赖它原来的前置，不能让后面的任务变成「没有前置」
+  const gone = new Map((p.items || []).filter((i) => removed.has(i.itemId)).map((i) => [i.itemId, depsOf(i)]));
+  const splice = (deps, seen = new Set()) => deps.flatMap((d) => {
+    const id = typeof d === 'string' ? d : d.itemId;
+    if (!removed.has(id)) return [d];
+    if (seen.has(id)) return [];
+    return splice(gone.get(id) || [], new Set([...seen, id]));
+  });
+  p.items = (p.items || []).filter((i) => !removed.has(i.itemId));
+  for (const i of p.items) if (i.dependsOnItems) i.dependsOnItems = splice(i.dependsOnItems);
+  for (const a of p.charter?.assumptions || []) if (a.affects) a.affects = a.affects.filter((id) => !removed.has(id));
+  for (const [id, change] of Object.entries(patch.items || {})) { const it = p.items.find((i) => i.itemId === id); if (it) Object.assign(it, change); }
+  p.items.push(...(patch.addItems || []));
+  p.people = p.people || [];
+  for (const [id, change] of Object.entries(patch.people || {})) { const who = p.people.find((x) => x.id === id); if (who) Object.assign(who, change); else p.people.push({ id, ...change }); }
+  if (patch.calendar) p.calendar = { ...(p.calendar || {}), ...patch.calendar };
+  if (patch.setDeadline) p.charter.deadline = patch.setDeadline;
+  if (patch.gateWaivers) p.charter.gateWaivers = [...(p.charter.gateWaivers || []), ...patch.gateWaivers];
+  return p;
+}
+
+// ---------- 校验 ----------
+export function check(plan, { withOptions = true } = {}) {
+  const errors = [];
+  const warnings = [];
+  const E = (code, at, msg) => errors.push({ code, at, msg });
+  const W = (code, at, msg) => warnings.push({ code, at, msg });
+  const meta = plan.plan || {};
+  const ch = plan.charter || {};
+  if (plan.planFormat !== PLAN_FORMAT) E('FORMAT', '-', `planFormat 须为 ${PLAN_FORMAT}`);
+  if (!ID_RE.test(String(meta.localId || ''))) E('ID_FORMAT', 'plan.localId', '本地临时编号只能用字母、数字和 . _ : -，不能用项目名');
+  if (!Number.isInteger(meta.revision) || meta.revision < 1) E('REVISION_INVALID', 'plan.revision', '修订号须为正整数，从 1 开始');
+  if (!ISO_TZ_RE.test(String(meta.asOf || ''))) E('ASOF_FORMAT', 'plan.asOf', 'asOf 须为带时区的 ISO 8601 时间');
+  if (!['demo', 'historical', 'live'].includes(meta.sourceMode)) E('ENUM', 'plan.sourceMode', 'sourceMode 须为 demo / historical / live');
+  if (meta.baselineState !== undefined && !BASELINE_STATES.includes(meta.baselineState)) E('STATE_FORGED', 'plan.baselineState', `计划只能是 ${BASELINE_STATES.join(' / ')}；正式基线只能由本人在牛马之家确认`);
+  if ((meta.ownerDecision ?? 'none') !== 'none') E('STATE_FORGED', 'plan.ownerDecision', '本人决定只能写 none；采纳、退回都不是计划自己能写的');
+  if (!CLASSIFICATIONS.includes(ch.classification)) E('ENUM', 'charter.classification', `分类须为 ${CLASSIFICATIONS.join(' / ')}`);
+  if (meta.revision > 1) {
+    const log = (plan.changeLog || []).find((c) => c.revision === meta.revision);
+    if (!log || !log.reason) E('CHANGE_REASON_MISSING', 'changeLog', `修订 ${meta.revision} 没有写调整理由`);
+  }
+
+  // 临时待办、现有项目子任务：不排期，只核对分流结论
+  if (ch.classification === 'todo' || ch.classification === 'subtask') {
+    const tr = plan.triage || {};
+    if (!tr.reason) E('FIELD_MISSING', 'triage.reason', '要写明为什么不立项目');
+    if (!tr.suggestion) E('FIELD_MISSING', 'triage.suggestion', '要写一句怎么处理的建议');
+    if (ch.classification === 'subtask' && !tr.attachTo?.projectId) E('FIELD_MISSING', 'triage.attachTo', '子任务要写挂到哪个已有项目');
+    if ((plan.items || []).length) E('TRIAGE_HAS_PLAN', 'items', '判为临时待办或子任务，就不该再拆里程碑和任务');
+    return { ok: errors.length === 0, errors, warnings, triage: true, classification: ch.classification };
+  }
+
+  for (const f of ['name', 'problem', 'baseline', 'goal', 'owner']) if (!ch[f] || typeof ch[f] !== 'string') E('FIELD_MISSING', `charter.${f}`, `说明书缺 ${f}`);
+  if (!PROJECT_TYPES.includes(ch.projectType)) E('ENUM', 'charter.projectType', `项目类型须为 ${PROJECT_TYPES.join(' / ')}`);
+  if (!isDate(ch.deadline)) E('FIELD_MISSING', 'charter.deadline', '没有期限排不了期：要一个 YYYY-MM-DD 的截止日');
+  for (const f of ['stakeholders', 'outOfScope', 'acceptanceEvidence', 'assumptions']) if (!Array.isArray(ch[f])) E('FIELD_MISSING', `charter.${f}`, `说明书缺 ${f}（没有就写空数组）`);
+  if (!Array.isArray(ch.constraints?.fixed) || !Array.isArray(ch.constraints?.movable)) E('FIELD_MISSING', 'charter.constraints', '约束要分成不可动（fixed）和可动（movable）两组');
+  if (Array.isArray(ch.acceptanceEvidence) && !ch.acceptanceEvidence.length) E('FIELD_MISSING', 'charter.acceptanceEvidence', '至少要有一条验收证据');
+  if ((ch.questions || []).length > 3) E('TOO_MANY_QUESTIONS', 'charter.questions', '一次最多问 3 个会改变计划的问题，其余写成假设');
+
+  const items = plan.items || [];
+  const byId = new Map();
+  for (const i of items) {
+    if (!ID_RE.test(String(i.itemId || ''))) E('ID_FORMAT', String(i.itemId), '条目编号只能用字母、数字和 . _ : -');
+    if (byId.has(i.itemId)) E('ID_DUPLICATE', i.itemId, '条目编号重复');
+    byId.set(i.itemId, i);
+    if (!['milestone', 'task'].includes(i.type)) E('ENUM', i.itemId, 'type 须为 milestone / task');
+    for (const [k, v] of Object.entries(i)) if (typeof v === 'string' && OWNER_ONLY_VALUES.includes(v)) E('STATE_FORGED', i.itemId, `${k} 写成了「${v}」：这只能由本人确认，计划里不能有`);
+  }
+  const tasks = items.filter((i) => i.type === 'task');
+  const milestones = items.filter((i) => i.type === 'milestone');
+  if (!milestones.length) E('FIELD_MISSING', 'items', '新项目至少要有一个里程碑');
+  for (const m of milestones) {
+    for (const f of ['name', 'owner', 'preconditions', 'deliverable', 'acceptanceBy']) if (!m[f] || typeof m[f] !== 'string') E('FIELD_MISSING', m.itemId, `里程碑缺 ${f}`);
+    if (!Array.isArray(m.acceptanceCriteria) || !m.acceptanceCriteria.length) E('FIELD_MISSING', m.itemId, '里程碑至少要有一条可检验标准');
+    const mine = tasks.filter((t) => t.milestoneId === m.itemId);
+    if (!mine.some((t) => !['buffer', 'acceptance'].includes(t.kind || 'work'))) E('MILESTONE_EMPTY', m.itemId, '里程碑下面没有关键任务');
+    if (!mine.some((t) => t.kind === 'buffer')) {
+      if (m.reworkWaiver) W('REWORK_WAIVED', m.itemId, `没留返修余量，理由：${m.reworkWaiver}`);
+      else E('NO_REWORK_BUFFER', m.itemId, '里程碑没有返修余量任务（kind: buffer），也没写豁免理由（reworkWaiver）');
+    }
+    for (const d of depsOf(m)) if (byId.get(d.itemId)?.milestoneId === m.itemId) E('DEP_SELF', m.itemId, `里程碑的前置条件不能是它自己下面的任务 ${d.itemId}`);
+  }
+  for (const t of tasks) {
+    for (const f of ['name', 'owner']) if (!t[f] || typeof t[f] !== 'string') E('FIELD_MISSING', t.itemId, `任务缺 ${f}`);
+    if (byId.get(t.milestoneId)?.type !== 'milestone') E('FIELD_MISSING', t.itemId, 'milestoneId 要指向一个里程碑');
+    if (t.kind !== undefined && !TASK_KINDS.includes(t.kind)) E('ENUM', t.itemId, `kind 须为 ${TASK_KINDS.join(' / ')}`);
+    if (t.pinned !== true && !(Number.isInteger(t.durationDays) && t.durationDays > 0)) E('FIELD_MISSING', t.itemId, 'durationDays 须为正整数（工作日）');
+    if (t.pinned === true && !(isDate(t.planStart) && isDate(t.planEnd))) E('FIELD_MISSING', t.itemId, '手工定日期（pinned）要同时写 planStart 和 planEnd');
+    if (t.load !== undefined && !(typeof t.load === 'number' && t.load > 0 && t.load <= 1)) E('ENUM', t.itemId, 'load 是一天里占用的比例，须在 0 到 1 之间');
+  }
+  for (const i of items) for (const d of depsOf(i)) {
+    if (!byId.has(d.itemId)) E('DEP_UNKNOWN', i.itemId, `依赖的 ${d.itemId} 不存在`);
+    if (d.itemId === i.itemId) E('DEP_SELF', i.itemId, '不能依赖自己');
+  }
+  for (const a of ch.assumptions || []) {
+    if (!a.id || !a.text) E('FIELD_MISSING', 'charter.assumptions', '每条假设要有 id 和 text');
+    for (const id of a.affects || []) if (!byId.has(id)) E('ASSUMPTION_REF', a.id, `假设指向不存在的条目 ${id}`);
+  }
+  const required = GATES[ch.projectType] || [];
+  const present = new Set(items.map((i) => i.gate).filter(Boolean));
+  const waived = new Map((ch.gateWaivers || []).map((w) => [w.gate, w.reason]));
+  for (const g of required) if (!present.has(g)) {
+    if (waived.get(g)) W('GATE_WAIVED', g, `${ch.projectType}项目没有「${GATE_LABEL[g]}」门槛，理由：${waived.get(g)}`);
+    else E('TYPE_GATE_MISSING', g, `${ch.projectType}项目缺「${GATE_LABEL[g]}」门槛：在对应条目上写 gate: "${g}"，确实不需要就在 charter.gateWaivers 写理由`);
+  }
+  if (errors.length) return { ok: false, errors, warnings };
+
+  const s = schedule(plan);
+  errors.push(...s.errors);
+  if (errors.length) return { ok: false, errors, warnings };
+  const { cal, dates } = s;
+
+  for (const t of tasks) {
+    const d = dates.get(t.itemId);
+    if (!d.pinned) continue;
+    if (d.end < d.start) { E('DATE_INVERSION', t.itemId, `结束日 ${d.end} 早于开始日 ${d.start}`); continue; }
+    for (const [k, v] of [['开始日', d.start], ['结束日', d.end]]) {
+      if (!cal.isWorkday(v)) E('NON_WORKDAY', t.itemId, `${k} ${v} 是${WEEKDAY_CN[isoWeekday(v)]}，不是工作日`);
+      else for (const p of participants(t)) if (!cal.personFree(p, v)) E('RESOURCE_UNAVAILABLE', t.itemId, `${k} ${v}（${WEEKDAY_CN[isoWeekday(v)]}）${label(plan, p)}没有档期`);
+    }
+    if (d.start < s.startOn) E('DATE_INVERSION', t.itemId, `开始日 ${d.start} 早于可开工日 ${s.startOn}`);
+    else if (d.start < d.earliest) E('DATE_INVERSION', t.itemId, `开始日 ${d.start} 早于前置条目完成后的最早可开始日 ${d.earliest}`);
+  }
+  for (const t of tasks.filter((x) => x.kind === 'acceptance')) {
+    const early = tasks.filter((x) => x.milestoneId === t.milestoneId && x.kind !== 'acceptance' && dates.get(x.itemId).end > dates.get(t.itemId).start);
+    if (early.length) E('DATE_INVERSION', t.itemId, `验收排在 ${dates.get(t.itemId).start}，早于同一里程碑里还没做完的 ${early.map((x) => x.itemId).join('、')}：给验收补上依赖`);
+  }
+  const overloads = new Map();
+  for (const [k, list] of s.load) {
+    const [who, day] = k.split('|');
+    const total = list.reduce((a, x) => a + x.load, 0);
+    if (total > cal.capacity(who) + 1e-9) {
+      const key = `${who}|${list.map((x) => x.itemId).sort().join('+')}`;
+      if (!overloads.has(key)) overloads.set(key, { who, items: list.map((x) => x.itemId), days: [] });
+      overloads.get(key).days.push(day);
+    }
+  }
+  for (const o of overloads.values()) E('OWNER_OVERLAP', o.items[0], `${label(plan, o.who)}在 ${o.days.sort().join('、')} 同时排了 ${o.items.join('、')}，超过一天能做的量`);
+  for (const m of milestones) if (isDate(m.commitDate) && dates.get(m.itemId).end > m.commitDate) W('MILESTONE_LATE', m.itemId, `按排期 ${dates.get(m.itemId).end} 才能验收完，晚于承诺日 ${m.commitDate}`);
+  if (errors.length) return { ok: false, errors, warnings, schedule: s };
+
+  // 余量与「错过档期最早影响哪里」
+  const deadline = ch.deadline;
+  const meetsDeadline = s.finish <= deadline;
+  const target = meetsDeadline ? deadline : s.finish;
+  const impact = new Map();
+  for (const t of tasks) {
+    const base = dates.get(t.itemId);
+    let slack = 0;
+    for (let k = 1; k <= SLACK_CAP; k += 1) {
+      const sim = schedule(plan, { notBefore: { [t.itemId]: cal.addWorkdays(base.start, k) } });
+      if (sim.errors.length || sim.finish > target) break;
+      slack = k;
+    }
+    const sim = schedule(plan, { notBefore: { [t.itemId]: addDays(base.start, 1) } });
+    const moved = tasks.filter((x) => x.itemId !== t.itemId && sim.dates.get(x.itemId).end > dates.get(x.itemId).end)
+      .sort((a, b) => (dates.get(a.itemId).start < dates.get(b.itemId).start ? -1 : dates.get(a.itemId).start > dates.get(b.itemId).start ? 1 : 0));
+    const first = moved[0];
+    let waitDays = 0; // 前置都完成了、却要等参与人档期的工作日数
+    for (let x = base.earliest; x < base.start; x = addDays(x, 1)) if (cal.isWorkday(x)) waitDays += 1;
+    impact.set(t.itemId, {
+      slackDays: slack, slackCapped: slack === SLACK_CAP, critical: slack === 0, waitDays,
+      selfNewEnd: sim.dates.get(t.itemId).end,
+      selfShiftDays: cal.workdaysBetween(base.end, sim.dates.get(t.itemId).end),
+      firstAffected: first ? first.itemId : null,
+      firstAffectedShiftDays: first ? cal.workdaysBetween(dates.get(first.itemId).end, sim.dates.get(first.itemId).end) : 0,
+      finishShiftDays: cal.workdaysBetween(s.finish, sim.finish),
+      newFinish: sim.finish,
+      breaksDeadline: meetsDeadline && sim.finish > deadline,
+    });
+  }
+  const milestoneInfo = new Map();
+  for (const m of milestones) {
+    const mine = tasks.filter((t) => t.milestoneId === m.itemId).sort((a, b) => (dates.get(a.itemId).start < dates.get(b.itemId).start ? -1 : 1));
+    const first = mine[0];
+    const latestStart = cal.addWorkdays(dates.get(first.itemId).start, impact.get(first.itemId).slackDays);
+    const prev = cal.prevWorkday(latestStart);
+    milestoneInfo.set(m.itemId, {
+      latestStart,
+      latestDecisionDate: prev < s.asOfDate ? s.asOfDate : prev,
+      reworkBufferDays: mine.filter((t) => t.kind === 'buffer').reduce((a, t) => a + dates.get(t.itemId).days.length, 0),
+      keyTasks: mine.filter((t) => !['buffer', 'acceptance'].includes(t.kind || 'work')).map((t) => t.itemId),
+    });
+  }
+  const lateDays = meetsDeadline ? 0 : cal.workdaysBetween(deadline, s.finish);
+
+  // 排不进期限：必须有缩范围、调资源、延期三个方案，各自重排
+  const options = [];
+  if (withOptions) {
+    for (const o of plan.options || []) {
+      if (!OPTION_KINDS.includes(o.kind)) { E('ENUM', o.id || 'options', `方案类型须为 ${OPTION_KINDS.join(' / ')}`); continue; }
+      if (!o.cost) E('FIELD_MISSING', o.id, '每个方案都要写代价');
+      const variant = applyPatch(plan, o.patch);
+      const r = check(variant, { withOptions: false });
+      if (r.errors.length) { E('OPTION_INVALID', o.id, `方案自己排不通：${r.errors.map((x) => `${x.code} ${x.at} ${x.msg}`).join('；')}`); continue; }
+      options.push({
+        id: o.id, kind: o.kind, label: o.label, cost: o.cost, recommended: o.recommended === true, recommendReason: o.recommendReason || null,
+        deadline: variant.charter.deadline, finish: r.computed.finish, meetsDeadline: r.computed.meetsDeadline, lateDays: r.computed.lateDays,
+        removedItems: o.patch?.removeItems || [], reworkBufferDays: [...r.computed.milestoneInfo.values()].reduce((a, x) => a + x.reworkBufferDays, 0),
+        extendDays: o.kind === 'extend' ? cal.workdaysBetween(deadline, variant.charter.deadline) : 0,
+        waivedGates: (o.patch?.gateWaivers || []).map((w) => w.gate), warnings: r.warnings,
+      });
+      if (o.kind === 'extend' && !r.computed.meetsDeadline) E('OPTION_EXTEND_LATE', o.id, `延期方案把期限改到 ${variant.charter.deadline}，但仍要到 ${r.computed.finish} 才做完`);
+      else if (!r.computed.meetsDeadline) W('OPTION_STILL_LATE', o.id, `这个方案仍然排不进期限：完成日 ${r.computed.finish}，期限 ${variant.charter.deadline}`);
+    }
+    if (!meetsDeadline) for (const k of OPTION_KINDS) if (!options.some((o) => o.kind === k)) E('OPTIONS_MISSING', 'options', `排不进期限（晚 ${lateDays} 个工作日），缺「${OPTION_LABEL[k]}」方案`);
+  }
+  const next = tasks.filter((t) => dates.get(t.itemId).start === tasks.map((x) => dates.get(x.itemId).start).sort()[0]);
+  const computed = {
+    startOn: s.startOn, finish: s.finish, deadline, meetsDeadline, lateDays,
+    dates, impact, milestoneInfo, options, nextTasks: next.map((t) => t.itemId),
+    criticalItems: tasks.filter((t) => impact.get(t.itemId).critical).map((t) => t.itemId),
+    unconfirmedAssumptions: (ch.assumptions || []).filter((a) => (a.status || 'unconfirmed') === 'unconfirmed').length,
+    estimatedDurations: tasks.filter((t) => t.durationBasis !== 'given').length,
+  };
+  return { ok: errors.length === 0, errors, warnings, computed, schedule: s };
+}
+
+// ---------- 渲染 ----------
+const cell = (v) => String(v ?? '—').replace(/\|/g, '／').replace(/\n/g, ' ');
+const row = (...cols) => `| ${cols.map(cell).join(' | ')} |`;
+const list = (arr, empty = '无') => (arr && arr.length ? arr.map((x) => `- ${x}`).join('\n') : `- ${empty}`);
+const SOURCE_LABEL = { demo: '演示数据（合成）', historical: '历史回放', live: '当期真实' };
+const STATE_LABEL = { 'pending-calibration': '待校准草案', 'test-baseline': '测试基线（不是本人确认的正式基线）' };
+
+function banner(plan) {
+  const m = plan.plan;
+  return `> ${STATE_LABEL[m.baselineState || 'pending-calibration']} · 本地临时编号 ${m.localId} · 修订 ${m.revision} · 截至 ${m.asOf} · ${SOURCE_LABEL[m.sourceMode]} · 本人决定：无`;
+}
+
+export function renderCharter(plan, result) {
+  const ch = plan.charter;
+  const c = result.computed;
+  const out = [`# ${ch.name}｜项目说明书`, '', banner(plan), ''];
+  out.push(`**分类**：新项目（${ch.projectType}）。${ch.classificationReason || ''}`, '');
+  out.push(`**业务问题**：${ch.problem}`, '', `**当前基线**：${ch.baseline}`, '', `**目标**：${ch.goal}`, '');
+  out.push(`**期限**：${showDate(ch.deadline)}${ch.deadlineBasis ? `。${ch.deadlineBasis}` : ''}`, '');
+  out.push(`**能不能按期**：${c.meetsDeadline ? `能。按现有假设最早 ${showDate(c.finish)}做完。` : `不能。按现有假设最早 ${showDate(c.finish)}做完，比期限晚 ${c.lateDays} 个工作日；三个方案见路线图。`}`, '');
+  out.push(`**责任人**：${label(plan, ch.owner)}`, '', '**利害关系人**', list(ch.stakeholders), '');
+  out.push('**不可动的约束**', list(ch.constraints.fixed), '', '**可动的约束**', list(ch.constraints.movable), '');
+  out.push('**这次不做**', list(ch.outOfScope), '', '**验收证据**', list(ch.acceptanceEvidence), '');
+  out.push('## 未确认假设（每条可单独改，改完重跑脚本）', '', row('编号', '假设', '影响哪些条目', '如果不成立'), row('---', '---', '---', '---'));
+  for (const a of ch.assumptions) out.push(row(a.id, a.text, (a.affects || []).join('、') || '整体', a.ifWrong));
+  if (!ch.assumptions.length) out.push(row('—', '无', '—', '—'));
+  out.push('', '## 要你回答的（只列会改变计划的）', '');
+  out.push((ch.questions || []).length ? ch.questions.map((q, i) => `${i + 1}. ${q.ask}（不回答就按：${q.default}；会改变：${q.changes}）`).join('\n') : '无。');
+  return `${out.join('\n')}\n`;
+}
+
+function impactText(plan, id, c) {
+  const x = c.impact.get(id);
+  const name = (i) => `${i} ${plan.items.find((t) => t.itemId === i).name}`;
+  const self = `自己顺延 ${x.selfShiftDays} 个工作日到 ${showDate(x.selfNewEnd)}`;
+  if (!x.firstAffected && !x.finishShiftDays) return `${self}，不影响别的条目`;
+  const tail = x.finishShiftDays ? `总完成日推后 ${x.finishShiftDays} 个工作日到 ${showDate(x.newFinish)}${x.breaksDeadline ? '，**破期限**' : c.meetsDeadline ? '' : '，离期限更远'}` : '总完成日不变';
+  return `${self}；${x.firstAffected ? `最早波及 ${name(x.firstAffected)}（顺延 ${x.firstAffectedShiftDays} 个工作日）` : '后面没有别的条目'}；${tail}`;
+}
+
+export function renderRoadmap(plan, result) {
+  const ch = plan.charter;
+  const c = result.computed;
+  const byId = new Map(plan.items.map((i) => [i.itemId, i]));
+  const tasks = plan.items.filter((i) => i.type === 'task');
+  const milestones = plan.items.filter((i) => i.type === 'milestone');
+  const who = (t) => [label(plan, t.owner), ...(t.needs || []).map((p) => label(plan, p))].join('＋');
+  const out = [`# ${ch.name}｜路线图与任务清单`, '', banner(plan), '', '## 结论', ''];
+  out.push(c.meetsDeadline
+    ? `- **按期可行**：期限 ${showDate(c.deadline)}，按现有假设最早 ${showDate(c.finish)}做完。`
+    : `- **按现在的期限排不进**：期限 ${showDate(c.deadline)}，最早 ${showDate(c.finish)}做完，晚 ${c.lateDays} 个工作日。下面有缩范围、调资源、延期三个方案，要你选。`);
+  out.push(`- **下一步**：${c.nextTasks.map((id) => `${who(byId.get(id))}在 ${showDate(c.dates.get(id).end)}前完成「${byId.get(id).name}」（${id}）`).join('；')}。`);
+  const tight = !c.criticalItems.length ? '没有，每条都有余量'
+    : c.criticalItems.length === tasks.length ? `全部 ${tasks.length} 条任务都没有余量，任何一条晚一天都会推后完成日`
+      : c.criticalItems.map((id) => `${id} ${byId.get(id).name}`).join('、');
+  out.push(`- **最紧的一环**（一天余量都没有）：${tight}。`);
+  out.push(`- **日期的可靠程度**：建立在 ${c.unconfirmedAssumptions} 条未确认假设和 ${c.estimatedDurations} 个估计工期上，见说明书。脚本只保证按这些输入没算错、没撞期。`, '');
+  out.push('## 里程碑', '', row('编号', '里程碑', '负责人', '前置条件', '关键任务', '交付物', '可检验标准', '交付日', '返修余量', '验收日／验收人', '最晚决策日'), row('---', '---', '---', '---', '---', '---', '---', '---', '---', '---', '---'));
+  for (const m of milestones) {
+    const d = c.dates.get(m.itemId);
+    const info = c.milestoneInfo.get(m.itemId);
+    out.push(row(m.itemId, `${m.name}${m.gate ? `〔${GATE_LABEL[m.gate]}〕` : ''}`, label(plan, m.owner), m.preconditions, info.keyTasks.join('、'), m.deliverable,
+      m.acceptanceCriteria.map((x, i) => `${i + 1}. ${x}`).join(' '), showDate(d.deliverBy), info.reworkBufferDays ? `${info.reworkBufferDays} 个工作日` : `无（${m.reworkWaiver || '未写理由'}）`,
+      `${showDate(d.end)}／${label(plan, m.acceptanceBy)}`, showDate(info.latestDecisionDate)));
+  }
+  out.push('', `最晚决策日：这个里程碑做不做、砍不砍、加不加人，最晚这天要定；再晚就一定推后${c.meetsDeadline ? '到期限之后' : `现在算出的完成日 ${showDate(c.finish)}（期限本身已经排不进）`}。`, '');
+  out.push('## 任务清单', '', row('编号', '任务', '类别', '谁（＋参与）', '开始', '结束', '依赖', '余量', '错过一个档期会怎样'), row('---', '---', '---', '---', '---', '---', '---', '---', '---'));
+  for (const t of [...tasks].sort((a, b) => (c.dates.get(a.itemId).start < c.dates.get(b.itemId).start ? -1 : c.dates.get(a.itemId).start > c.dates.get(b.itemId).start ? 1 : 0))) {
+    const d = c.dates.get(t.itemId);
+    const x = c.impact.get(t.itemId);
+    out.push(row(t.itemId, `${t.name}${t.gate ? `〔${GATE_LABEL[t.gate]}〕` : ''}`, KIND_LABEL[t.kind || 'work'], who(t), `${showDate(d.start)}${x.waitDays ? `，等档期 ${x.waitDays} 个工作日` : ''}`, showDate(d.end),
+      [...depsOf(t).map((dep) => dep.itemId), ...depsOf(byId.get(t.milestoneId)).map((dep) => `${dep.itemId}（里程碑前置）`)].join('、') || '—', x.slackCapped ? `≥${x.slackDays} 天` : `${x.slackDays} 天`, impactText(plan, t.itemId, c)));
+  }
+  out.push('', '余量：这条任务最多能晚开始几个工作日而不推后' + (c.meetsDeadline ? '期限' : '现在算出的完成日') + '。「错过一个档期」指晚一天开始；负责人不是每天有空的，会直接顺延到他下一个有空的日子。', '');
+  if (c.options.length) {
+    out.push('## 三个方案（代价由你权衡，脚本只算日期）', '', row('方案', '类型', '完成日', '对照的期限', '能否按期', '留了多少返修余量', '拿掉了什么', '代价'), row('---', '---', '---', '---', '---', '---', '---', '---'));
+    for (const o of c.options) {
+      out.push(row(`${o.id} ${o.label}${o.recommended ? '（建议）' : ''}`, OPTION_LABEL[o.kind], showDate(o.finish), `${showDate(o.deadline)}${o.extendDays ? `（延 ${o.extendDays} 个工作日）` : ''}`, o.meetsDeadline ? '能' : `不能，晚 ${o.lateDays} 个工作日`,
+        `${o.reworkBufferDays} 个工作日`, [...o.removedItems, ...o.waivedGates.map((g) => `门槛「${GATE_LABEL[g]}」`)].join('、') || '—', o.cost));
+    }
+    const rec = c.options.find((o) => o.recommended);
+    out.push('', rec ? `建议 ${rec.id}：${rec.recommendReason || ''}这只是建议，选哪个由你定。` : '没有标建议方案。', '');
+  }
+  out.push('## 脚本检查', '', result.errors.length ? list(result.errors.map((e) => `错误 ${e.code}（${e.at}）：${e.msg}`)) : '- 依赖成环、前后倒置、非工作日、对方没档期、同一人同一天超载、里程碑缺标准或返修余量、类型门槛、越权状态：均未发现。');
+  if (result.warnings.length) out.push(list(result.warnings.map((w) => `提醒 ${w.code}（${w.at}）：${w.msg}`)));
+  out.push('', '## 调整记录', '');
+  out.push((plan.changeLog || []).length ? plan.changeLog.map((l) => `- 修订 ${l.revision}（${l.at || '未写时间'}）：${l.reason}${(l.changes || []).length ? `；涉及 ${l.changes.map((x) => x.itemId).join('、')}` : ''}`).join('\n') : '- 修订 1：首版，无调整。');
+  return `${out.join('\n')}\n`;
+}
+
+export function renderTriage(plan) {
+  const ch = plan.charter;
+  const tr = plan.triage;
+  const kind = ch.classification === 'todo' ? '临时待办' : '现有项目的子任务';
+  const out = [`# 分流结论：${kind}，不立项目`, '', `> 本地临时编号 ${plan.plan.localId} · 截至 ${plan.plan.asOf} · ${SOURCE_LABEL[plan.plan.sourceMode]} · 本人决定：无`, ''];
+  out.push(`**原话**：${tr.request || '—'}`, '', `**为什么不立项目**：${tr.reason}`, '', `**建议怎么办**：${tr.suggestion}`);
+  if (tr.attachTo) out.push('', `**挂到**：项目 ${tr.attachTo.projectId}${tr.attachTo.itemId ? `，条目 ${tr.attachTo.itemId}` : ''}`);
+  if (tr.upgradeIf) out.push('', `**什么情况下要升级成项目**：${tr.upgradeIf}`);
+  return `${out.join('\n')}\n`;
+}
+
+// ---------- 导出交接对象（nmh-handoff/1.0 的 project_plan） ----------
+export function toHandoff(plan, result, { runId, baselineState, previousPlan } = {}) {
+  const m = plan.plan;
+  const ch = plan.charter;
+  const c = result.computed;
+  const state = baselineState || m.baselineState || 'pending-calibration';
+  if (!BASELINE_STATES.includes(state)) throw new Error(`baselineState 只能是 ${BASELINE_STATES.join(' / ')}；正式基线只能由本人在牛马之家确认`);
+  const items = plan.items.map((i) => {
+    const d = c.dates.get(i.itemId);
+    if (i.type === 'milestone') {
+      const info = c.milestoneInfo.get(i.itemId);
+      return { itemId: i.itemId, type: 'milestone', name: i.name, gate: i.gate || null, owner: i.owner, preconditions: i.preconditions, keyTasks: info.keyTasks, deliverable: i.deliverable,
+        acceptanceCriteria: i.acceptanceCriteria, acceptanceBy: i.acceptanceBy, start: d.start, deliverBy: d.deliverBy, due: d.end, commitDate: i.commitDate || null,
+        reworkBufferDays: info.reworkBufferDays, reworkWaiver: i.reworkWaiver || null, latestDecisionDate: info.latestDecisionDate, dependsOnItems: depsOf(i).map((x) => x.itemId) };
+    }
+    const x = c.impact.get(i.itemId);
+    return { itemId: i.itemId, type: 'task', milestoneId: i.milestoneId, name: i.name, taskKind: i.kind || 'work', gate: i.gate || null, owner: i.owner, needs: i.needs || [],
+      durationDays: i.durationDays ?? d.days.length, durationBasis: i.durationBasis || 'estimate', start: d.start, due: d.end, dependsOnItems: depsOf(i).map((x) => x.itemId),
+      slackDays: x.slackDays, critical: x.critical, waitDays: x.waitDays,
+      ifSlipsOneSlot: { newDue: x.selfNewEnd, firstAffected: x.firstAffected, firstAffectedShiftDays: x.firstAffectedShiftDays, finishShiftDays: x.finishShiftDays, newFinish: x.newFinish, breaksDeadline: x.breaksDeadline } };
+  });
+  const first = plan.items.find((i) => i.itemId === c.nextTasks[0]);
+  const tz = (String(m.asOf).match(/(Z|[+-]\d{2}:\d{2})$/) || ['+08:00'])[0];
+  const o = {
+    schemaVersion: 'nmh-handoff/1.0', runId, producer: 'S06', kind: 'project_plan',
+    objectId: m.objectId, revision: m.revision, asOf: m.asOf, sourceMode: m.sourceMode, visibility: m.visibility || 'work', projectId: m.projectId,
+    dependsOn: m.dependsOn || [], evidenceRefs: m.evidenceRefs || [], gaps: m.gaps || [],
+    status: { maturity: 'draft', decision: 'none', execution: 'not-started', acceptance: 'not-submitted', effect: 'n/a' },
+    nextAction: `${label(plan, first.owner)}：${first.name}（${first.itemId}）`, owner: first.owner, dueAt: `${c.dates.get(first.itemId).end}T18:00:00${tz}`,
+    payload: {
+      goal: ch.goal, projectType: ch.projectType, baselineState: state, ownerDecision: 'none',
+      planFormat: plan.planFormat, localId: m.localId, projectIdState: m.projectIdState || 'local-temp',
+      charter: { name: ch.name, classification: ch.classification, problem: ch.problem, baseline: ch.baseline, owner: ch.owner, stakeholders: ch.stakeholders,
+        constraints: ch.constraints, outOfScope: ch.outOfScope, acceptanceEvidence: ch.acceptanceEvidence, gateWaivers: ch.gateWaivers || [] },
+      deadline: c.deadline, startOn: c.startOn, finish: c.finish, meetsDeadline: c.meetsDeadline, lateDays: c.lateDays,
+      criticalItems: c.criticalItems, nextTasks: c.nextTasks,
+      items, assumptions: ch.assumptions, questions: ch.questions || [],
+      options: c.options.map(({ warnings, ...rest }) => rest),
+      people: (plan.people || []).map((p) => ({ id: p.id, label: p.label, availableWeekdays: p.availableWeekdays || null, onlyDates: p.onlyDates || null })),
+      workCalendar: plan.calendar?.description || '周一至周五为工作日',
+      changeLog: plan.changeLog || [],
+      checks: { errors: result.errors.length, warnings: result.warnings.map((w) => ({ code: w.code, at: w.at, msg: w.msg })) },
+    },
+  };
+  if (previousPlan) {
+    const d = diffPlans(previousPlan, plan);
+    o.payload.changeFromPrevious = { previous: { kind: 'project_plan', objectId: previousPlan.plan.objectId, revision: previousPlan.plan.revision }, ...d };
+  }
+  return o;
+}
+
+// ---------- 两个修订的对照 ----------
+const AUTHORED_SKIP = new Set(['planStart', 'planEnd']);
+export function diffPlans(oldPlan, newPlan) {
+  const a = check(oldPlan);
+  const b = check(newPlan);
+  const errors = [];
+  if (!a.computed || !b.computed) return { errors: [{ code: 'DIFF_INPUT_INVALID', msg: `两份计划都要先过 check：旧 ${a.errors.length} 个错误，新 ${b.errors.length} 个错误` }] };
+  if (oldPlan.plan.localId !== newPlan.plan.localId) errors.push({ code: 'DIFF_DIFFERENT_PLAN', msg: '两份文件的本地临时编号不同，不是同一个计划的两个修订' });
+  if (newPlan.plan.revision !== oldPlan.plan.revision + 1) errors.push({ code: 'REVISION_SKIP', msg: `修订号要逐次加一：旧 ${oldPlan.plan.revision}，新 ${newPlan.plan.revision}` });
+  const oldById = new Map(oldPlan.items.map((i) => [i.itemId, i]));
+  const newById = new Map(newPlan.items.map((i) => [i.itemId, i]));
+  const added = newPlan.items.filter((i) => !oldById.has(i.itemId)).map((i) => ({ itemId: i.itemId, name: i.name, type: i.type }));
+  const removed = oldPlan.items.filter((i) => !newById.has(i.itemId)).map((i) => ({ itemId: i.itemId, name: i.name, type: i.type }));
+  const changed = [];
+  for (const [id, n] of newById) {
+    const o = oldById.get(id);
+    if (!o) continue;
+    if (o.type !== n.type) errors.push({ code: 'ID_REUSED', msg: `条目 ${id} 的类型从 ${o.type} 变成 ${n.type}：编号不能挪作他用` });
+    for (const k of new Set([...Object.keys(o), ...Object.keys(n)])) {
+      if (AUTHORED_SKIP.has(k) && !(o.pinned || n.pinned)) continue;
+      if (JSON.stringify(o[k]) !== JSON.stringify(n[k])) changed.push({ itemId: id, field: k, before: o[k] ?? null, after: n[k] ?? null });
+    }
+  }
+  const charterChanges = [];
+  for (const k of new Set([...Object.keys(oldPlan.charter), ...Object.keys(newPlan.charter)])) if (JSON.stringify(oldPlan.charter[k]) !== JSON.stringify(newPlan.charter[k])) charterChanges.push({ field: k, before: oldPlan.charter[k] ?? null, after: newPlan.charter[k] ?? null });
+  const peopleChanges = [];
+  const op = new Map((oldPlan.people || []).map((p) => [p.id, p]));
+  const np = new Map((newPlan.people || []).map((p) => [p.id, p]));
+  for (const id of new Set([...op.keys(), ...np.keys()])) if (JSON.stringify(op.get(id)) !== JSON.stringify(np.get(id))) peopleChanges.push({ personId: id, before: op.get(id) ?? null, after: np.get(id) ?? null });
+  const optionChanges = [];
+  const oo = new Map((oldPlan.options || []).map((x) => [x.id, x]));
+  const no = new Map((newPlan.options || []).map((x) => [x.id, x]));
+  for (const id of new Set([...oo.keys(), ...no.keys()])) if (JSON.stringify(oo.get(id)) !== JSON.stringify(no.get(id))) optionChanges.push({ optionId: id, change: !oo.has(id) ? '新增' : !no.has(id) ? '删除' : '修改' });
+  const dateShifts = [];
+  for (const [id] of newById) {
+    if (!oldById.has(id)) continue;
+    const x = a.computed.dates.get(id);
+    const y = b.computed.dates.get(id);
+    if (x.start !== y.start || x.end !== y.end) dateShifts.push({ itemId: id, before: { start: x.start, due: x.end }, after: { start: y.start, due: y.end }, shiftDays: y.end >= x.end ? b.schedule.cal.workdaysBetween(x.end, y.end) : -b.schedule.cal.workdaysBetween(y.end, x.end) });
+  }
+  const log = (newPlan.changeLog || []).find((l) => l.revision === newPlan.plan.revision) || {};
+  const explained = new Set((log.changes || []).map((x) => x.itemId));
+  const need = new Set([...added.map((x) => x.itemId), ...removed.map((x) => x.itemId), ...changed.map((x) => x.itemId), ...(charterChanges.length ? ['charter'] : []), ...peopleChanges.map((x) => `people:${x.personId}`), ...(optionChanges.length ? ['options'] : [])]);
+  const unexplained = [...need].filter((id) => !explained.has(id));
+  for (const id of unexplained) errors.push({ code: 'CHANGE_UNEXPLAINED', msg: `${id} 改了，但修订 ${newPlan.plan.revision} 的调整记录里没有对应的理由` });
+  return {
+    from: { localId: oldPlan.plan.localId, revision: oldPlan.plan.revision }, to: { localId: newPlan.plan.localId, revision: newPlan.plan.revision },
+    reason: log.reason || null, reasons: log.changes || [],
+    itemsAdded: added, itemsRemoved: removed, itemsChanged: changed, charterChanges, peopleChanges, optionChanges, dateShifts,
+    finish: { before: a.computed.finish, after: b.computed.finish }, deadline: { before: a.computed.deadline, after: b.computed.deadline },
+    meetsDeadline: { before: a.computed.meetsDeadline, after: b.computed.meetsDeadline },
+    criticalItems: { before: a.computed.criticalItems, after: b.computed.criticalItems },
+    errors,
+  };
+}
+
+export function renderDiff(oldPlan, newPlan, d) {
+  const name = (id) => (newPlan.items.find((i) => i.itemId === id) || oldPlan.items.find((i) => i.itemId === id))?.name || '';
+  const why = (id) => d.reasons.find((r) => r.itemId === id)?.why || '—';
+  const val = (v) => (v === null ? '（无）' : typeof v === 'string' ? v : JSON.stringify(v));
+  // 数组字段只说增删改了哪几项，不整段贴
+  const short = (x) => (typeof x === 'string' ? x : x?.id ? `${x.id} ${x.text || x.ask || ''}`.trim() : x?.ask || JSON.stringify(x));
+  const pair = (before, after) => {
+    if (!Array.isArray(before) || !Array.isArray(after)) return [val(before), val(after)];
+    const key = (x) => (x && typeof x === 'object' && x.id ? x.id : JSON.stringify(x));
+    const b = new Map(before.map((x) => [key(x), x]));
+    const a = new Map(after.map((x) => [key(x), x]));
+    const gone = [...b.keys()].filter((k) => !a.has(k)).map((k) => short(b.get(k)));
+    const came = [...a.keys()].filter((k) => !b.has(k)).map((k) => short(a.get(k)));
+    const edited = [...a.keys()].filter((k) => b.has(k) && JSON.stringify(b.get(k)) !== JSON.stringify(a.get(k))).map((k) => short(a.get(k)));
+    return [`${before.length} 项${gone.length ? `；去掉：${gone.join('；')}` : ''}`, `${after.length} 项${came.length ? `；新增：${came.join('；')}` : ''}${edited.length ? `；改了：${edited.join('；')}` : ''}`];
+  };
+  const avail = (p) => (!p ? '（无）' : [p.onlyDates ? `只有 ${p.onlyDates.join('、')}` : p.availableWeekdays ? `每${p.availableWeekdays.map((w) => WEEKDAY_CN[w]).join('、')}` : '工作日都可以',
+    p.extraDates?.length ? `另加 ${p.extraDates.join('、')}` : '', p.unavailableDates?.length ? `${p.unavailableDates.join('、')} 不行` : ''].filter(Boolean).join('，'));
+  const out = [`# ${newPlan.charter.name}｜变更对照：修订 ${d.from.revision} → ${d.to.revision}`, '', banner(newPlan), '', `**为什么改**：${d.reason || '未写'}`, ''];
+  out.push('## 结果变了什么', '', row('', `修订 ${d.from.revision}`, `修订 ${d.to.revision}`), row('---', '---', '---'));
+  out.push(row('期限', showDate(d.deadline.before), showDate(d.deadline.after)), row('最早完成日', showDate(d.finish.before), showDate(d.finish.after)), row('能否按期', d.meetsDeadline.before ? '能' : '不能', d.meetsDeadline.after ? '能' : '不能'),
+    row('零余量条目', d.criticalItems.before.join('、') || '无', d.criticalItems.after.join('、') || '无'), '');
+  out.push('## 主动改的（每条都要有理由）', '', row('对象', '改了什么', '改前', '改后', '理由'), row('---', '---', '---', '---', '---'));
+  for (const x of d.itemsAdded) out.push(row(`${x.itemId} ${x.name}`, '新增', '—', x.type === 'milestone' ? '里程碑' : '任务', why(x.itemId)));
+  for (const x of d.itemsRemoved) out.push(row(`${x.itemId} ${x.name}`, '删除', x.type === 'milestone' ? '里程碑' : '任务', '—', why(x.itemId)));
+  for (const x of d.itemsChanged) out.push(row(`${x.itemId} ${name(x.itemId)}`, x.field, ...pair(x.before, x.after), why(x.itemId)));
+  for (const x of d.charterChanges) out.push(row('说明书', x.field, ...pair(x.before, x.after), why('charter')));
+  for (const x of d.peopleChanges) out.push(row(`参与人 ${label(newPlan, x.personId)}`, '可用日', avail(x.before), avail(x.after), why(`people:${x.personId}`)));
+  for (const x of d.optionChanges) out.push(row(`方案 ${x.optionId}`, x.change, '—', '—', why('options')));
+  if (!d.itemsAdded.length && !d.itemsRemoved.length && !d.itemsChanged.length && !d.charterChanges.length && !d.peopleChanges.length && !d.optionChanges.length) out.push(row('—', '无', '—', '—', '—'));
+  out.push('', '## 连带变化的日期（脚本重排得出，不是谁改的）', '', row('条目', '原起止', '新起止', '顺延'), row('---', '---', '---', '---'));
+  for (const x of d.dateShifts) out.push(row(`${x.itemId} ${name(x.itemId)}`, `${showDate(x.before.start)} → ${showDate(x.before.due)}`, `${showDate(x.after.start)} → ${showDate(x.after.due)}`, `${x.shiftDays > 0 ? '+' : ''}${x.shiftDays} 个工作日`));
+  if (!d.dateShifts.length) out.push(row('—', '无', '—', '—'));
+  if (d.errors.length) out.push('', '## 对照没过', '', list(d.errors.map((e) => `${e.code}：${e.msg}`)));
+  return `${out.join('\n')}\n`;
+}
+
+// Map 不能直接进 JSON
+export function plainComputed(c) {
+  return { ...c, dates: Object.fromEntries(c.dates), impact: Object.fromEntries(c.impact), milestoneInfo: Object.fromEntries(c.milestoneInfo) };
+}
+
+// ---------- 命令行 ----------
+function main(argv) {
+  const [cmd, ...rest] = argv;
+  const flags = {};
+  const files = [];
+  for (let i = 0; i < rest.length; i += 1) {
+    if (rest[i] === '--json') flags.json = true;
+    else if (rest[i].startsWith('--')) { flags[rest[i].slice(2)] = rest[i + 1]; i += 1; } else files.push(rest[i]);
+  }
+  const load = (f) => JSON.parse(readFileSync(resolve(f), 'utf8'));
+  const report = (r) => {
+    for (const e of r.errors) console.log(`错误 ${e.code}  ${e.at}  ${e.msg}`);
+    for (const w of r.warnings) console.log(`提醒 ${w.code}  ${w.at}  ${w.msg}`);
+  };
+  const usage = () => { console.error('用法：node plan.mjs check|render|export|diff …（见文件头）'); return 2; };
+  if (cmd === 'check' && files.length === 1) {
+    const r = check(load(files[0]));
+    if (flags.json) { console.log(JSON.stringify({ ok: r.ok, errors: r.errors, warnings: r.warnings, triage: r.triage || false, computed: r.computed ? plainComputed(r.computed) : null }, null, 2)); return r.ok ? 0 : 1; }
+    report(r);
+    if (r.triage) console.log(r.ok ? `分流结论：${r.classification === 'todo' ? '临时待办' : '现有项目子任务'}，不产出项目计划。` : '分流结论不完整。');
+    else if (r.computed) console.log(`${r.ok ? '通过' : '不通过'}：可开工日 ${r.computed.startOn}，最早完成日 ${r.computed.finish}，期限 ${r.computed.deadline}，${r.computed.meetsDeadline ? '排得进' : `排不进（晚 ${r.computed.lateDays} 个工作日）`}；零余量 ${r.computed.criticalItems.length} 条；方案 ${r.computed.options.length} 个。`);
+    else console.log('不通过：先改上面的错误，再排期。');
+    console.log(`错误 ${r.errors.length}，提醒 ${r.warnings.length}`);
+    return r.ok ? 0 : 1;
+  }
+  if (cmd === 'render' && files.length === 1 && flags['out-dir']) {
+    const plan = load(files[0]);
+    if (flags['baseline-state']) plan.plan.baselineState = flags['baseline-state']; // 和 export 用同一个状态，人读稿与机读件不打架
+    const r = check(plan);
+    report(r);
+    if (!r.ok) { console.log('有错误，不出稿。'); return 1; }
+    const dir = resolve(flags['out-dir']);
+    mkdirSync(dir, { recursive: true });
+    if (r.triage) { writeFileSync(join(dir, '分流结论.md'), renderTriage(plan)); console.log(`已写 ${join(dir, '分流结论.md')}`); return 0; }
+    writeFileSync(join(dir, '项目说明书.md'), renderCharter(plan, r));
+    writeFileSync(join(dir, '路线图与任务清单.md'), renderRoadmap(plan, r));
+    console.log(`已写 ${join(dir, '项目说明书.md')}、${join(dir, '路线图与任务清单.md')}`);
+    return 0;
+  }
+  if (cmd === 'export' && files.length === 1 && flags.out && flags['run-id']) {
+    const plan = load(files[0]);
+    const r = check(plan);
+    report(r);
+    if (r.triage) { console.log('这份输入被判为临时待办或现有项目子任务，不导出 project_plan。'); return 2; }
+    if (!r.ok) { console.log('有错误，不导出。'); return 1; }
+    for (const f of ['objectId', 'projectId']) if (!ID_RE.test(String(plan.plan[f] || ''))) { console.log(`错误 ID_FORMAT  plan.${f}  导出要有稳定编号`); return 1; }
+    let previousPlan;
+    if (flags.previous) {
+      previousPlan = load(flags.previous);
+      const d = diffPlans(previousPlan, plan);
+      if (d.errors.length) { for (const e of d.errors) console.log(`错误 ${e.code}  ${e.msg}`); console.log('和上一修订的对照没过，不导出。'); return 1; }
+    }
+    let o;
+    try { o = toHandoff(plan, r, { runId: flags['run-id'], baselineState: flags['baseline-state'], previousPlan }); } catch (e) { console.log(`错误 STATE_FORGED  ${e.message}`); return 1; }
+    writeFileSync(resolve(flags.out), `${JSON.stringify(o, null, 2)}\n`);
+    console.log(`已写 ${resolve(flags.out)}（${o.kind}:${o.objectId}@${o.revision}，baselineState=${o.payload.baselineState}，decision=none）`);
+    return 0;
+  }
+  if (cmd === 'diff' && files.length === 2) {
+    const [a, b] = files.map(load);
+    if (flags['baseline-state']) b.plan.baselineState = flags['baseline-state'];
+    const d = diffPlans(a, b);
+    if (flags.json) console.log(JSON.stringify(d, null, 2));
+    if (!d.from) { for (const e of d.errors) console.log(`错误 ${e.code}  ${e.msg}`); return 1; }
+    if (flags.out) { writeFileSync(resolve(flags.out), renderDiff(a, b, d)); console.log(`已写 ${resolve(flags.out)}`); }
+    if (!flags.json) {
+      console.log(`修订 ${d.from.revision} → ${d.to.revision}：新增 ${d.itemsAdded.length}，删除 ${d.itemsRemoved.length}，改字段 ${d.itemsChanged.length}，改说明书 ${d.charterChanges.length}，改参与人 ${d.peopleChanges.length}，改方案 ${d.optionChanges.length}，连带改期 ${d.dateShifts.length}；完成日 ${d.finish.before} → ${d.finish.after}。`);
+      for (const e of d.errors) console.log(`错误 ${e.code}  ${e.msg}`);
+    }
+    return d.errors.length ? 1 : 0;
+  }
+  return usage();
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = main(process.argv.slice(2));
