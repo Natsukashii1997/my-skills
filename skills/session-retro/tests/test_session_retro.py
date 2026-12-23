@@ -1430,6 +1430,136 @@ class OriginTests(FixtureCase):
         self.assertIn("认不出的来源", sr.parse_split("（等于按钮 3、等于侧栏 3）", item)[1])
 
 
+class DecideTests(unittest.TestCase):
+    """用户定完之后，把每条结论写回提案.md（my-skills#250）。读它的是每周的「待决提案」卡（digital-twin proposal_digest.py）。"""
+
+    HEADS = {
+        "A1": "### A1 改代码前先确认统计口径 · 新增 · 多次 / 跨会话\n",
+        "A2": "### A2 发通知只留一个入口 · 新增 · 单次，待验证\n",
+        "B1": "### B1 模拟器偶发启动超时 · 新增 · 单次，待验证\n",
+        "C1": "### C1 所有 PR 由本人审 · 新增\n",
+        "D1": "### D1 同一段话不用再搬 · 多次\n",
+    }
+    PROPOSAL = (
+        "# 会话复盘提案：2026-10-30 至 2026-11-05\n\n- 结论：A 2 条、B 1 条、C 1 条、D 1 条；最值得批的是 A1\n\n"
+        "## A 规则提案\n\n" + HEADS["A1"] + "- 记录落点：x\n- 依据：……\n\n" + HEADS["A2"] + "- 记录落点：y\n\n"
+        "## B 坑提案\n\n" + HEADS["B1"] + "- 记录落点：z\n\n## C 决定\n\n" + HEADS["C1"] + "- 落点：Vault\n\n"
+        "## D 自动化\n\n" + HEADS["D1"] + "- 重复信号：L1 3 条消息、3 个会话\n- 常浩在替 AI 做什么：搬运\n"
+        "- 建议做法：〔做成 skill〕\n- 落点：my-skills\n- 怎么量：下期 L 组\n\n"
+        "## 已覆盖（不出提案）\n\n### E1 表头用中文 · 已有\n- 规则里已经写了\n")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="session-retro-decide-"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.path = self.tmp / "提案.md"
+        self.path.write_text(self.PROPOSAL, encoding="utf-8")
+        (self.tmp / "signals.json").write_text('{"signals": {"repeats": {"short_messages": []}}}', encoding="utf-8")
+
+    def decide(self, *args):
+        return run_cli(["decide", str(self.path)] + list(args))
+
+    @staticmethod
+    def still_open(text):
+        """照「待决提案」卡的认法（proposal_digest.py 的 RETRO_HEAD 和 collect_retro）列出还没定的编号。"""
+        found, decided, cur, listed = [], set(), None, True
+        for line in text.splitlines():
+            head = re.match(r"^### ([A-Z]\d+) (.+?)(?: · (.+))?\s*$", line)
+            if line.startswith("## "):
+                listed, cur = not any(word in line for word in ("已覆盖", "筛掉")), None
+            elif head and listed:
+                cur = head.group(1)
+                found.append(cur)
+            elif line.startswith("#"):
+                cur = None
+            elif cur and line.startswith(("- 结论：采纳", "- 结论：否决")):
+                decided.add(cur)
+        return [x for x in found if x not in decided]
+
+    def test_writes_each_verdict_right_under_its_heading(self):
+        os.chmod(str(self.path), 0o644)
+        said = "A1、D1 批准，B1 不要，C1 先放着"
+        code, out, err = self.decide("--adopt", "A1,D1", "--reject", "B1", "--defer", "C1", "--said", said, "--day", "2026-11-06")
+        self.assertEqual(code, 0, err)
+        want = self.PROPOSAL
+        for id_, word in (("A1", "采纳"), ("D1", "采纳"), ("B1", "否决"), ("C1", "延期")):
+            want = want.replace(self.HEADS[id_], self.HEADS[id_] + "- 结论：%s（2026-11-06，常浩在会话里回「%s」）\n" % (word, said))
+        text = self.path.read_text(encoding="utf-8")
+        self.assertEqual(text, want)  # 只多这四行，文件头的「- 结论：」总览和别的内容一个字不动
+        self.assertIn("已写回 4 条：采纳 A1、D1；否决 B1；延期 C1", out)
+        self.assertIn("还没有结论的 1 条：A2", out)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        # 卡片那边：采纳、否决的不再列，没提到的和延期的照列
+        self.assertEqual(self.still_open(self.PROPOSAL), ["A1", "A2", "B1", "C1", "D1"])
+        self.assertEqual(self.still_open(text), ["A2", "C1"])
+        self.assertEqual(run_cli(["check", str(self.path)])[0], 0)  # 写回之后 check 照样通过
+
+    def test_day_defaults_to_today(self):
+        before = datetime.now().date().isoformat()
+        self.assertEqual(self.decide("--adopt", "A1", "--said", "A1 批准")[0], 0)
+        after = datetime.now().date().isoformat()
+        text = self.path.read_text(encoding="utf-8")
+        self.assertTrue(any("- 结论：采纳（%s，" % day in text for day in (before, after)), text)
+
+    def test_later_decision_replaces_the_earlier_one(self):
+        self.decide("--defer", "A1", "--reject", "A2", "--said", "A1 再想想，A2 不要", "--day", "2026-11-06")
+        code, out, _ = self.decide("--adopt", "a1", "--said", "A1 还是批了", "--day", "2026-11-08")
+        self.assertEqual(code, 0)
+        text = self.path.read_text(encoding="utf-8")
+        self.assertEqual(text.count("- 结论：采纳"), 1)
+        self.assertNotIn("延期", text)
+        self.assertIn(self.HEADS["A1"] + "- 结论：采纳（2026-11-08，常浩在会话里回「A1 还是批了」）\n- 记录落点：x\n", text)
+        self.assertIn("A1 原来是：延期（2026-11-06，", out)
+        self.assertIn("还没有结论的 3 条：B1、C1、D1", out)  # A2 上次已经定了，不算没提到
+
+    def test_refuses_without_writing_anything(self):
+        twice = self.PROPOSAL.replace(self.HEADS["A2"], self.HEADS["A2"].replace("A2", "A1"))
+        glued = self.PROPOSAL.replace("### B1 ", "### B1（G-??）")
+        ok = ["--said", "批准"]
+        cases = {
+            "没有这个编号": (self.PROPOSAL, ["--adopt", "A1,A9"] + ok, "A9"),
+            "已覆盖那节里的不是提案": (self.PROPOSAL, ["--adopt", "E1"] + ok, "E1"),
+            "编号出现两次": (twice, ["--adopt", "A1"] + ok, "A1"),
+            "编号贴着括号，认不出": (glued, ["--adopt", "A1,B1"] + ok, "B1"),
+            "一条写了两种结论": (self.PROPOSAL, ["--adopt", "A1", "--reject", "A1,A2"] + ok, "A1"),
+            "没给编号": (self.PROPOSAL, ok, "编号"),
+            "原话是空的": (self.PROPOSAL, ["--adopt", "A1", "--said", " \n "], "原话"),
+            "日期写错": (self.PROPOSAL, ["--adopt", "A1", "--day", "11-06"] + ok, "11-06"),
+        }
+        for name, (body, args, needle) in cases.items():
+            self.path.write_text(body, encoding="utf-8")
+            code, out, err = self.decide(*args)
+            self.assertEqual((code, out), (2, ""), name)
+            self.assertIn(needle, err, name)
+            self.assertIn("一条都没写", err, name)
+            self.assertEqual(self.path.read_text(encoding="utf-8"), body, name)
+        self.path.unlink()
+        self.assertEqual(self.decide("--adopt", "A1", *ok)[0], 2)
+        self.assertEqual(sorted(x.name for x in self.tmp.iterdir()), ["signals.json"])  # 不新建文件，也不留临时文件
+        with self.assertRaises(SystemExit) as stop:
+            self.decide("--adopt", "A1")  # 没写 --said
+        self.assertEqual(stop.exception.code, 2)
+
+    def test_quote_stays_on_one_line_and_is_redacted(self):
+        token = FAKE["{{GH_TOKEN}}"]
+        self.assertEqual(self.decide("--adopt", "A1", "--said", "A1 改成「先问再改」\n再批，令牌 " + token, "--day", "2026-11-06")[0], 0)
+        text = self.path.read_text(encoding="utf-8")
+        self.assertNotIn(token, text)
+        self.assertIn("- 结论：采纳（2026-11-06，常浩在会话里回「A1 改成『先问再改』 再批，令牌 [已脱敏", text)
+        self.assertEqual(len(text.splitlines()), len(self.PROPOSAL.splitlines()) + 1)
+
+    def test_check_flags_headings_the_card_cannot_read(self):
+        body = ("## A 规则提案\n\n### A1 正常 · 新增\n\n### 并进已有项：不是提案\n\n### 1. 也不是\n\n"
+                "### B1（G-??）编号后面没空格 · 新增\n\n## C1 级别不对 · 新增\n\n#### D1 级别不对 · 多次\n- 重复信号：L1\n"
+                "- 常浩在替 AI 做什么：x\n- 建议做法：x\n- 落点：x\n- 怎么量：x\n\n###A2 没空格\n\n## 筛掉的信号\n\n### E1（x）不算\n")
+        self.path.write_text(body, encoding="utf-8")
+        code, out, _ = run_cli(["check", str(self.path)])
+        self.assertEqual(code, 1, out)
+        flagged = re.findall(r"第 (\d+) 行 ([A-Z]\d+)：标题", out)
+        self.assertEqual(flagged, [("9", "B1"), ("11", "C1"), ("13", "D1"), ("20", "A2")], out)
+        self.assertIn("应写成：### B1 标题", out)
+        self.assertEqual(self.still_open(body), ["A1"])  # 报出来的正是卡片认不出的那几条
+
+
 class RejectionGuardTests(unittest.TestCase):
     def test_plain_output_mentioning_rejection_is_not_a_rejection(self):
         tmp = Path(tempfile.mkdtemp(prefix="session-retro-guard-"))
