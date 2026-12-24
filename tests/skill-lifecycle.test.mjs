@@ -11,7 +11,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 新建的 Skill 过闸 2 时也要三样齐全。
 for (const name of [
   'skill-governance-audit', 'vault-backup', 'business-notice', 'three-versions', 'lark-doc-refine',
-  't-thinking', 'cross-border',
+  't-thinking', 'cross-border', 'thinking-review',
 ]) {
   test(`${name} 的版本、修订记录和评估材料符合生命周期约定`, () => {
     const entry = loadSkills(REPO).find((skill) => skill.name === name);
