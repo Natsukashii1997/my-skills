@@ -8,7 +8,7 @@
 - `skills/` 下就是正在用的版本，改了马上生效；改动大的先在 `~/Sandbox/` 里试，再改这里。
 - 每次增改单独提交，提交说明写改了哪个 skill、为什么。
 - Codex 安装、更新或启用 skill 前按 `~/.codex/contracts/skill-admission.md` 审查。
-- 仓库是公开的：账号、token、凭据、公司内容、人名、本人原话和个人使用数据都不写进来。真实材料和用它做的测试只留本机，放 `~/Library/Application Support/my-skills/`。
+- 仓库是公开的：账号、token、凭据、公司内容、同事和客户的姓名、没经本人同意公开的原话和个人使用数据，都不写进来。真实材料和用它做的测试只留本机，放 `~/Library/Application Support/my-skills/`。
 
 ## Skill 生命周期：七站两闸
 
