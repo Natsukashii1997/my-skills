@@ -49,6 +49,10 @@ maintain-verification-skill	~/.claude/skills
 maintain-verification-skill	~/.agents/skills
 correct	~/.claude/skills
 correct	~/.agents/skills
+t-thinking	~/.claude/skills
+t-thinking	~/.agents/skills
+cross-border	~/.claude/skills
+cross-border	~/.agents/skills
 report-page	~/.claude/skills
 report-page	~/.agents/skills
 blast-radius	~/.claude/skills
