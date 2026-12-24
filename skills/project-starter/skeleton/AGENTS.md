@@ -34,7 +34,7 @@ node scripts/ui-baseline.mjs compare   # 网页项目：和基线逐页对比，
 
 ## Agent skills
 
-开发流程用 Matt Pocock skills（`~/.agents/skills/`）：大活走 `to-spec` → `to-tickets` → `implement` / `tdd` → `code-review` → PR；小改（一张 issue、一天内做完）跳过 `to-spec`。Claude 用 `/技能名`，Codex 用 `$技能名`；这几个技能只在点名时加载，不会自动触发。
+开发流程用 Matt Pocock skills，走哪几站、每个技能怎么调用，以 `matt-flow` 的判档和路线为准。本节只写它要读的看板、标签和文档位置。
 
 ### Issue tracker
 

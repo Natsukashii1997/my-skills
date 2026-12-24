@@ -2,7 +2,7 @@
 name: matt-flow
 description: "软件开发、改代码、修 bug 或开发中续问下一步时，用 Matt 判档和导航，沿现有授权继续。常浩点名技能优先。排除纯问答、只跑命令、写作、与开发无关的查资料、飞书操作、本机自动化排障和业务 AI 诊断。"
 metadata:
-  version: "3.0.3"
+  version: "3.1.0"
   governance:
     network: optional
     external-writes: optional

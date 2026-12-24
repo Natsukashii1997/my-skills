@@ -2,6 +2,11 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本规则见 `templates/CHANGELOG.md`；每次升版本后重跑 evals。
 
+## 1.1.0 - 2026-12-24
+
+- 读源码：功能少、源码集中的由本会话直接读，功能多且互相独立的才派只读子 agent 并行（#262）。每个功能都要读到、都要真跑，这两条不变。
+- 去掉开合并请求前「把改过的每个文件重读一遍」，它没有写明要查什么。
+
 ## 1.0.0 - 2026-12-01
 
 首个准入版本：闸 2 的审计、盲测、审查三件都过并合并激活后才算通过准入；盲测结果见 evals.md，审计结果和审查结论见 my-skills#182（my-skills#176）。改编自 poteto（Lauren Tan）pstack 的同名技能（cursor/plugins，MIT，许可证原文见 LICENSE）；常浩 2026-12-01 选定收编。
