@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。
 
+## 1.1.2 - 2026-12-24
+
+- 补说明：`references/session-formats.md` 写明 Codex 旧记录会压成 `.jsonl.zst`、脚本怎么读、什么时候算缺口（#169）。脚本 0.4.0 起就能读，只是说明没跟上。命令和产出不变，没有重跑盲测。
+
 ## 1.1.1 - 2026-12-24
 
 - 改措辞：「时间窗口」一格只留操作者要知道的；接续窗口的判断细节在 `scripts/session_retro.py` 的 `since_last_start` 和相关注释里（#262）。去掉旧入口退役的历史说明。命令和产出不变，没有重跑盲测。

@@ -55,6 +55,8 @@
 
 **位置**：`~/.codex/sessions/YYYY/MM/DD/rollout-<本地时间>-<会话ID>.jsonl`，归档的在 `~/.codex/archived_sessions/`。【本仓库】【agentsesh】
 
+Codex 会把大约一周以前的记录压成同名的 `.jsonl.zst`，两个目录里都有。脚本先用 Python 3.14 的 `compression.zstd` 解压，没有就用 `zstd` 命令；两样都没有，这个文件不读，计入缺口 `codex_zst_unread`；文件损坏的计入 `files_unreadable`。行号按解压以后的内容算。【本仓库】
+
 每行是 `{timestamp, type, payload}`：
 
 | `type` | `payload` 里用到的 | 来源 |
