@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本规则见 `templates/CHANGELOG.md`；每次升版本后重跑 evals。
 
+## 3.2.1 - 2026-12-24
+
+- 改动：`thinking-review` 改成点名才用（#276），第 7 节第 2 条、`references/tiers.md` 两处和 `references/entries.md` 一处「检查节点」跟着改：自己拿不准方向，说清楚请他定，不自己开评审。没有 evals 考这一条，没有重跑盲测。
+
 ## 3.2.0 - 2026-12-24
 
 常浩 2026-12-24 定（#264），和全局规则「要求实施，就做到实际生效」对齐。
