@@ -40,6 +40,7 @@
 | [blast-radius](skills/blast-radius/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「改动波及」：合并前找出一个改动在 diff 之外会弄坏什么，找到它安全所依赖的那条事实并跑真代码证明，写明证据停在哪一级；只读评估，证明只在隔离环境里跑；只手动调用。改编自 poteto pstack（MIT） |
 | [t-thinking](skills/t-thinking/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「T 型思维」：查为什么、找根因，或在几条路里选一条时用；先横向看全，再挖最关键的一处，给出判断、算账、资源怎么分、谁几号做什么、什么会推翻它；做法以第四场培训《掌握 T 型思维》定稿为准 |
 | [cross-border](skills/cross-border/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「越界提案」：业务打法、活动、产品点子或计划越想越像时用；点破共用的默认前提，去别的行业找真做过、有数据的办法，交 3–5 个办法不同、当天能试的方案；页面和视觉换花样归 three-versions |
+| [trainee-coach](skills/trainee-coach/SKILL.md) | 还没挂，要挂到带教机器人上，等本人点头 | 「带教答疑」：带教机器人回答管培生提问的规则；查规定、流程、口径，给答案和出处，查不到就明说；问为什么、怎么办，先给判断，再讲理由和今天能做的一件事；不反问、不留练习、不说套话 |
 | [report-page](skills/report-page/SKILL.md) | Claude Code、Codex、Hermes、Antigravity、Cursor、OpenCode | 面向复杂议题的深度研究与交互式报告构建。给出问题和相关材料，拆解问题、核验证据、推演并论证建议，按需交付可追溯的离线双主题报告。也支持单独访谈设计、取数分析、定稿制页和旧版构建。 |
 
 链接关系以 [links.tsv](links.tsv) 为准。
