@@ -25,3 +25,5 @@
 | 2026-12-15 | 选定 ui-styles 4.1.1 按正常流程立即上线。保留七种风格和独立报告分工。 | #237、#239，`297847d` | 本机 outputs/ui-styles-4.1.1-上线前核验/证据/ | Codex 应用内问答框第 3 项 | 锁定选择。已安装，运行验收另记。 |
 | 2026-12-15 | 正式退役 codex-usage-retrospective，保留所有历史资料。get-notes-retrieval 精简为明确点名调用，保留原权限合同和只读边界。 | #238、#240，`3578383` | 无截图 | Codex 应用内问答框第 1、2 项 | 锁定选择。仅取代 #225 中这两项的保留和选用方式。已安装，运行验收另记。 |
 | 2026-12-22 | 本人验收通过 #223：仓库内 5 处无头 Chrome 启动点（ui-styles audit.mjs、shot.mjs，excel-aura aura.py，report-page browser.mjs，lark-doc-refine check_svg.py）固定带 `--use-mock-keychain --password-store=basic`，不访问 macOS 系统钥匙串，消除临时 HOME 下「找不到钥匙串」系统弹窗。今后新增的无头 Chrome 启动点同样带这两个参数。 | `18fc229` | 无截图 | #222、#223，本会话常浩回「验收」 | 版本：ui-styles 4.1.2、excel-aura 1.0.2、report-page 5.0.1、lark-doc-refine 2.0.1 |
+| 2026-12-24 | matt-flow 对外写入范围：常浩要求实施后，推本任务分支、建 issue、开 PR 直接做，不再每次确认。评论、指派、改标签、关闭和硬清单照旧先问。 | 本行所在提交 | 无截图 | Claude 会话 `67e5c07b`，对单独列出的第 1 条回「按推荐」；#264 | 代价：GitHub 上会先出现东西，他事后才看到。撤回：退回 matt-flow 3.1.0 |
+| 2026-12-24 | skill-evolution 第 6 节「按 E 版核对」改成「按现行全局规则核对」，核对内容不变。 | 本行所在提交 | 无截图 | 同上，第 2 条；#264 | 3.1.0 的其余验收内容不变，版本 3.1.1 |
