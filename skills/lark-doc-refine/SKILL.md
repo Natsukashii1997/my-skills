@@ -2,7 +2,7 @@
 name: lark-doc-refine
 description: "新建或改写飞书 Docx／Wiki 长文（课件、手册、方案、知识库），按常浩定的写作与版式标准一次达标；也精修已有文档的语言、结构或排版并交副本。排除纯审查和表内数据；群通知与汇报消息走 business-notice，HTML 报告走 report-page。"
 metadata:
-  version: "2.0.1"
+  version: "2.1.0"
   governance:
     network: required
     external-writes: required
@@ -14,7 +14,7 @@ metadata:
       - lark-doc
       - lark-drive
       - lark-whiteboard (画板分支)
-      - Google Chrome (画板本地渲染自查，可选)
+      - chrome-headless-shell (画板本地渲染自查，可选)
 ---
 
 # 飞书文档写作与精修

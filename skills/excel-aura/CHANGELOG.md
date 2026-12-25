@@ -2,6 +2,10 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条一致。升版本的规则见仓库 `templates/CHANGELOG.md`：改措辞升修订号，加步骤或判断点升次版本，改触发范围、输入或产出格式升主版本。改了 `scripts/aura.py` 的，除了重跑 [evals.md](evals.md)，还要用 `scripts/demo.py` 的 layout 跑一遍 `feishu`，和改前的产出对比。
 
+## 1.1.0 - 2026-12-25
+
+- `scripts/aura.py` 出预览图不再启动正式版 Chrome，改用 Playwright 的 `chrome-headless-shell`，`CHROME_BIN` 可指定别的浏览器。此前后台截图会被 macOS 登记成用户在用的 Chrome，它退出时用户点 Chrome 会弹「已不能再打开」（#284）。本机没有时先运行 `npx playwright install chromium-headless-shell`，否则和以前一样只生成 HTML。表格产出不变。
+
 ## 1.0.2 - 2026-12-22
 
 - `scripts/aura.py` 截图时启动无头 Chrome 加 `--use-mock-keychain --password-store=basic`，不再访问 macOS 钥匙串，避免在临时 HOME 下弹出「找不到钥匙串」系统对话框（#222）。表格产出不变。
