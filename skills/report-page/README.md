@@ -16,7 +16,7 @@
 
 ## 本地工具
 
-在包根目录运行。组装用已有 Node.js 18+，自动检查和截图还需本机 Chrome 或 Chromium。自动查常见路径和 PATH，特殊位置用 CHROME_BIN 指向可执行文件。仅处理可信、自写的本地报告。无工具时研究可独立完成，HTML 未验部分须注明。
+在包根目录运行。组装用已有 Node.js 18+，自动检查和截图还需 chrome-headless-shell（npx playwright install chromium-headless-shell）或 Chromium，macOS 上不自动用正式版 Chrome。自动查 Playwright 缓存、常见路径和 PATH，特殊位置用 CHROME_BIN 指向可执行文件。仅处理可信、自写的本地报告。无工具时研究可独立完成，HTML 未验部分须注明。
 
 ```sh
 node scripts/compose.mjs --show scatter

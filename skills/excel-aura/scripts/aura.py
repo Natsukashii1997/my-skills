@@ -20,6 +20,7 @@ import argparse
 import colorsys
 import html
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -790,13 +791,37 @@ th{{background:#F5F6F7;color:#8F959E;font:400 11px Arial;border:1px solid #E4E5E
     return page, width + 40, height
 
 
-CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium", "chromium-browser"]
+def headless_shells():
+    """Playwright 装在本机的 chrome-headless-shell，版本号大的在前。
+    脚本有时在临时 HOME 下跑（#222），所以家目录再从系统账户取一次。"""
+    custom = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if custom and custom != "0":
+        roots = [custom]
+    else:
+        homes = [os.path.expanduser("~")]
+        try:
+            import pwd
+            homes.append(pwd.getpwuid(os.getuid()).pw_dir)
+        except (ImportError, KeyError):
+            pass
+        cache = "Library/Caches/ms-playwright" if sys.platform == "darwin" else ".cache/ms-playwright"
+        roots = [os.path.join(h, cache) for h in homes]
+    found = {str(p) for r in roots for p in pathlib.Path(r).glob("chromium_headless_shell-[0-9]*/*/chrome-headless-shell")
+             if os.access(p, os.X_OK)}
+    return sorted(found, key=lambda p: int(re.search(r"chromium_headless_shell-(\d+)", p).group(1)), reverse=True)
+
+
+# CHROME_BIN 优先。不自动用正式版 Chrome：后台实例会被 macOS 登记成用户在用的 Chrome，
+# 它退出时用户点 Chrome 会弹「已不能再打开」（#284）。
+CHROME = ([os.environ["CHROME_BIN"]] if os.environ.get("CHROME_BIN")
+          else [*headless_shells(), "google-chrome", "chromium", "chromium-browser"])
 
 
 def screenshot(page, png, w, h):
     exe = next((p for p in CHROME if shutil.which(p) or pathlib.Path(p).exists()), None)
     if not exe:
-        print("没找到 Chrome，只生成了 HTML", file=sys.stderr)
+        print("没找到无头浏览器，只生成了 HTML。先运行 npx playwright install chromium-headless-shell，"
+              "或用 CHROME_BIN 指定浏览器", file=sys.stderr)
         return
     # --use-mock-keychain / --password-store=basic: avoid the macOS "keychain not found" dialog (issue #222).
     subprocess.run([exe, "--headless=new", "--disable-gpu", "--hide-scrollbars",

@@ -9,7 +9,7 @@
 ```text
 请帮我安装附件里的 skill「excel-aura」（表格配色与版式标准）。
 1. 先把压缩包解压到一个临时目录，完整读一遍 SKILL.md 和 scripts/aura.py，告诉我它会做什么、会不会联网、会不会改我的文件。
-2. 检查本机有没有 python3；做本地 xlsx 还要 openpyxl（没有就 pip install openpyxl），出预览图要有 Google Chrome。
+2. 检查本机有没有 python3；做本地 xlsx 还要 openpyxl（没有就 pip install openpyxl），出预览图要有 chrome-headless-shell（没有就 npx playwright install chromium-headless-shell，或用 CHROME_BIN 指定已装的浏览器）。
 3. 我确认后再安装：
    - 如果你是 Claude Code：放到 ~/.claude/skills/excel-aura/
    - 如果你是 Codex：放到 ~/.agents/skills/excel-aura/

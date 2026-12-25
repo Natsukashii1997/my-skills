@@ -10,6 +10,10 @@
 
 每次升版本后重跑 evals；行为有变的，先补一条能测到新行为的 eval。
 
+## 2.1.0 - 2026-12-25
+
+- `scripts/check_svg.py` 渲染 SVG不再启动正式版 Chrome，改用 Playwright 的 `chrome-headless-shell`，`CHROME_BIN` 可指定别的浏览器。此前后台截图会被 macOS 登记成用户在用的 Chrome，它退出时用户点 Chrome 会弹「已不能再打开」（#284）。本机没有时先运行 `npx playwright install chromium-headless-shell`，否则和以前一样退出码 3。检查规则不变。
+
 ## 2.0.1 - 2026-12-22
 
 - `scripts/check_svg.py` 渲染 SVG 时启动无头 Chrome 加 `--use-mock-keychain --password-store=basic`，不再访问 macOS 钥匙串，避免在临时 HOME 下弹出「找不到钥匙串」系统对话框（#222）。渲染结果不变。

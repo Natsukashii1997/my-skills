@@ -2,7 +2,7 @@
 name: excel-aura
 description: "新建、美化或审查给人看的 Excel／飞书电子表格时，仅管版式配色和写入前预览。数据和公式走表格技能，不接手表内业务操作。"
 metadata:
-  version: "1.0.2"
+  version: "1.1.0"
   governance:
     network: none
     external-writes: required

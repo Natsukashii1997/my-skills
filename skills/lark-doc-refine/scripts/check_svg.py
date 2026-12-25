@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""画板 SVG 写入飞书前的自检，可选用本机 Chrome 无头渲染成 PNG 供目视检查。
+"""画板 SVG 写入飞书前的自检，可选用无头浏览器渲染成 PNG 供目视检查。
 
     python3 check_svg.py svg/*.svg
     python3 check_svg.py svg/*.svg --render png/     # 每张渲染一张 PNG，打开看
@@ -8,11 +8,12 @@
 越界会把内容压小）；粗体英文与中文不混在同一个 <text> 的 tspan 里；不用飞书会降级的
 mask、clipPath、pattern 和非阴影 filter。文字宽度按「中文 1 个字号、ASCII 0.58」估算。
 退出码：0 通过（要了 --render 时也渲染成功）；1 有错误；2 输入读不了；
-3 检查无错误但渲染没完成（找不到 Chrome 或渲染失败），目视自查还没做，不能算完整通过。
+3 检查无错误但渲染没完成（找不到浏览器或渲染失败），目视自查还没做，不能算完整通过。
 <path> 与 transform 不估算边界，出现时提醒，越界要靠渲染图和写入后的 board_bbox.py 核对。
 """
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -21,10 +22,32 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 NS = "{http://www.w3.org/2000/svg}"
-CHROME_CANDIDATES = [
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-]
+
+
+def headless_shells():
+    """Playwright 装在本机的 chrome-headless-shell，版本号大的在前。
+    脚本有时在临时 HOME 下跑（#222），所以家目录再从系统账户取一次。"""
+    custom = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if custom and custom != "0":
+        roots = [custom]
+    else:
+        homes = [os.path.expanduser("~")]
+        try:
+            import pwd
+            homes.append(pwd.getpwuid(os.getuid()).pw_dir)
+        except (ImportError, KeyError):
+            pass
+        cache = "Library/Caches/ms-playwright" if sys.platform == "darwin" else ".cache/ms-playwright"
+        roots = [os.path.join(h, cache) for h in homes]
+    found = {str(p) for r in roots for p in Path(r).glob("chromium_headless_shell-[0-9]*/*/chrome-headless-shell")
+             if os.access(p, os.X_OK)}
+    return sorted(found, key=lambda p: int(re.search(r"chromium_headless_shell-(\d+)", p).group(1)), reverse=True)
+
+
+# CHROME_BIN 优先。不自动用正式版 Chrome：后台实例会被 macOS 登记成用户在用的 Chrome，
+# 它退出时用户点 Chrome 会弹「已不能再打开」（#284）。
+CHROME_CANDIDATES = ([os.environ["CHROME_BIN"]] if os.environ.get("CHROME_BIN")
+                     else [*headless_shells(), "/Applications/Chromium.app/Contents/MacOS/Chromium"])
 CJK = re.compile(r"[　-鿿＀-￯]")
 LATIN = re.compile(r"[A-Za-z]")
 
@@ -116,7 +139,8 @@ def render(svg, png_dir, size):
     """渲染前给 3 秒虚拟时间，等字体就绪再截图。返回 (是否成功, 说明)。"""
     chrome = next((c for c in CHROME_CANDIDATES if Path(c).exists()), None) or shutil.which("google-chrome")
     if not chrome:
-        return False, "找不到本机 Chrome，渲染没做"
+        return False, ("找不到无头浏览器，渲染没做。先运行 npx playwright install chromium-headless-shell，"
+                       "或用 CHROME_BIN 指定浏览器")
     png_dir.mkdir(parents=True, exist_ok=True)
     out = png_dir / (Path(svg).stem + ".png")
     W, H = size
@@ -138,7 +162,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("svgs", nargs="+")
     ap.add_argument("--width", type=int, default=1200, help="标准宽度，0 表示不查")
-    ap.add_argument("--render", metavar="PNG_DIR", help="用本机 Chrome 无头渲染 PNG 到该目录")
+    ap.add_argument("--render", metavar="PNG_DIR", help="用无头浏览器渲染 PNG 到该目录")
     a = ap.parse_args(argv)
     bad = unreadable = render_missing = 0
     for p in a.svgs:

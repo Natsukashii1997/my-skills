@@ -212,7 +212,7 @@ python3 "$SKILL_DIR"/scripts/diff_handedits.py ./ev-after-write ./ev-now
 ```bash
 SKILL_DIR=/本技能目录的绝对路径
 # 1. 画：参照 scripts/example_build.py 的 board()，用 svg_kit 生成 svg/NAME.svg，svg_kit.WARN 必须为空
-# 2. 本地自检并用本机 Chrome 无头渲染 PNG，打开看
+# 2. 本地自检并用无头浏览器渲染 PNG，打开看
 python3 "$SKILL_DIR"/scripts/check_svg.py svg/*.svg --render png/
 ```
 

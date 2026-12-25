@@ -9,8 +9,8 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { findBrowser } from './headless-shell.mjs';
 
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); if (i < 0) return dflt; const v = args[i + 1]; args.splice(i, 2); return v; };
 const flag = (name) => { const i = args.indexOf(name); if (i < 0) return false; args.splice(i, 1); return true; };
@@ -19,6 +19,8 @@ const hash = opt('--hash', '');
 const motion = flag('--motion');
 const [input, outDir = '.'] = args;
 if (!input) { console.error('用法：node shot.mjs <页面.html> [输出目录] [--widths 1440,400] [--hash ch] [--motion]'); process.exit(2); }
+let browser;
+try { browser = findBrowser(); } catch (error) { console.error(error.message); process.exit(3); }
 
 const work = mkdtempSync(join(tmpdir(), 'shot-'));
 const src = readFileSync(input, 'utf8');
@@ -31,7 +33,7 @@ mkdirSync(outDir, { recursive: true });
 // 端口交给 Chrome 自己挑（=0），再从配置目录的 DevToolsActivePort 读出来：几个截图同时跑也不会撞端口
 const profile = join(work, 'profile');
 // --use-mock-keychain / --password-store=basic: avoid the macOS "keychain not found" dialog (issue #222).
-const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
+const chrome = spawn(browser, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
   '--use-mock-keychain', '--password-store=basic',
   `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

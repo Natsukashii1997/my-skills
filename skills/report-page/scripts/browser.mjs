@@ -1,6 +1,7 @@
 // Both CLIs use a fresh headless Chrome process. CDP travels over child pipes, not a TCP port.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { env } from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -39,16 +40,31 @@ export function asDocument(src) {
     '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body>' + src + '</body></html>';
 }
 
+// Playwright's chrome-headless-shell, newest revision first. The account's own home is checked too,
+// because these CLIs may run under a temporary HOME (issue #222).
+function headlessShells() {
+  const custom = env.PLAYWRIGHT_BROWSERS_PATH, homes = [os.homedir()];
+  try { homes.push(os.userInfo().homedir); } catch { /* no account record, e.g. in a container */ }
+  const cache = process.platform === 'darwin' ? 'Library/Caches/ms-playwright' : '.cache/ms-playwright';
+  const roots = custom && custom !== '0' ? [custom] : homes.map(home => path.join(home, cache));
+  const list = dir => { try { return fs.readdirSync(dir); } catch { return []; } };
+  const revision = name => Number(name.split('-')[1]);
+  return roots.flatMap(root => list(root).filter(name => /^chromium_headless_shell-\d+$/.test(name))
+    .sort((a, b) => revision(b) - revision(a))
+    .flatMap(name => list(path.join(root, name)).map(sub => path.join(root, name, sub, 'chrome-headless-shell'))));
+}
+
 // Only browser installation paths are consulted. An explicit CHROME_BIN takes precedence.
-function findChrome() {
+// The regular Google Chrome.app is never picked on macOS: a background instance registers as the user's
+// Chrome, and clicking Chrome while it exits shows "not open anymore" (issue #284).
+export function findChrome() {
   const windows = process.platform === 'win32';
   const names = windows ? ['chrome.exe', 'chromium.exe'] :
     ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'];
   const locations = windows
     ? [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean)
       .flatMap(dir => ['Google/Chrome/Application/chrome.exe', 'Chromium/Application/chrome.exe'].map(p => path.join(dir, p)))
-    : ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-       '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome',
+    : [...headlessShells(), '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome',
        '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium'];
   const fromPath = (env.PATH || '').split(path.delimiter).filter(Boolean)
     .flatMap(dir => names.map(name => path.join(dir, name)));
@@ -58,7 +74,7 @@ function findChrome() {
       return fs.statSync(candidate).isFile();
     } catch { return false; }
   });
-  if (!file) throw new Error('未找到可执行的 Chrome 或 Chromium，请将 CHROME_BIN 指向浏览器程序');
+  if (!file) throw new Error('未找到可用的无头浏览器。先运行 npx playwright install chromium-headless-shell，或将 CHROME_BIN 指向浏览器程序');
   return path.resolve(file);
 }
 
@@ -156,8 +172,9 @@ export async function withBrowser(src, run) {
     fs.mkdirSync(work.profile, { mode: 0o700 });
     // --use-mock-keychain / --password-store=basic: avoid the macOS "keychain not found" dialog
     // when run under a temporary HOME (issue #222).
+    // chrome-headless-shell renders in software by default; --enable-gpu keeps gradients as full Chrome draws them.
     child = spawn(chrome, [
-      '--headless=new', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check',
+      '--headless=new', ...(process.platform === 'darwin' ? ['--enable-gpu'] : []), '--hide-scrollbars', '--no-first-run', '--no-default-browser-check',
       '--use-mock-keychain', '--password-store=basic',
       '--disable-background-networking', '--disable-component-update', '--disable-sync',
       '--disable-extensions', '--host-resolver-rules=MAP * ~NOTFOUND',

@@ -97,7 +97,7 @@
 - 粗体英文和中文不要混在一个 `<text>` 的 tspan 里，飞书会叠字；混排用 `seg()` 拆成独立 `<text>`；
 - 画前先导出文档里已有的画板看能否复用，避免重复画同一张图。
 
-流程：`svg_kit.py` 画 → `fit()` 宽度自检（`WARN` 为空）→ `check_svg.py --render` 查越界、混排并用本机 Chrome 无头渲染 PNG 目视 → 写入 → `whiteboard +query --output_as raw` 存 JSON 后用 `board_bbox.py` 量外框，必须等于 viewBox → `whiteboard +export --output-type preview` 看飞书实际渲染（导出图会补成方形白底，看内容不看留白）。改已有画板用 `whiteboard +update --overwrite` 写回原 token。命令见 [飞书执行参考](feishu-operations.md)。
+流程：`svg_kit.py` 画 → `fit()` 宽度自检（`WARN` 为空）→ `check_svg.py --render` 查越界、混排并用无头浏览器渲染 PNG 目视 → 写入 → `whiteboard +query --output_as raw` 存 JSON 后用 `board_bbox.py` 量外框，必须等于 viewBox → `whiteboard +export --output-type preview` 看飞书实际渲染（导出图会补成方形白底，看内容不看留白）。改已有画板用 `whiteboard +update --overwrite` 写回原 token。命令见 [飞书执行参考](feishu-operations.md)。
 
 检查 `WB_NOT_SVG`。
 
