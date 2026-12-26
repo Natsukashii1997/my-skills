@@ -3,7 +3,7 @@
 以及伪造的 launchctl / crontab 输出（tests/fixtures/）。
 
 测试用它；也可以直接跑，生成一份示例报告，顺带打印同一份数据的回复草稿：
-    python3 tests/scenario.py examples/sample-report.md
+    python3 tests/scenario.py /tmp/示例报告.md
 """
 from __future__ import annotations
 

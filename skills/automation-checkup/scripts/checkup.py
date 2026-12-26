@@ -1553,7 +1553,7 @@ def assess_job(job: Job, ctx: Context, item: Item) -> None:
                      "launchd 拉起的服务不继承终端里的代理变量，缺了会直连，被墙的地址一直超时。",
                      "Hermes 网关：profile 的 .env 里写了代理的话，网关启动时会读进来，暂不影响，但说明配置文件被 "
                      "`hermes gateway restart` 之类重写过。按全局坑 G-19 补回大小写两套，改完 `plutil -lint`，"
-                     "再按 references/actions.md 重装（agent 逐条确认后做）。", 45)
+                     "再 `launchctl bootout`、`bootstrap` 各一次让它生效（agent 逐条确认后做）。", 45)
 
     # --- 日志内容 ---
     if not exit_flagged:

@@ -239,7 +239,7 @@ class ConfirmGate(unittest.TestCase):
         self.assertEqual(self.ask(same, "处理 1", before="1 门店推送（cn.shop.push）没加载，要重新加载。"), "")      # 同一个任务，一次过
         retire = ("launchctl bootout gui/$(id -u)/cn.shop.push; R=~/Library/LaunchAgents.retired/$(date +%Y%m%d) && mkdir -p \"$R\" && B=\"$R/$(basename ~/Library/LaunchAgents/cn.shop.push.plist).$(date +%H%M%S)\""
                   " && mv ~/Library/LaunchAgents/cn.shop.push.plist \"$B\" && echo \"$(date +%F) 挪回：mv\" >> \"$R/说明.txt\"")
-        self.assertEqual(self.ask(retire, "下线 1", before="1 门店推送（push）早就不用了，可以下线。"), "")          # references/actions.md 里的下线流程
+        self.assertEqual(self.ask(retire, "下线 1", before="1 门店推送（push）早就不用了，可以下线。"), "")          # 1.0.0 的处置手册里的下线流程
         for unclear in ('launchctl stop "gui/501/$LABEL"', "launchctl stop $(launchctl list | grep card-bot | cut -f3)"):      # 命令里没写明动的是谁
             self.assertIn("看不出", self.ask(unclear, "停 1"))
         self.assertEqual(self.ask("hermes cron edit c02 $(date +%H)", "改 c02 的时间"), "")
