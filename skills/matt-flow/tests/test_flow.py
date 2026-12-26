@@ -377,12 +377,13 @@ class Start(FlowTest):
             self.expect(self.flow(*args), 4, "没查到：git 没装或跑不起来")
 
     def test_unreadable_repo_is_not_called_no_repo(self):
+        """git 各版本的报错文字不一样（CI 上的和本机的就不同），只认「fatal:」照抄了出来。"""
         self.make()
         path = self.tree("claude/12-甲")
         (self.repo / ".git/config").write_text("[remote\n", encoding="utf-8")
-        self.expect(self.flow("start", at=self.repo / "docs"), 4, "没查到：fatal: bad config line 1", no=["git init"])
+        self.expect(self.flow("start", at=self.repo / "docs"), 4, "没查到：fatal: ", "先让 git 能跑", no=["git init"])
         self.repo.rename(self.tmp / "搬走了")
-        self.expect(self.flow("start", at=path), 4, "没查到：fatal: not a git repository", no=["git init"])
+        self.expect(self.flow("start", at=path), 4, "没查到：fatal: ", "先让 git 能跑", no=["git init"])
 
     def test_config_gaps(self):
         self.config()
