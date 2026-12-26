@@ -7,6 +7,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -349,6 +350,9 @@ class ConfirmGate(unittest.TestCase):
                       "弄完我再看别的", "重启完我再看一眼", "这个页面不好看", "不要往群里发", "有问题再说", "剩下的明天再说"):
             with self.subTest(later):
                 self.assertEqual(self.run_gate({"command": RESTART + "  # 他说：「重启 1」"}, [agent(ASKED), human("重启 1"), agent("好，先备份。"), human(later)]), "")
+        began = time.process_time()      # 他贴进来一长行数字，闸也得很快看完；拖到超时等于没拦
+        self.assertEqual(self.run_gate({"command": RESTART + "  # 他说：「重启 1」"}, [agent(ASKED), human("重启 1"), human("12 30 45 " * 700)]), "")
+        self.assertLess(time.process_time() - began, 10)
         again = [agent(ASKED), human("重启 1"), human("先别动"), agent("好，停下了。"), human("好了，重启 1")]
         self.assertEqual(self.run_gate({"command": RESTART + "  # 他说：「重启 1」"}, again), "")      # 收回以后又点了一次
 

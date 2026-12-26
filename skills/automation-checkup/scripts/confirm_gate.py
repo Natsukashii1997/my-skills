@@ -279,7 +279,7 @@ def reading(text, answers, names):
                 for word in re.sub(rf"((?:{DO}).*?)\s(?:看看|试试)$", r"\1", part.strip()).split():   # 他常拿空格当逗号：「1 做 2 先不管」。只有编号、名字、虚词的那一截跟着后面走，后面没有了就跟前面
                     wait = f"{wait} {word}".strip()
                     got, bare = clause(wait, i > 0)
-                    if not bare:
+                    if not bare or len(wait) > 80:   # 贴进来一整行数字的，别一直攒着往后拼
                         out, wait = [*out, got], ""
                 if wait and re.search(r"\w", wait):
                     out[first:] = [*out[first:-1], clause(f"{out[-1].text} {wait}", i > 0)[0]] if len(out) > first else [clause(wait, i > 0)[0]]
