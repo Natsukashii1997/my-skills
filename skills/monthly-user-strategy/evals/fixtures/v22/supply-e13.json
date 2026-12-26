@@ -1,0 +1,22 @@
+{
+  "sourceMode": "demo",
+  "asOf": "2026-11-25T18:00:00+08:00",
+  "source": "评测设定（占位排期记录）",
+  "items": [
+    {
+      "sku": "安心学Max",
+      "earliestMatch": "5 个工作日",
+      "rush": "不能加急"
+    },
+    {
+      "sku": "学考无忧Pass",
+      "earliestMatch": "5 个工作日",
+      "rush": "不能加急"
+    },
+    {
+      "scope": "英国、香港商科",
+      "capacity": "12 月已排满",
+      "note": "不接新的商科排课"
+    }
+  ]
+}

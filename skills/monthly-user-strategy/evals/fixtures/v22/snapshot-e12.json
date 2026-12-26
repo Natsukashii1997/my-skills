@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "nmh-handoff/1.0",
+  "runId": "EVAL-FIXTURE-2.2.0",
+  "producer": "SRC",
+  "mock": true,
+  "kind": "business_snapshot",
+  "objectId": "DEMO-SNAP-E12",
+  "revision": 1,
+  "asOf": "2026-11-25T18:00:00+08:00",
+  "sourceMode": "demo",
+  "visibility": "work",
+  "cycleId": "demo-2026-12",
+  "dependsOn": [],
+  "evidenceRefs": [],
+  "gaps": [],
+  "status": {
+    "maturity": "observation",
+    "decision": "none"
+  },
+  "payload": {
+    "metricDefinition": "大学辅导，按人计；转正分母是已成熟人数（咨询满 14 天）；口径版本 v1（合成数据）",
+    "periods": [
+      {
+        "period": "上月完整",
+        "metricVersion": "v1",
+        "stage": "学期中",
+        "channels": [
+          {
+            "channel": "新签咨询",
+            "inquiries": 240,
+            "mature": 220,
+            "converted": 66
+          },
+          {
+            "channel": "老学员续费",
+            "inquiries": 120,
+            "mature": 110,
+            "converted": 66
+          }
+        ]
+      },
+      {
+        "period": "本月截至同日",
+        "metricVersion": "v1",
+        "stage": "英国 Final 前",
+        "channels": [
+          {
+            "channel": "新签咨询",
+            "inquiries": 150,
+            "mature": 120,
+            "converted": 30
+          },
+          {
+            "channel": "老学员续费",
+            "inquiries": 80,
+            "mature": 64,
+            "converted": 40
+          }
+        ]
+      },
+      {
+        "period": "去年同月",
+        "metricVersion": "v1",
+        "stage": "英国 Final 前",
+        "channels": [
+          {
+            "channel": "新签咨询",
+            "inquiries": 140,
+            "mature": 112,
+            "converted": 34
+          },
+          {
+            "channel": "老学员续费",
+            "inquiries": 70,
+            "mature": 56,
+            "converted": 34
+          }
+        ]
+      },
+      {
+        "period": "去年同一学业阶段",
+        "metricVersion": "v1",
+        "stage": "英国 Final 前",
+        "channels": [
+          {
+            "channel": "新签咨询",
+            "inquiries": 140,
+            "mature": 112,
+            "converted": 34
+          },
+          {
+            "channel": "老学员续费",
+            "inquiries": 70,
+            "mature": 56,
+            "converted": 34
+          }
+        ]
+      }
+    ]
+  }
+}
