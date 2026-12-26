@@ -459,6 +459,13 @@ class ReadOnlyTests(unittest.TestCase):
         with patch.dict(os.environ, LC_ALL="zh_CN.UTF-8"):
             self.assertIn("LC_ALL=C", checkup.CommandRunner()._execute(["/usr/bin/env"], 10).out.splitlines())
 
+    def test_child_gets_only_fixed_environment(self):
+        """子命令拿不到别的环境变量：里面可能有令牌。"""
+        with patch.dict(os.environ, MY_TOKEN="x"):
+            got = checkup.CommandRunner()._execute(["/usr/bin/env"], 10).out.splitlines()
+        self.assertEqual(sorted(ln.split("=")[0] for ln in got), ["LC_ALL", "PATH"])   # 只比名字：没过时不把令牌打进测试输出
+        self.assertIn("PATH=/usr/bin:/bin:/usr/sbin:/sbin", got)
+
     def test_process_calls_only_inside_execute(self):
         """静态检查：subprocess / os 的进程类调用只出现在 CommandRunner._execute 里。"""
         tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
@@ -778,17 +785,37 @@ class SleepAndProxyTests(unittest.TestCase):
         plist = {"StartInterval": 3600, "StandardOutPath": str(out)}
         awake = pmset_text(("Wake", "2026-11-01 08:00"))
         for boots, advice in (([("shutdown", "2026-11-04 22:30"), ("reboot", "2026-11-05 08:45")], checkup.SLEPT_ADVICE),
+                              ([("shutdown", "2026-11-04 22:30"), ("reboot", "2026-11-05 08:29")], checkup.REAL_ADVICE),   # 开机后够跑 2 次了
                               ([], "睡眠、关机都解释不了，要当真问题找原因")):
             ctx = self.ctx(awake, {checkup.PMSET, checkup.LAST}, last_text(*boots))
             f = next(f for f in self.job(plist, ctx).findings if f.code == "missed")
             self.assertIn(advice, f.advice)
             self.assertIn("last：这段时间", f.problem)
+            self.assertEqual("够跑" in f.problem, ("reboot", "2026-11-05 08:29") in boots)   # 一直没睡没关的，不用再说这句
             self.assertNotIn("agent 会", f.problem + f.advice)   # 脚本已经查完了，不再说「agent 会再查」
         fresh = self.ctx(awake, {checkup.PMSET, checkup.LAST}, last_text())
         ts = NOW.timestamp()
         os.utime(out, (ts, ts))
         self.assertEqual(self.job(plist, fresh).findings, [])
         self.assertEqual(fresh.runner.history, [])   # 没有该跑没跑的，两种记录都不读
+
+    def test_time_to_run_twice_since_wake_is_no_excuse(self):
+        """每隔 N 分钟跑的：夜里睡掉大半段，可醒来后一直开着、够跑两次了还没跑，就不怪睡眠。"""
+        out = self.home / "out.log"
+        out.write_text("ok\n")
+        ts = dt.datetime(2026, 11, 4, 22, 0).timestamp()
+        os.utime(out, (ts, ts))
+        both = {checkup.PMSET, checkup.LAST}
+        for every, kind, at, tools, advice in (
+                (3600, "Wake", "08:30", both, checkup.REAL_ADVICE), (3600, "Wake", "08:31", both, checkup.SLEPT_ADVICE),
+                (3600, "Wake", "10:00", both, checkup.SLEPT_ADVICE),                 # 刚醒，还不够 1 次
+                (60, "Wake", "10:20", both, checkup.SLEPT_ADVICE),                   # 每分钟跑的，刚醒也先留 15 分钟
+                (3600, "DarkWake", "08:30", both, checkup.SLEPT_ADVICE),             # 维护唤醒不算醒
+                (3600, "Wake", "08:30", {checkup.PMSET}, checkup.UNSURE_ADVICE)):    # 关没关过机看不到
+            ctx = self.ctx(pmset_text(("Sleep", "2026-11-04 23:00"), (kind, f"2026-11-05 {at}")), tools, last_text())
+            f = next(f for f in self.job({"StartInterval": every, "StandardOutPath": str(out)}, ctx).findings if f.code == "missed")
+            self.assertEqual(f.advice, advice, (every, kind, at, tools))
+            self.assertEqual("11-05 08:30 醒来或开机后一直开着，够跑 2 次也没跑" in f.problem, advice == checkup.REAL_ADVICE)
 
     def test_proxy_names_checked_values_never_reported(self):
         ctx = self.ctx(tools=set())

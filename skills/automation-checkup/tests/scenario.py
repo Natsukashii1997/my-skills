@@ -24,12 +24,12 @@ FIXTURES = HERE / "fixtures"
 NOW = dt.datetime(2026, 11, 5, 10, 30)  # 周四上午
 ALL_TOOLS = {checkup.LAUNCHCTL, checkup.CRONTAB}
 WITH_POWER = ALL_TOOLS | {checkup.PMSET, checkup.LAST}   # 再加上睡眠和开关机记录
-PMSET_LOG = """2026-11-04 23:00:00 +0800 Sleep               \tEntering Sleep state due to 'Clamshell Sleep'
-2026-11-05 08:45:00 +0800 Wake                \tWake from Deep Idle [CDNPB] : due to UserActivity
+PMSET_LOG = """2026-11-05 09:15:00 +0800 Sleep               \tEntering Sleep state due to 'Clamshell Sleep'
+2026-11-05 09:35:00 +0800 Wake                \tWake from Deep Idle [CDNPB] : due to UserActivity
 """
 # 格式照 macOS 27 的真实输出（没有年份，last reboot 里两种都列），时间是编的
-LAST_LOG = """reboot time                                Wed Nov  4 09:00
-shutdown time                              Mon Nov  2 19:00
+LAST_LOG = """reboot time                                Thu Nov  5 08:20
+shutdown time                              Mon Nov  2 10:45
 reboot time                                Sat Oct  3 09:38
 
 wtmp begins Sat Oct  3 09:38:19 CST 2026

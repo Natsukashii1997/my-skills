@@ -6,7 +6,7 @@
   /usr/bin/pmset -g log、/usr/bin/last reboot、/usr/bin/last shutdown（后三种只在有任务该跑没跑、晚点或失败时
   各读一次，查那段时间电脑睡没睡、关没关机）。
   命令层按绝对路径和参数格式逐一核对，其他一律拒绝。
-- plist 里的 EnvironmentVariables 只核对变量名（代理变量齐不齐），不读值、不写进报告；不读任何进程的环境变量。
+- plist 里的 EnvironmentVariables 只核对变量名（代理变量齐不齐），不读值、不写进报告；不读任何进程的环境变量，也不把自己的传给子命令。
 - hermes 定时任务直接读它的 jobs.json，不运行 hermes（运行 hermes 会触发它自己的启动维护，会写文件）。
 - 不加载、不停止、不重启任何任务，不改、不挪、不删任何文件。唯一会写的是报告本身（.md 和同名 .json）。
 
@@ -139,8 +139,9 @@ class CommandRunner:
 
     def _execute(self, argv: list[str], timeout: int) -> CmdResult:
         try:
+            # 固定的环境：自己的环境变量里可能有令牌，不往下传；last 的日期跟着系统语言变，固定成英文
             p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
-                               errors="replace", env={**os.environ, "LC_ALL": "C"})   # last 的日期跟着系统语言变
+                               errors="replace", env={"LC_ALL": "C", "PATH": LAUNCHD_STD_PATH})
             return CmdResult(p.returncode, p.stdout, p.stderr)
         except subprocess.TimeoutExpired:
             return CmdResult(124, "", f"{timeout} 秒内没有返回，已放弃")
@@ -1536,7 +1537,7 @@ def assess_job(job: Job, ctx: Context, item: Item) -> None:
                 if entries:
                     problem, advice = with_fires(ctx, missed_fires(entries, timing_last, cutoff, start), problem)
                 else:
-                    problem, advice = with_sleep(ctx, timing_last, cutoff, problem, UNSURE_ADVICE, REAL_ADVICE)
+                    problem, advice = with_sleep(ctx, timing_last, cutoff, problem, UNSURE_ADVICE, REAL_ADVICE, every=iv)
                 if failing:   # 失败的那次可能没写日志：不能拿睡眠、关机给它开脱
                     advice = "先按「上次运行失败」那条找原因；睡眠和关机记录只作参考。"
                 item.add(sev, "missed", f"{gap}没跑", problem, advice, 30 if sev == ACT else 34)
@@ -1808,10 +1809,11 @@ def sleep_check(ctx: Context, start: dt.datetime, end: dt.datetime) -> tuple[str
 
 
 def with_sleep(ctx: Context, start: dt.datetime, end: dt.datetime, problem: str, advice: str,
-               awake_advice: str | None = None, catch_up: bool = False) -> tuple[str, str]:
+               awake_advice: str | None = None, catch_up: bool = False, every: int | None = None) -> tuple[str, str]:
     """把那段时间的睡眠和开关机记录接到「问题」后面，再定「怎么办」：睡着加关机占一半以上，换成没开着的建议；
     看得到的那部分里一多半确实开着，用 awake_advice（pmset 只留几天，更早的不算进来）；其余说不准，原样返回。
-    catch_up：错过的醒来、开机后都会补跑，占比不说明问题，开着够久还没跑就不怪睡眠和关机。"""
+    catch_up：错过的醒来、开机后都会补跑，占比不说明问题，开着够久还没跑就不怪睡眠和关机。
+    every：每隔多少秒跑一次。最近一次醒来或开机后一直开着、够跑 2 次了还没跑，之前睡多久、关多久都不算理由。"""
     hit = sleep_check(ctx, start, end)
     if hit is None:
         return problem + NO_PMSET + NO_LAST, advice
@@ -1823,7 +1825,13 @@ def with_sleep(ctx: Context, start: dt.datetime, end: dt.datetime, problem: str,
         if down and on >= grace:
             text += f"电脑开着约 {_fmt_dur(on)}，也没补跑。"
         return problem + text, SLEPT_ADVICE if window * (1 - down) < grace else advice
-    if down >= 0.5:
+    up, now, state = spans[-1]
+    since = (now - up).total_seconds() if up > start and state != SLEEP else 0
+    enough = every and since >= max(2 * every, ctx.cfg["grace_minutes"] * 60)   # 跑得再勤，刚醒也留这么久
+    if enough and state == ON:
+        text += f"{up:%m-%d %H:%M} 醒来或开机后一直开着，够跑 {int(since // every)} 次也没跑。"
+        advice = awake_advice
+    elif down >= 0.5 and not enough:   # 够久了，可看不到开关机或睡眠记录的：不知道是不是一直开着，维持说不准
         advice = SLEPT_ADVICE
     elif awake_advice and on * 2 > window - _secs(spans, start, end, BLANK):
         advice = awake_advice
