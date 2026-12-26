@@ -2143,7 +2143,7 @@ _TIMES = "〈单次，待验证／多次 / 跨会话〉"
 _CITED = ("依据", "「原话」— 文件:行号（时间）")
 _KNOWN = ("现有规则对照", "哪个文件第几行；没有写「无」")
 _NOTE = ("注意", "要改的是已定内容就写「已定内容，先单独确认」；不是就删掉这行")
-_RULE = (("记录落点", "记在哪；只有〔文字〕写 CLAUDE.md、AGENTS.md"), ("建议原文", "规则本身怎么写"), _CITED, _KNOWN,
+_RULE = (("记录落点", "记在哪；只有〔文字〕才写进 CLAUDE.md"), ("建议原文", "规则本身怎么写"), _CITED, _KNOWN,
          ("建议层级", "〔结构〕〔机检〕〔体检〕〔文字〕〔提醒〕选一个"), ("理由", "更高的层级为什么做不到"),
          ("执行落点", "防错做在哪；〔文字〕〔提醒〕写「无」"), ("验证方式", "怎么看出它管用"))
 FORMS = {
@@ -2267,9 +2267,9 @@ def check_items(items):
         level = next((x for x in LEVELS if fields["建议层级"].startswith("〔%s〕" % x)), None)
         if not level:
             problems.append(_problem(id_, line_of("建议层级"), "建议层级没写成五个里的一个", "〔%s〕选一个写在最前面" % "〕〔".join(LEVELS)))
-        elif level != "文字" and re.search(r"(?:CLAUDE|AGENTS)\.md", fields.get("记录落点", "")):
-            problems.append(_problem(id_, line_of("记录落点"), "层级是〔%s〕，记录落点却写了 CLAUDE.md 或 AGENTS.md" % level,
-                                     "记在 LESSONS，写明由什么执行；只有〔文字〕才把规则写进那两种文件"))
+        elif level != "文字" and re.search(r"CLAUDE\.md|\.codex/AGENTS\.md", fields.get("记录落点", "")):
+            problems.append(_problem(id_, line_of("记录落点"), "层级是〔%s〕，记录落点却写了全局指令或 CLAUDE.md" % level,
+                                     "记在项目的 LESSONS，或在项目的 AGENTS.md 里写明由什么执行；只有〔文字〕才把规则写进指令文件"))
         if level in ("文字", "提醒") and not fields.get("执行落点", "无").startswith("无"):
             problems.append(_problem(id_, line_of("执行落点"), "层级是〔%s〕，执行落点没写「无」" % level, "执行落点：无；真有东西在拦，就改层级"))
     return problems

@@ -1801,8 +1801,11 @@ class ProposalRuleTests(CheckCase):
         for wrong in ("- 建议层级：机检\n", "- 建议层级：〔脚本〕\n", "- 建议层级：从〔文字〕升到〔机检〕\n"):
             self.assert_flags(self.swap((level, wrong)), [(wrong.strip(), "B1", "建议层级")])
         self.assertEqual(self.check(self.swap((level, "- 建议层级：〔体检〕（每周一次）\n")))[0], [])
-        # 规则正文只有〔文字〕才进 CLAUDE.md、AGENTS.md
-        self.assert_flags(self.swap(("- 记录落点：proj-alpha/docs/LESSONS.md\n", "- 记录落点：proj-alpha/AGENTS.md\n")), [("- 记录落点：proj-alpha/AGENTS.md", "B1", "〔机检〕")])
+        # 规则正文只有〔文字〕才进指令文件；别的层级可以在项目 AGENTS.md 里写明由什么执行
+        record = "- 记录落点：proj-alpha/docs/LESSONS.md\n"
+        for wrong in ("- 记录落点：proj-alpha/CLAUDE.md\n", "- 记录落点：~/.codex/AGENTS.md\n"):
+            self.assert_flags(self.swap((record, wrong)), [(wrong.strip(), "B1", "〔机检〕")])
+        self.assertEqual(self.check(self.swap((record, "- 记录落点：proj-alpha/AGENTS.md（写明由哪个检查执行）\n")))[0], [])
         # 〔文字〕〔提醒〕没有东西在拦，执行落点只能写「无」
         self.assert_flags(self.swap(("- 执行落点：无（文字层）", "- 执行落点：下期复盘看")), [("- 执行落点：下期", "A1", "〔文字〕")])
         self.assert_flags(self.swap(("- 执行落点：无（只靠", "- 执行落点：LESSONS（只靠")), [("- 执行落点：LESSONS", "B2", "〔提醒〕")])
