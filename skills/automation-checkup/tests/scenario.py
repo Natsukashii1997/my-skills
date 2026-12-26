@@ -2,7 +2,7 @@
 """合成一台「有各种毛病的 Mac」：假的家目录、LaunchAgents、日志、hermes 任务文件，
 以及伪造的 launchctl / crontab 输出（tests/fixtures/）。
 
-测试用它；也可以直接跑，生成一份示例报告：
+测试用它；也可以直接跑，生成一份示例报告，顺带打印同一份数据的回复草稿：
     python3 tests/scenario.py examples/sample-report.md
 """
 from __future__ import annotations
@@ -23,6 +23,17 @@ import checkup  # noqa: E402
 FIXTURES = HERE / "fixtures"
 NOW = dt.datetime(2026, 11, 5, 10, 30)  # 周四上午
 ALL_TOOLS = {checkup.LAUNCHCTL, checkup.CRONTAB}
+WITH_POWER = ALL_TOOLS | {checkup.PMSET, checkup.LAST}   # 再加上睡眠和开关机记录
+PMSET_LOG = """2026-11-04 23:00:00 +0800 Sleep               \tEntering Sleep state due to 'Clamshell Sleep'
+2026-11-05 08:45:00 +0800 Wake                \tWake from Deep Idle [CDNPB] : due to UserActivity
+"""
+# 格式照 macOS 27 的真实输出（没有年份，last reboot 里两种都列），时间是编的
+LAST_LOG = """reboot time                                Wed Nov  4 09:00
+shutdown time                              Mon Nov  2 19:00
+reboot time                                Sat Oct  3 09:38
+
+wtmp begins Sat Oct  3 09:38:19 CST 2026
+"""
 
 
 def print_text(label: str, state: str, runs: int, last_exit: str, pid: int | None = None, home: str = "") -> str:
@@ -39,12 +50,14 @@ def print_text(label: str, state: str, runs: int, last_exit: str, pid: int | Non
 class FakeRunner(checkup.CommandRunner):
     """替换真实命令：按 fixtures 返回伪造输出。只读检查仍由父类 run() 执行。"""
 
-    def __init__(self, home: Path, tools: set[str], extra_print: dict[str, str] | None = None, pmset: str = ""):
+    def __init__(self, home: Path, tools: set[str], extra_print: dict[str, str] | None = None, pmset: str = "",
+                 last: str = ""):
         super().__init__()
         self.home = home
         self.tools = tools
         self.extra_print = extra_print or {}
         self.pmset = pmset   # 伪造的 pmset -g log 输出（只在 tools 里有 checkup.PMSET 时会被调用）
+        self.last = last     # 伪造的 last reboot 输出（同上，checkup.LAST）；last shutdown 照新版 macOS 只给最后一行
 
     def available(self, path):
         return path in self.tools
@@ -67,6 +80,8 @@ class FakeRunner(checkup.CommandRunner):
             return checkup.CmdResult(0, self._fixture("crontab.txt"), "")
         if argv[0] == checkup.PMSET:
             return checkup.CmdResult(0, self.pmset, "")
+        if argv[0] == checkup.LAST:
+            return checkup.CmdResult(0, self.last if argv[1] == "reboot" else "\n" + self.last.splitlines()[-1] + "\n", "")
         raise AssertionError(f"测试里出现了没预料到的命令：{argv}")
 
 
@@ -209,17 +224,19 @@ def build_scenario(root: Path, now: dt.datetime = NOW, tools: set[str] | None = 
                                       "坏了影响": "周一早会没有周报"},
     }
     return checkup.Context(agents_dir=agents, home=home, uid=os.getuid(), now=now,
-                           runner=FakeRunner(home, ALL_TOOLS if tools is None else tools, extra), cfg=cfg)
+                           runner=FakeRunner(home, ALL_TOOLS if tools is None else tools, extra, PMSET_LOG, LAST_LOG),
+                           cfg=cfg)
 
 
 if __name__ == "__main__":
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     # 用 /tmp：macOS 默认临时目录路径很长，示例报告里不该出现本机临时路径
     with tempfile.TemporaryDirectory(dir="/tmp" if os.path.isdir("/tmp") else None) as d:
-        ctx = build_scenario(Path(d))
-        md = checkup.render_markdown(checkup.run_checkup(ctx))
+        rep = checkup.run_checkup(build_scenario(Path(d), tools=WITH_POWER))
+        md = checkup.render_markdown(rep)
+        reply = checkup.render_reply(rep, Path(rep.home) / "Documents/自动化体检/自动化体检-20261105-1030.md")
     if out:
         out.write_text(md, encoding="utf-8")
-        print(f"示例报告：{out}")
+        print(f"示例报告：{out}\n\n{reply}")
     else:
         print(md)
