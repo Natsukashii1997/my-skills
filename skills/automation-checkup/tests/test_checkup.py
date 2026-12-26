@@ -1888,7 +1888,7 @@ class ReplyTests(unittest.TestCase):
             lines = out.splitlines()
             self.assertEqual((rc, lines[0]), (0, f"报告：{Path(d) / 'r.md'}"))
             self.assertRegex(lines[1], r"^需要处理 \d+ 项，注意 \d+ 项，正常 \d+ 项。$")
-            self.assertEqual(lines[2:4], ["", "给常浩的回复草稿（对着报告核对，补上〈〉里的再用）："])
+            self.assertEqual(lines[2:4], ["", "给常浩的回复草稿（对着报告核对，补上〈〉里的再用；编号和报告一致，别重新编）："])
             for start in ("报告：", "需要处理"):
                 self.assertEqual([i for i, ln in enumerate(lines) if ln.startswith(start)], [("报告：", "需要处理").index(start)])
             self.assertIn(self.END, lines)

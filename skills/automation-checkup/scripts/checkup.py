@@ -2591,7 +2591,7 @@ def render_reply(rep: Report, report_path: Path) -> str:
     told = [f"{stopped} 个停了或失败了" if stopped else "没有停了或失败的"]
     if misconfigured:
         told.append(f"另有 {misconfigured} 项配置问题")
-    L = ["给常浩的回复草稿（对着报告核对，补上〈〉里的再用）：",
+    L = ["给常浩的回复草稿（对着报告核对，补上〈〉里的再用；编号和报告一致，别重新编）：",
          f"结论：{'，'.join(told)}；"
          + (f"和上次比新出现 {rep.new_count} 个问题、恢复 {len(rep.resolved)} 个" if rep.previous else "没有上次报告可比")
          + ("；有没查全的，见报告「说明与盲区」" if len(rep.notes) > bool(blind) else "") + f"。报告：{report_path}", *rows]
