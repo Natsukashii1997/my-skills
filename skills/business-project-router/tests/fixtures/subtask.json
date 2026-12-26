@@ -1,0 +1,23 @@
+{
+  "planFormat": "bpr-plan/1",
+  "plan": {
+    "localId": "TMP-20261218-SUB1",
+    "revision": 1,
+    "asOf": "2026-12-18T17:30:00+08:00",
+    "sourceMode": "demo",
+    "ownerDecision": "none"
+  },
+  "charter": {
+    "classification": "subtask"
+  },
+  "triage": {
+    "request": "侧边栏首期验收前，补一份一线使用记录模板。",
+    "reason": "成果是首期交付的验收证据之一，验收人和期限都跟着那个里程碑走，没有自己独立的验收责任。",
+    "suggestion": "挂到模拟侧边栏的首期交付里程碑下，新增一条任务「出一线使用记录模板」，负责人和截止日在那边的计划里定。",
+    "attachTo": {
+      "projectId": "DEMO-PM1",
+      "itemId": "DEMO-PM1-M1"
+    }
+  },
+  "items": []
+}

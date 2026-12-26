@@ -1,0 +1,20 @@
+{
+  "planFormat": "bpr-plan/1",
+  "plan": {
+    "localId": "TMP-20261218-TODO1",
+    "revision": 1,
+    "asOf": "2026-12-18T17:30:00+08:00",
+    "sourceMode": "demo",
+    "ownerDecision": "none"
+  },
+  "charter": {
+    "classification": "todo"
+  },
+  "triage": {
+    "request": "只是提醒我明天找人对齐。",
+    "reason": "一个人、一步动作，没有要交付的成果，也没有谁要验收。立项目只会多出一堆空字段。",
+    "suggestion": "记一条待办：下一个工作日 12-21（周一）找对方对齐。「明天」是 12-19 周六，如果真指周六请说一声。找谁、对齐什么原话没说，记待办时补上。",
+    "upgradeIf": "对齐之后如果要产出一份多人协作、需要验收的东西，再回来拆计划。"
+  },
+  "items": []
+}

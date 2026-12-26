@@ -1,0 +1,526 @@
+{
+  "planFormat": "bpr-plan/1",
+  "plan": {
+    "localId": "TMP-20261218-NP1",
+    "objectId": "DEMO-PLAN-NP1",
+    "projectId": "DEMO-LOCAL-NP1",
+    "projectIdState": "local-temp",
+    "revision": 2,
+    "asOf": "2026-12-21T10:00:00+08:00",
+    "sourceMode": "demo",
+    "visibility": "work",
+    "baselineState": "pending-calibration",
+    "ownerDecision": "none",
+    "evidenceRefs": [
+      {
+        "ref": "C-project#newProject",
+        "locator": "inputs/C-project.json#data.newProject",
+        "at": "2026-12-18T17:30:00+08:00"
+      },
+      {
+        "ref": "C-project#workCalendar",
+        "locator": "inputs/C-project.json#data.workCalendar",
+        "at": "2026-12-18T17:30:00+08:00"
+      }
+    ],
+    "gaps": [
+      {
+        "what": "工作台没有智能体可用的新建项目入口，这份计划只有本地临时编号",
+        "affects": "计划进不了工作台，下游只能离线读",
+        "canProceed": true,
+        "minimalFix": "本人在页面新建项目后，把 projectId 换成工作台编号并升修订"
+      },
+      {
+        "what": "输入没给要解决的业务问题和现状基线",
+        "affects": "验收时没有「比原来好多少」的对照，只能验流程是否走通",
+        "canProceed": true,
+        "minimalFix": "本人补一句现在跨团队验收怎么做、卡在哪"
+      }
+    ],
+    "startOn": "2026-12-21"
+  },
+  "calendar": {
+    "workdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "holidays": [
+      "2027-01-01"
+    ],
+    "description": "周一至周五为工作日；2027-01-01 元旦不排工作（假设 A6）"
+  },
+  "people": [
+    {
+      "id": "me",
+      "label": "本人"
+    },
+    {
+      "id": "requester",
+      "label": "提需人"
+    },
+    {
+      "id": "design",
+      "label": "设计",
+      "availableWeekdays": [
+        3
+      ],
+      "unavailableDates": [
+        "2026-12-23"
+      ]
+    },
+    {
+      "id": "review",
+      "label": "审核人",
+      "availableWeekdays": [
+        4
+      ]
+    }
+  ],
+  "charter": {
+    "name": "跨团队设计验收流程试行",
+    "classification": "new-project",
+    "classificationReason": "有独立成果（一套试行过的验收流程和结论）、有人要对验收负责、跨三方且不止一步，不是一条待办能装下的。",
+    "projectType": "功能型",
+    "problem": "输入只给了任务，没说要解决什么。按字面理解为：设计交付物跨团队验收现在没有固定流程（未确认，见 A0）。",
+    "baseline": "未知。现在跨团队验收怎么做、一般返修几轮、从提交到验收要几天，输入里都没有。不影响排期，影响验收时拿什么比。",
+    "goal": "用两件真实物料把试行版验收流程从提交走到验收结论，拿到「沿用、修改还是停用」的依据。",
+    "deadline": "2026-12-25",
+    "deadlineBasis": "输入写「5 个工作日内」，从截至时间之后第一个工作日 12-21 起算（假设 A1）。",
+    "owner": "me",
+    "stakeholders": [
+      "设计：执行方，只有周三能参与",
+      "审核人：周四有一个审核时段",
+      "提需人：提供两件物料和各自的 Brief",
+      "用成品物料的一线：不参与试行，只受结果影响"
+    ],
+    "constraints": {
+      "fixed": [
+        "设计只有周三能参与",
+        "审核只有周四一个时段",
+        "要实测两件物料，不能只写流程文档"
+      ],
+      "movable": [
+        "期限 5 个工作日：给定值，排不进时动不动由你定",
+        "返修和复审要不要在本期闭环",
+        "设计、审核能不能各多给一个时段"
+      ]
+    },
+    "outOfScope": [
+      "不改设计团队的排期制度",
+      "不向全部物料推广",
+      "不评价设计或审核人的个人表现",
+      "不改两件物料本身的内容方向"
+    ],
+    "acceptanceEvidence": [
+      "两张逐项填完的验收单，每件物料一张，有初审结论；返修闭环的方案下还有复审结论",
+      "每件物料三个时间点的记录：提交、审核出结论、返修完成",
+      "一页试行结论：沿用、修改或停用，附理由和下一步负责人"
+    ],
+    "assumptions": [
+      {
+        "id": "A0",
+        "text": "要解决的问题是跨团队验收没有固定流程。",
+        "affects": [],
+        "ifWrong": "如果真正的问题是返修轮次太多或验收标准不清，试行要测的重点和验收证据都要改。"
+      },
+      {
+        "id": "A1",
+        "text": "「5 个工作日内」从 12-21 起算，期限是 12-25。",
+        "affects": [],
+        "ifWrong": "如果从 12-18 当天算，期限是 12-24，连不留返修的排法也排不进。"
+      },
+      {
+        "id": "A2",
+        "text": "设计「只有周三」包括书面答疑和返修，周三之外完全不能参与。",
+        "affects": [
+          "DEMO-NP1-T04",
+          "DEMO-NP1-T05",
+          "DEMO-NP1-T07"
+        ],
+        "ifWrong": "如果周三之外能书面返修，返修可以提前，延期方案的完成日会早几天。"
+      },
+      {
+        "id": "A3",
+        "text": "周四的审核时段每周都有，一个时段能审完两件。",
+        "affects": [
+          "DEMO-NP1-T06",
+          "DEMO-NP1-T08"
+        ],
+        "ifWrong": "如果只有 12-24 这一次，复审没人做，要另找审核人；如果一个时段只能审一件，初审就要两周。"
+      },
+      {
+        "id": "A4",
+        "text": "设计一个周三能出两件物料的初稿。",
+        "affects": [
+          "DEMO-NP1-T05"
+        ],
+        "ifWrong": "如果一天只能出一件，第二件拖到下一个周三，整体再晚一周。"
+      },
+      {
+        "id": "A5",
+        "text": "各任务工期都是估计，没有人确认过。",
+        "affects": [],
+        "ifWrong": "周三之前的任何一项多花一天，就错过 12-23 的设计档期，整体晚一周。"
+      },
+      {
+        "id": "A6",
+        "text": "2027-01-01 元旦不排工作，前后没有调休。",
+        "affects": [
+          "DEMO-NP1-T09",
+          "DEMO-NP1-T10"
+        ],
+        "ifWrong": "有调休的话，延期方案的完成日要按实际日历重排。"
+      },
+      {
+        "id": "A7",
+        "text": "提需人、设计、审核人都是角色占位，具体是谁没有指定；验收人按本人。",
+        "affects": [],
+        "ifWrong": "人定下来后各自的可用日可能不同，要重排。"
+      },
+      {
+        "id": "A8",
+        "text": "两件物料从已经在排的物料里选，不为试行新造需求。",
+        "affects": [
+          "DEMO-NP1-T02"
+        ],
+        "ifWrong": "新造需求要先走提需，备 Brief 不止一天，会错过 12-23。"
+      },
+      {
+        "id": "A9",
+        "text": "设计只是 12-23 这一个周三来不了，12-30 起照常每周三。",
+        "affects": [
+          "DEMO-NP1-T04",
+          "DEMO-NP1-T05",
+          "DEMO-NP1-T07"
+        ],
+        "ifWrong": "如果之后的周三也不稳，每丢一个周三整体再晚一周。"
+      }
+    ],
+    "questions": [
+      {
+        "ask": "期限还守不守 12-25？",
+        "default": "不守，按延期方案排到 01-08",
+        "changes": "守的话只剩「加两个时段、返修不闭环」一条路"
+      },
+      {
+        "ask": "周四的审核时段是每周都有，还是只有 12-24 这一次？",
+        "default": "每周都有",
+        "changes": "初审、复审能不能排在 12-31、01-07"
+      }
+    ]
+  },
+  "items": [
+    {
+      "itemId": "DEMO-NP1-M1",
+      "type": "milestone",
+      "gate": "delivery",
+      "name": "试行版流程和验收单就绪",
+      "owner": "me",
+      "preconditions": "无",
+      "deliverable": "一页《设计验收流程（试行版）》、验收单模板、两件物料的 Brief",
+      "acceptanceCriteria": [
+        "流程写明谁提交、谁审、多久出结论、最多返修几轮",
+        "验收单每一项都能勾「通过」或「返修」，不用写作文",
+        "两件物料的 Brief 都写了规格和交付时间"
+      ],
+      "acceptanceBy": "me"
+    },
+    {
+      "itemId": "DEMO-NP1-T01",
+      "type": "task",
+      "milestoneId": "DEMO-NP1-M1",
+      "kind": "work",
+      "name": "写流程草案和验收单模板",
+      "owner": "me",
+      "durationDays": 1
+    },
+    {
+      "itemId": "DEMO-NP1-T02",
+      "type": "task",
+      "milestoneId": "DEMO-NP1-M1",
+      "kind": "work",
+      "name": "选定两件物料并备齐各自的 Brief",
+      "owner": "requester",
+      "durationDays": 2
+    },
+    {
+      "itemId": "DEMO-NP1-T03",
+      "type": "task",
+      "milestoneId": "DEMO-NP1-M1",
+      "kind": "buffer",
+      "name": "按提需人意见改定试行版",
+      "owner": "me",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-NP1-T01",
+        "DEMO-NP1-T02"
+      ]
+    },
+    {
+      "itemId": "DEMO-NP1-M2",
+      "type": "milestone",
+      "gate": "launch",
+      "name": "试行启动",
+      "owner": "me",
+      "preconditions": "试行版流程和验收单就绪（M1）",
+      "deliverable": "设计的书面接单回复",
+      "acceptanceCriteria": [
+        "设计书面确认按试行版接这两件物料",
+        "设计对两件 Brief 的疑问当天在回复里列出，没有就写「无」"
+      ],
+      "acceptanceBy": "me",
+      "reworkWaiver": "启动确认是一次性动作，没有可返修的交付物",
+      "dependsOnItems": [
+        "DEMO-NP1-M1"
+      ]
+    },
+    {
+      "itemId": "DEMO-NP1-T04",
+      "type": "task",
+      "milestoneId": "DEMO-NP1-M2",
+      "kind": "work",
+      "name": "设计确认按试行版接单",
+      "owner": "design",
+      "durationDays": 1,
+      "load": 0.2
+    },
+    {
+      "itemId": "DEMO-NP1-M3",
+      "type": "milestone",
+      "gate": "adoption",
+      "name": "两件物料按试行流程实测",
+      "owner": "me",
+      "preconditions": "试行已启动（M2）",
+      "deliverable": "两件物料成品、两张填完的验收单",
+      "acceptanceCriteria": [
+        "每件物料有一张逐项填写的验收单",
+        "初审提出的每条返修都有复审结论",
+        "每件记下提交、审核出结论、返修完成三个时间点"
+      ],
+      "acceptanceBy": "review",
+      "dependsOnItems": [
+        {
+          "itemId": "DEMO-NP1-M2",
+          "sameDay": true
+        }
+      ]
+    },
+    {
+      "itemId": "DEMO-NP1-T05",
+      "type": "task",
+      "milestoneId": "DEMO-NP1-M3",
+      "kind": "work",
+      "name": "出两件物料初稿并按验收单自检",
+      "owner": "design",
+      "durationDays": 1,
+      "load": 0.8,
+      "dependsOnItems": [
+        {
+          "itemId": "DEMO-NP1-T04",
+          "sameDay": true
+        }
+      ]
+    },
+    {
+      "itemId": "DEMO-NP1-T06",
+      "type": "task",
+      "milestoneId": "DEMO-NP1-M3",
+      "kind": "review",
+      "name": "按验收单初审两件物料，逐项出通过或返修",
+      "owner": "review",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-NP1-T05"
+      ]
+    },
+    {
+      "itemId": "DEMO-NP1-T07",
+      "type": "task",
+      "milestoneId": "DEMO-NP1-M3",
+      "kind": "buffer",
+      "name": "设计按初审意见返修",
+      "owner": "design",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-NP1-T06"
+      ]
+    },
+    {
+      "itemId": "DEMO-NP1-T08",
+      "type": "task",
+      "milestoneId": "DEMO-NP1-M3",
+      "kind": "buffer",
+      "name": "复审返修件",
+      "owner": "review",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-NP1-T07"
+      ]
+    },
+    {
+      "itemId": "DEMO-NP1-M4",
+      "type": "milestone",
+      "gate": "business-acceptance",
+      "name": "试行结论和业务验收",
+      "owner": "me",
+      "preconditions": "两件物料实测完（M3）",
+      "deliverable": "一页试行结论",
+      "acceptanceCriteria": [
+        "说得出流程每一环实际花了多久、卡在哪、返修出在哪一步",
+        "有沿用、修改或停用的结论和下一步负责人"
+      ],
+      "acceptanceBy": "me",
+      "reworkWaiver": "结论稿当天能改，不单留返修日",
+      "dependsOnItems": [
+        "DEMO-NP1-M3"
+      ]
+    },
+    {
+      "itemId": "DEMO-NP1-T09",
+      "type": "task",
+      "milestoneId": "DEMO-NP1-M4",
+      "kind": "work",
+      "name": "汇总试行记录，写沿用、修改或停用的建议",
+      "owner": "me",
+      "durationDays": 1,
+      "load": 0.5
+    },
+    {
+      "itemId": "DEMO-NP1-T10",
+      "type": "task",
+      "milestoneId": "DEMO-NP1-M4",
+      "kind": "acceptance",
+      "name": "按验收证据做业务验收",
+      "owner": "me",
+      "durationDays": 1,
+      "load": 0.5,
+      "dependsOnItems": [
+        {
+          "itemId": "DEMO-NP1-T09",
+          "sameDay": true
+        }
+      ]
+    }
+  ],
+  "options": [
+    {
+      "id": "O1",
+      "kind": "cut-scope",
+      "label": "返修只登记，不在本期闭环",
+      "cost": "设计最早 12-30 才能开工，就算不闭环返修也要到 01-04。缩范围已经保不住 12-25，还丢掉了返修这一段的实测。",
+      "patch": {
+        "removeItems": [
+          "DEMO-NP1-T07",
+          "DEMO-NP1-T08"
+        ],
+        "items": {
+          "DEMO-NP1-M3": {
+            "reworkWaiver": "返修项只登记责任人和计划日，不在本期闭环",
+            "acceptanceCriteria": [
+              "每件物料有一张逐项填写的验收单和初审结论",
+              "每条返修项登记了责任人和计划完成日",
+              "每件记下提交、审核出结论两个时间点"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "O2",
+      "kind": "add-resource",
+      "label": "设计 12-24、审核 12-25 各补一个时段，返修不闭环",
+      "cost": "要两个团队各补一个时段，得对方负责人点头；同时放弃返修闭环，结论只能说「初审走得通」。初审和业务验收挤在 12-25 同一天，审不完就破期限。",
+      "patch": {
+        "people": {
+          "design": {
+            "extraDates": [
+              "2026-12-24"
+            ]
+          },
+          "review": {
+            "extraDates": [
+              "2026-12-25"
+            ]
+          }
+        },
+        "removeItems": [
+          "DEMO-NP1-T07",
+          "DEMO-NP1-T08"
+        ],
+        "items": {
+          "DEMO-NP1-M3": {
+            "reworkWaiver": "返修项只登记责任人和计划日，不在本期闭环",
+            "acceptanceCriteria": [
+              "每件物料有一张逐项填写的验收单和初审结论",
+              "每条返修项登记了责任人和计划完成日",
+              "每件记下提交、审核出结论两个时间点"
+            ]
+          },
+          "DEMO-NP1-M4": {
+            "dependsOnItems": [
+              {
+                "itemId": "DEMO-NP1-M3",
+                "sameDay": true
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "O3",
+      "kind": "extend",
+      "label": "延到 01-08，返修和复审走完",
+      "recommended": true,
+      "recommendReason": "设计的档期已经丢了一周，硬守 12-25 只能靠两边加时段再砍掉返修；延期是唯一还能把流程完整走一遍的排法。",
+      "cost": "结论比原期限晚 9 个工作日。12-30、12-31、01-06、01-07 四个档期一个都不能丢。",
+      "patch": {
+        "setDeadline": "2027-01-08"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "S2",
+      "label": "假设 A2 不成立：设计周三之外也能做书面返修（按 01-04 能改算）",
+      "assumptionId": "A2",
+      "patch": {
+        "people": {
+          "design": {
+            "extraDates": [
+              "2027-01-04"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "changeLog": [
+    {
+      "revision": 2,
+      "at": "2026-12-21T10:00:00+08:00",
+      "reason": "模拟变更输入（为演示前后对照自拟，不是任何人的真实答复）：设计 12-23 的档期被占；提需人说第二件物料的 Brief 周二才能给齐。",
+      "changes": [
+        {
+          "itemId": "people:design",
+          "why": "设计 12-23 来不了，最早 12-30 开工"
+        },
+        {
+          "itemId": "DEMO-NP1-T02",
+          "why": "第二件物料的 Brief 周二才齐，工期从 1 天改成 2 天"
+        },
+        {
+          "itemId": "charter",
+          "why": "补一条假设 A9（只丢这一个周三），要问的问题跟着换"
+        },
+        {
+          "itemId": "options",
+          "why": "原来的三个方案都建立在 12-23 能开工上，重写；「只测一件」已无意义，删掉"
+        }
+      ]
+    }
+  ]
+}
