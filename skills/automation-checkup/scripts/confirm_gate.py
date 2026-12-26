@@ -3,7 +3,7 @@
 
 SKILL.md 的 frontmatter 把它挂成 PreToolUse 钩子，只在用了本 skill 的会话里生效。它只会拦，不替任何操作批准。
 命令末尾写 `# 他说：「…」`，这里去会话记录里找出是他哪条消息，再拿整条消息核对：命令动的每个对象，都要和他点到的编号、名字或显示名对得上，他没叫停、不是在问、后来也没收回。
-他只回了「可以」的，再写 `问过：「…」`，核对上一条答复里确实这么问过。「都处理」「你看着办」只够挪走清单里列过的残留文件。不分析句子，拿不准就拦，代价是多问一句。
+他只回了「可以」「重启吧」的，再写 `问过：「…」`，核对上一条答复里确实这么问过。「都处理」「你看着办」只够挪走清单里列过的残留文件。点名的那句有一个字没认出来就拦，代价是多问一句。
 """
 import glob
 import json
@@ -31,12 +31,29 @@ INNER = re.compile(r"(?:\$|(?<!\S)[<>])\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 QUOTED = re.compile(r"'([^']*)'|\"((?:\\.|[^\"\\])*)\"|\\(.)", re.S)
 SCAN = re.compile(r"(?<![^\s;&|()])\#[^\n]*|(?P<to>(?:&|(?<![^\s;&|()])\d+)?(?:>[>|]?(?!\()|<<<|<(?![<(]))(?:(?P<fd>&[\d-]+)|&(?!&))?)"      # 词首的注释；重定向
                   r"|(?P<end>[;&|()\n]+|(?<![^\s;&|()])[{}](?![^\s;&|()]))|(?P<word>(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\s;&|()<>])+)", re.S)
-# 认他的话只用这四张短词表：叫停、在问、纯同意、不能当显示名的通用词。够用就停，拿不准的一律拦
-HOLD = (r"先[别不](?!删)|(?<![特分区级类识个性差告辨])别(?![的人处家忘删])|(?<!能)不能(?!再?[等拖])|(?<!可)不可以|(?<![行是])不行(?!了)|(?<!是)不是|取消|[撤收]回|算了|忽略|跳过|(?<![a-z])(?:pass|skip)(?![a-z])|暂缓|除了|[以之除]外|我自己(?!看)|我来(?=[弄搞处重\W]|$)|没[让叫说]|[留放]着|"
-        r"先[留放等跟问告]|等.*再|等[我等会]|(?:[天点晚会儿周头午末]|(?<!然)后)再|再[说看想]|(?:(?:^|[,。;!?\n])\W*(?:先?停(?:一?下)?|暂停|等一?[下会]|慢着|打住|stop|不了)|不(?:[用要必]|需要)了?)\W*(?:$|[,。;!?\n])|(?<![要能是行好可会])不(?:[用要必想该许准再得能]|可以|需要){0,2}[把给去]?\s*"
-        r"(?:重启|启动|处理|执行|恢复|加载|触发|结束|下线|更新|升级|继续|停(?![地的报重])|[动弄修改跑挪移开关杀装做搞管碰换卸])")
-ASKING = r"\?|吗|呢|么\W*$|(.)[不没]\1|什么|怎么|为啥|多久|哪[个些里条]|如何|是否|干嘛|好像|已经|[启理动弄修跑复挪删做搞]过|^\W*[再先帮我你去]*(?:看看|看一?下|查一?下)|^(?!.*[把将给]).*[停挂坏断死崩]了\W*$"
-YES = r"可以|行|好|对|是的|确认|同意|嗯|ok|按推荐|没问题|就这么办|做吧|[的了吧呀啊哦哈]"
+# 认他的话。点名的那一小句要整句都认得才算点头：对象，加动手或同意的词，加客气话，多出一个字都不算，代价是多问一句。
+# 没点名的小句、他后来说的话没法整句认，只认叫停。
+ENDS = "停(?:[用掉止]|一?下)?|关掉?|下线|卸载|结束|杀掉?"
+DO = rf"处理|重[启起开]|启动|恢复|加载|触发|执行|运行|补跑|重跑|跑|拉起来?|修|弄|搞[定起]?|做|整|干|办|安排上?|走起|冲|开[干工]|(?<=直接)上|解决|救活|选|更新|升级|改|换|挪[走到]?|移走|删掉?|清理|动手|(?<=可以)动|动(?=\s*[第\da-z])|go|restart|{ENDS}"
+NOD = "可以?|行|好[的呀啊吧]?|对|是的|确认(?!一?下)|我?同意|允许|批?准了?|批了|通过|嗯|ok|yes|要的?|需要|没意见|[按照](?:推荐|建议|你说)的?|就?这么[办做干来]|照办|推荐|继续|开始"
+SOFT = (r"[帮给替]我|麻烦|劳驾|[您请]|谢谢|辛苦|你来?|先?备份[完好]?再|了吧|(?<=[启起动理弄修跑来下])(?:看看|试试)|一?下子?|一次|掉|直接|马上|立刻|立即|现在|赶紧|赶?快点?|尽快|今天|(?<![启起动理弄修跑做搞办挪])的话|顺便|一[起并]|"
+        r"全部?|所有|服务|任务|机器人|程序|进程|文件|残留|[一两三四五六七八九十几\d]+个|[那这第条个项号它来也都就先再只把给去从和跟与及的吧啊呀哈呗哦啦]")
+TELL = r"(?<=\w)[完好]了?(?:再|就|请)*(?:告诉|跟|和|叫|喊|发|通知)我[^,]*$"                          # 弄完告诉我
+BROAD = "全部|所有|都|随便|(?:你|自己)*看着[办处弄来]?|你定|(?<!没)问题|别的|其[他它余]|剩下"          # 没点到哪一条
+VERB = r"(?:重[启起]|启动|处理|执行|恢复|加载|触发|下线|更新|升级|[太着]*急|忙|管(?!我)|[动弄修改跑挪移开关杀装做搞碰换卸断批](?![砸坏错乱丢漏]))"
+LATER = r"[明后改]天|[明今]早|今晚|晚[上点些]|[下早]午|凌晨|周末|下[次周个班]|回头|[以之稍然过]后|待会儿?|过.?会儿?|一会儿?|\d+\s*点|[二两三四五六七八九十]+点"
+HOLD = "|".join((
+    rf"(?:(?<![特分区级类识性差告辨])(?<!(?<![那这])个)[别甭勿莫]|(?<![要能是行好可会])不(?:[用要必想该许准再得能]|可以|需要)*|没必要|无需|无须|不必|禁止|暂不)(?:直接|再|去|来|把|给|往下)*\s*(?:{VERB}|继续|了?\W*$)|不(?:行|合适|方便)\W*$",   # 别动、不用处理了
+    r"先[别不](?!删)|先停|(?<![别不])停(?:一?下|一停|手|止|[了吧]*\W*$)|等(?:等|一?[下哈]|会儿?)?\W*$|等.*再|等[我会](?!帮)|等(?![你它]).{0,4}完",
+    r"(?<!\w)(?:先|都|全|部|你)*(?:停+\W*$|暂停|慢(?![慢点])|且慢|打住|住手|稍等|缓|放一?放|搁|撤|回退|退回|忽略|[跳略]过|(?:no|stop|wait|cancel|hold|pass|skip|abort)(?![a-z]))",
+    r"取消(?!了)|[中终]止|推迟|反悔|作废|收回|撤[回销]|算[了啦]|保[留持]|[留放搁歇]着|[按撂放][住下]|到此为止|先到|先这样|不同意|拒绝|不对(?!外)|不算|情况|换个|^你说(?!的)|如果|要是|万一|假如|不是(?![卡挂停])|改主意|没[让叫说]|除|以外|之外|不[含包]",
+    r"(?<![帮给替])我(?:自己(?!看)|(?:来|会|去|先|再|已经|刚|晚上)*(?:来(?:吧|了)?\W*$|弄|处理|重启|搞|做|修|改|看看|看一?下|想想|想一?下|问[问下一清]|确认|考虑))|先(?:给|让|跟|和|告诉)我|先问",   # 他自己来、先跟他说
+    r"交给我|归我|归.*管|让(?:它|.*(?:来|弄|处理))|(?<!没)(?<!没人)在用|正用着|(?<!没)有人|(?:已经?|自己|又|它).*(?:好|能用|正常|处理|重启|恢复)了|(?:重启|处理|弄|恢复)过了|正常了",                    # 别人在管、有人在用、已经好了
+    rf"(?:{LATER})\W*(?:$|吧|再|说|弄|做|处理|重启|\d)|(?<![启理弄修跑做完])后(?:再|吧)|再[说看想等]"))                                                                            # 往后推
+WRONG = r"[说搞点选弄看]错|错了|(?<!\d)(?<!\d )[改换]成?\W*(?:第?\d+\W*$|[a-z])|还是"   # 改口：不管说的是哪一条，都先停下
+ASKING = r"[?吗]|^(?!.*[着正]).*呢|么\W*$|(.)[不没]\1|(?<!没)什么|怎么|为啥|多久|哪|如何|是否|干嘛|啥"
+FINE = r"(?:不用|别)(?:再|来)*(?:问|请示|等我|告诉|跟我|管我|犹豫|拖)[^,]*|(?:如果|要是|还|万一)+(?:不行|不好|有问题|起不来|失败)[^,]*|(?:不行|不好|有问题|起不来|失败)了?(?:就|再|的话|请)[^,]*"   # 「不用问我」「不行再说」是交代，不是叫停
+DONE = r"(?<=[启起理弄修跑做搞忙办])[完好].*"                          # 「弄完再看」说的是做完以后
 WORDS = r"重启|启动|处理|恢复|加载|触发|执行|结束|清理|下线|停掉|挪[走到了]|删掉|更新|升级|继续|开始|服务|任务|问题|文件|机器人|配置|脚本|日志|进程|自动化|体检|计划|残留|备份|消息|电脑|一下|自己|看着|随便|全部|所有|现在|今天|建议|推荐|可以|同意|没问题|你定|都行"
 COMMON = WORDS + r"|[的了吧呢吗啊把都也先再就这那你他我它个条项去来给和跟与在是有要不没别弄修改停跑挪移做搞]"
 GIST = re.compile(rf"{COMMON}|(?=((?<![a-z0-9_.-])[a-z][a-z0-9_.-]+|(?:(?!{COMMON})[\u4e00-\u9fff]){{2}}))")   # 显示名：跳过通用词，取英文词和相邻两个汉字
@@ -44,7 +61,7 @@ GIST = re.compile(rf"{COMMON}|(?=((?<![a-z0-9_.-])[a-z][a-z0-9_.-]+|(?:(?!{COMMO
 NUMBER = r"(?:第\s*|(?<![a-z0-9_./#-])(?<![a-z0-9]:)(?<!pr )(?!\d+\s*(?:个(?!人)|项(?!目)|天(?!气)|[日周月年](?![报志])|[条份点次种遍倍秒件句]|小时|分钟)))(\d{1,3})(?![a-z0-9%]|[.:/-]\d)"
 HEAD, TITLE = r"(?:[^\w\n]|_){0,8}?" + NUMBER, r"^(?:#|---|\*\*[^*\n]+\*\*[ \t]*$)"
 ITEM = re.compile(rf"(?={TITLE}){HEAD}.*?(?={TITLE}|\Z)|^(?!  ){HEAD}.*?(?=^(?!  ){HEAD}|{TITLE}|\n\s*\n\w|\Z)", re.M | re.S)
-Clause = namedtuple("Clause", "text hits aim other hold ask")   # 他的一小句：原文、点到答复里哪几条、点到了什么没有、是不是在说别的、叫停、在问
+Clause = namedtuple("Clause", "text hits aim other hold ask clear")   # 他的一小句：原文、点到答复里哪几条、点到了什么没有、是不是在说别的、叫停、在问、整句都认得
 
 
 def names_of(base):
@@ -211,36 +228,74 @@ def talk(transcript):
 
 
 def norm(text):
-    """全角半角、大小写、「第一条」和「第 1 条」，都写成一种。"""
-    return re.sub(r"第\s*([一二三四五六七八九])(?=\s*[条个项])", lambda m: f"第{'一二三四五六七八九'.index(m[1]) + 1}", unicodedata.normalize("NFKC", text).lower())
+    """全角半角、大小写、「第一条」和「第 1 条」、「一号」和「1 号」，都写成一种。「不急，慢慢来」是在说别赶，不是叫停。"""
+    text = re.sub(r"第\s*([一二三四五六七八九])(?=\s*[条个项号])|(?<!十)([一二三四五六七八九])(?=号)", lambda m: f"第{'一二三四五六七八九'.index(m[1] or m[2]) + 1}", unicodedata.normalize("NFKC", text).lower())
+    return re.sub(r"[别不][用要]?[太着]*急(?=.*慢慢)", "", re.sub(r"第\s*(\d+)\s*(?=[条个项号])", r"第\1", text))
 
 
 @lru_cache(maxsize=None)
 def blocks(answer):
     """答复拆成 [(编号, 文字, 开头那截的显示名)]。第 N 条从行首标着 N 的那一行起，到下一个编号、标题或隔了空行另起的一段为止；别的行各算一块，编号是 0。"""
-    text = norm(re.sub(r"(?=[①-⑳])", "\n", answer))
+    text = norm(re.sub(r"(?=[①-⑳])|(?<=[：；])(?=\d{1,3} \S)", "\n", answer))   # 体检草稿里「注意：3 …；12 …」一行写好几条
     parts = [(int(m[1] or m[2]), m[0]) for m in ITEM.finditer(text)] + [(0, line) for line in ITEM.sub("", text).splitlines()]
     return [(n, part, {*GIST.findall(re.split(r"[,。;:!?\n]", part.strip())[0])} - {""}) for n, part in parts]
 
 
-def reading(text, answers):
-    """把他这条消息拆成一小句一小句。answers 是他说这话之前的答复，近的在前。"""
+def says(text, names):
+    """写着名字才算；连着更长的不算：card-bot-2 不是 card-bot，cn.x.plist.bak 不是正在用的 cn.x.plist。"""
+    return any(re.search(r"(?<![a-z0-9_.-])" + re.escape(n) + r"(?![a-z0-9_-]|\.(?!plist(?!\.?[a-z0-9_-]))[a-z0-9])", text) for n in names)
+
+
+def reading(text, answers, names):
+    """把他这条消息拆成一小句一小句。answers 是他说这话之前的答复，近的在前；names 是命令动的那些对象的叫法。"""
+    lists = [blocks(a) for a in answers]
+    english = {w for listed in lists[:3] for *_, title in listed for w in title if w.isascii()}   # 答复里列过的英文名字
     def pointed(said):   # 按编号：最近一条列到它的答复；按显示名：开头和它最像的那一条，有两条一样像就不算
-        out, words = [t for n in re.findall(NUMBER, said) for t in next(filter(None, ([t for k, t, _ in blocks(a) if k == int(n)] for a in answers)), [])], {*GIST.findall(said)} - {""}
-        for listed in map(blocks, answers) if words else []:
+        out, words = [b for n in re.findall(NUMBER, said) for b in next(filter(None, ([b for b in listed if b[0] == int(n)] for listed in lists)), [])], {*GIST.findall(said)} - {""}
+        for listed in lists if words else []:
             best = max((len(words & title) for *_, title in listed), default=0)
-            top = [(n, t) for n, t, title in listed if best and len(words & title) == best]
-            out += [t for _, t in top] if len({n for n, _ in top if n}) < 2 else []
+            top = [b for b in listed if best and len(words & b[2]) == best]
+            out += top if len({n for n, *_ in top if n}) < 2 else []
         return out
+    def left(said, known, extra=""):   # 去掉对象、动手和同意的词、客气话，还剩什么
+        said = re.sub("((?:把|可以|给我).+)了$", r"\1", said.rstrip(" ,~"))
+        said = re.sub(FINE, "", said)
+        for name in sorted(names, key=len, reverse=True):
+            said = said.replace(name, " ")
+        named = {i for m in GIST.finditer(said) if m[1] in known for i in range(*m.span(1))}
+        return re.sub(rf"{NUMBER}|{TELL}|{DO}|{NOD}{extra}|{SOFT}|[^\w?]|_", "", "".join(" " if i in named else c for i, c in enumerate(said)))
+    def clause(said, other):
+        hits = pointed(said)
+        aim, extra = bool(hits or re.search(NUMBER, said) or english & {*GIST.findall(said)} or says(said, names)), f"|没问题|没事|没关系|{BROAD}"
+        known = not left(said, english.union(*(title for *_, title in hits)), "" if aim else extra)
+        verb = re.search(f"{DO}|{NOD}" + ("" if aim else extra), said)
+        return Clause(said, [t for _, t, _ in hits], aim, other, bool(re.search(HOLD, re.sub(f"{FINE}|{DONE}" + (r"|停(?:[用掉了]|一?下)?\W*$" if aim else ""), "", said))), bool(re.search(ASKING, said)), known and bool(aim or verb)), known and not verb
     out = []
     for sentence in re.split(r"[。;!\n]|(?<=\?)", norm(text)):
-        for i, half in enumerate(re.split(r"(?=(?:先?(?:别|不[要用]?)[动碰管弄改]?)?(?:别的|其他|其它|其余|剩下|另外))", sentence, maxsplit=1)):   # 从「别的」「别动别的」往后，说的是别人
-            parts = [p.strip() for p in re.findall(r"(?:[\d\s、和第条号]+,)*[^,]+(?:,[\d\s、和第条号]+(?![^,]))*", half) if re.search(r"\w", p)]   # 「1，2 先别动」是一句，「修 1，2 先别动」是两句
-            hits = [pointed(p) for p in parts]
-            aims = [bool(hit or re.search(NUMBER + "|[a-z][a-z0-9_-]{2,}", p)) for p, hit in zip(parts, hits)]
-            doubt = half.strip()[-1:] == "?" and aims[-1:] == [False]   # 「重启它，会不会丢消息？」
-            out += [Clause(p, hit, aim, i > 0, bool(re.search(HOLD, p)), doubt or bool(re.search(ASKING, p))) for p, hit, aim in zip(parts, hits, aims)]
+        for i, half in enumerate(re.split(r"(?<!把)(?=(?:先?(?:别|不[要用]?)[动碰管弄改]?)?(?:别的|其他|其它|其余|剩下|另外|后面的))", sentence, maxsplit=1)):   # 从「别的」「别动别的」往后，说的是别人
+            start = len(out)
+            for part in re.findall(r"(?:[\d\s、和第条号]+,)*[^,]+(?:,[\d\s、和第条号]+(?![^,]))*", re.sub(rf"(?<![^\s,])(?:{FINE})", "", half)):   # 「1，2 先别动」是一句，「修 1，2 先别动」是两句
+                first, wait = len(out), ""
+                for word in re.sub(rf"((?:{DO}).*?)\s(?:看看|试试)$", r"\1", part.strip()).split():   # 他常拿空格当逗号：「1 做 2 先不管」。只有编号、名字、虚词的那一截跟着后面走，后面没有了就跟前面
+                    wait = f"{wait} {word}".strip()
+                    got, bare = clause(wait, i > 0)
+                    if not bare:
+                        out, wait = [*out, got], ""
+                if wait and re.search(r"\w", wait):
+                    out[first:] = [*out[first:-1], clause(f"{out[-1].text} {wait}", i > 0)[0]] if len(out) > first else [clause(wait, i > 0)[0]]
+            if out[start:] and half.strip()[-1:] == "?" and not out[-1].aim:   # 「重启它，会不会丢消息？」
+                out[start:] = [c._replace(ask=True) for c in out[start:]]
     return out
+
+
+def agreed(clauses, means):
+    """点头的小句：点到它、整句都认得；或者点到它只是在说情况，紧跟着一小句没点名的「重启一下」。"""
+    for c, after in zip(clauses, [*clauses[1:], None]):
+        if means(c) and not c.hold and not c.ask:
+            if c.clear:
+                yield c.text
+            elif after and after.clear and not (after.aim or after.other or after.hold or re.search(BROAD, after.text)) and re.search(DO, after.text):
+                yield after.text
 
 
 def refusal(note, found, transcript):
@@ -250,30 +305,34 @@ def refusal(note, found, transcript):
         return (f"这一步会动他的电脑：{'、'.join(dict.fromkeys(f'{a} {t}'.strip() for a, t, _ in found))}。先停下问他：要处理的每一条都写清任务名、动什么、会不会对外发东西、怎么回退，要登录或换凭据的写明得他自己来；他点名哪条再做哪条。"
                 "他已经点名的，在命令末尾加注释 `# 他说：「照抄他点名的那句」` 再执行；他只回了「可以」的，注释里再加 `问过：「照抄你问他的那句」`。「都处理」「你看着办」不算点名（只挪残留文件的，列过清单就算）。")
     flat = lambda text: re.sub(r"[\s*`]+", "", norm(text))
-    # 写着名字才算；连着更长的不算：card-bot-2 不是 card-bot，cn.x.plist.bak 不是正在用的 cn.x.plist
-    says = lambda text, names: any(re.search(r"(?<![a-z0-9_.-])" + re.escape(n) + r"(?![a-z0-9_-]|\.(?!plist(?!\.?[a-z0-9_-]))[a-z0-9])", text) for n in names)
     said = talk(transcript)
     at = max((i for i, (his, text) in enumerate(said) if his and flat(quote[1]) in flat(text)), default=None)
     if at is None:
         return f"在他的消息里找不到「{quote[1]}」。要一字不差照抄他说过的话；他没说过，就先问他。"
     before = lambda i: [text for his, text in reversed(said[:i]) if not his][:200]
-    text, last, clauses = said[at][1], "".join(before(at)[:1]), reading(said[at][1], before(at))
-    holds = [(c, i == at or len(re.sub(r"\W", "", t)) <= 8, c.text if i == at else t[:40]) for i, (his, t) in enumerate(said) if his and i >= at and re.search(HOLD, norm(t)) for c in reading(t, before(i)) if c.hold]      # 连同他后来收回的
-    plain = not re.sub(YES + r"|[\W_]", "", norm(text)) and not any(c.ask for c in clauses)   # 整条只有「可以」「好的」
-    broad = any(not c.aim and not c.hold and not c.ask and (plain or re.search(WORDS, c.text)) for c in clauses)   # 没点到哪一条，可意思是让动手：「都处理吧」「你看着办」
+    every = {n for _, _, names in found for n in names}
+    text, last, clauses = said[at][1], "".join(before(at)[:1]), reading(said[at][1], before(at), every)
+    stops = [(c, f"他说了「{c.text}」，意思是先别动。停下，等他再说。") for c in clauses if c.hold]
+    stops += [(c, f"他接着在问「{c.text}」。先回答，等他说动再动。") for c in clauses if c.ask and not c.aim and not re.search("[看试查]|告诉|核实", c.text)]
+    after = [(c, t[:40], re.search(WRONG, norm(t))) for i, (his, t) in enumerate(said) if his and i > at for c in reading(t, before(i), every)]
+    stops += [(c._replace(aim=c.aim and not wrong), f"他后来说了「{t}」，意思是先别动。停下，等他再说。") for c, t, wrong in after if c.hold or wrong]
+    plain = bool(clauses) and all(c.clear and not (c.aim or c.other or c.hold) for c in clauses) and not re.search(BROAD, norm(text))   # 整条只有「可以」「重启吧」
+    broad = any(c.clear and not (c.aim or c.hold or c.ask) for c in clauses)   # 没点到哪一条，可意思是让动手：「都处理吧」「你看着办」
+    wakes = re.search(r"\blaunchctl\s+(?:kickstart|start|load|bootstrap)\b|\bhermes\b.*\b(?:run|resume|restart|start)\b", note)
     for action, thing, names in found:
         means = lambda c: any(says(t, names) for t in [c.text, *c.hits])
         name = min(names, key=len) if names and action == "启停任务" else thing or action
-        held = next((words for c, alone, words in holds if means(c) or alone and not c.aim and not c.other), "")
-        go = [c.text for c in clauses if means(c) and not c.hold and not c.ask]
+        held = next((why for c, why in stops if means(c) or not c.aim and not c.other), "")
+        go = list(agreed(clauses, means))
         tidy = broad and action == "挪残留"
         reason = next(why for hit, why in (   # 从上往下，第一条对上的算数
             (not names or re.search("[$\2]", "".join(names)), f"命令里看不出动的是哪一个（{action} {thing}）。把名字直接写进命令，别用变量。"),
-            (held, f"他说了「{held}」，意思是先别动。停下，等他再说。"),
-            (action == "删" and not any("删" in c and not re.search("[不别].{0,4}删", c) for c in go), "不删，只挪：挪到 ~/Library/LaunchAgents.retired/<今天日期>/，并在同目录的 说明.txt 记一行怎么挪回。"),
-            (go or tidy and says(norm(last), {norm(thing)}) or plain and asked and flat(asked[1]) in flat(last) and says(norm(asked[1]), names), ""),
+            (held, held),
+            (action == "删" and not any("删" in c for c in go), "不删，只挪：挪到 ~/Library/LaunchAgents.retired/<今天日期>/，并在同目录的 说明.txt 记一行怎么挪回。"),
+            (go and wakes and all(re.search(ENDS, c) and not re.search("重启|启动|再", c) for c in go), f"他说的是「{'，'.join(go)}」，这条命令会让它跑起来。"),
+            (go or tidy and says(norm(last), {norm(thing)}) or plain and asked and flat(asked[1]) in flat(last) and re.search(f"{ASKING}|回|确认|同意|点头", norm(asked[1])) and says(norm(asked[1]), names), ""),
             (tidy, f"上一条答复里没写出 {thing}。先把要挪的文件名一个个列给他看，再请他点头。"),
-            (plain, f"他只回了「{text}」，没点名。注释里再加 `问过：「…」`，一字不差照抄你上一条里问他的那句，那句里要写着 {name}；没这么问过就先问。"),
+            (plain, f"他只回了「{text}」，没点名。注释里再加 `问过：「…」`，一字不差照抄你上一条里问他的那句（要是在问他动不动，不能只是说情况），那句里要写着 {name}；没这么问过就先问。"),
             (any(map(means, clauses)) or all(c.ask for c in clauses), f"「{text[:40]}」不是叫你动手。先告诉他要做什么、怎么回退，等他同意。"),
             (re.search(NUMBER, norm(text)), f"第 {'、'.join(re.findall(NUMBER, norm(text)))} 条里没写到 {name}，先把要动的任务名写给他看，再请他点一次。"),
             (True, f"「{text[:40]}」没点名是 {name}（「都处理」不算点名）。一次只问一条：做什么、会不会对外发东西、怎么回退，让他回「处理 <编号或名字>」。")) if hit)
