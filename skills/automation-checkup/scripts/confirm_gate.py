@@ -24,7 +24,8 @@ WRAPPERS, RUNNERS = map(set, ("sudo nohup nice time exec env command builtin xar
 AGENTS, MOVES = "Library/LaunchAgents", "mv|cp|ln|install|rsync|ditto"
 EDITS = r"(?:tee|chmod|chown|touch|truncate|(?:sed|perl) (?:.* )?-[a-zE]*i|plutil (?:.* )?-(?:replace|insert|remove|convert)|defaults (?:write|delete|import)|PlistBuddy .*-c \W?(?!\W|Print))\b"
 # 命令整个没看懂时的退路：照字面认，像动手的就算
-RAW = rf"\blaunchctl\s+(?:{LAUNCHCTL})\b|\b(?:kill|pkill|killall|hermes)\b|\bcrontab\b(?!\s+-l\b)|(?:>|\b(?:(?:rm|unlink|trash|{MOVES})\b|{EDITS}))[^\n]*{AGENTS}\b(?!\.)"
+RAW = rf"\blaunchctl\s+(?:{LAUNCHCTL})\b|\b(?:kill|pkill|killall|hermes)\b|\bcrontab\b(?!\s+-l\b)|(?:>|\b(?:(?:rm|unlink|trash|{MOVES})\b|{EDITS}))[^\n]*{AGENTS}(?![\w.-])"
+INSIDE = re.compile(rf"{AGENTS}(?![\w.-])")   # 正在用的那个文件夹；LaunchAgents.retired、LaunchAgents-备份 不是
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"\\]?)(\w+)['\"]?([^\n]*)\n(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|$)", re.S)
 INNER = re.compile(r"(?:\$|(?<!\S)[<>])\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 QUOTED = re.compile(r"'([^']*)'|\"((?:\\.|[^\"\\])*)\"|\\(.)", re.S)
@@ -76,7 +77,7 @@ def tasks(home, hint=""):
 
 def called(path, home):
     """要点名才能动的东西，返回它在话里能怎么叫：LaunchAgents 里的、Hermes 的任务表、登记的脚本、装着这些脚本的目录。别的返回空集。"""
-    base, real, agent = os.path.basename(path), os.path.realpath(path), AGENTS in path or path.endswith("/cron/jobs.json")
+    base, real, agent = os.path.basename(path), os.path.realpath(path), INSIDE.search(path) or path.endswith("/cron/jobs.json")
     owners = [names for names, files in tasks(home, base) if any(f == real or not agent and f.startswith(real + "/") for f in files)]
     owners += [names_of(base) if ".plist" in base else {base}] if agent else []
     return {base}.union(*owners) if owners else set()
@@ -140,7 +141,7 @@ def actions(command, cwd, home):
     for words, files, here, run, fed in walk(command, str(cwd), home, values):
         program, args, plain = os.path.basename(words[0]), words[1:], [a for a in words[1:] if a[:1] not in ("", "-")]
         line, touched = " ".join([program, *args]), []
-        full = lambda w: os.path.normpath(os.path.join(here, home / AGENTS if w[:1] == "\2" and AGENTS in show(w) else "", w))   # $(ls ~/Library/LaunchAgents/…) 算出来的，也是那里面的
+        full = lambda w: os.path.normpath(os.path.join(here, home / AGENTS if w[:1] == "\2" and INSIDE.search(show(w)) else "", w))   # $(ls ~/Library/LaunchAgents/…) 算出来的，也是那里面的
         paths = lambda: [p for w in plain for p in (glob.glob(full(w)) if re.search(r"[*?\[]", w) else []) or [full(w)]]
         if re.match(rf"launchctl (?:{LAUNCHCTL})\b", line):
             targets = [a for a in plain[1:] if not re.fullmatch(r"(?:gui|user|pid|login)/[^/]+/?|system/?", a)][plain[0] == "kill":]   # kill 后面先写信号
@@ -167,7 +168,7 @@ def actions(command, cwd, home):
             touched = [("改项目依赖", p) for p in dict.fromkeys([here, *paths()]) if not f"{home}/".startswith(p.rstrip("/") + "/")]
         elif os.path.isfile(run) and not {"--check", "-n", "-m"} & set(args):
             touched = [("手动跑一次任务", run)]
-        found += [(action, os.path.basename(path), called(path, home)) for action, path in touched + [("改配置或脚本", f) for f in files if not re.search(rf"^/dev/|{AGENTS}\.", f)]]
+        found += [(action, os.path.basename(path), called(path, home)) for action, path in touched + [("改配置或脚本", f) for f in files if not f.startswith("/dev/")]]
     return list(dict.fromkeys((action, show(thing), frozenset(norm(n) for n in names if len(n) > 1)) for action, thing, names in found if names))
 
 

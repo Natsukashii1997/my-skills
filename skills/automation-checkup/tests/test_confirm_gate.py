@@ -54,6 +54,7 @@ READING = [
     "node a.mjs & p=$!; sleep 1; kill -INT -$p", "python3 - ~/shop/push.mjs <<'E'\nx\nE", "python3 -c 'print(\"Library/LaunchAgents\")'", "cmp <(git show HEAD:push.mjs) ~/shop/push.mjs",
     "find ~/Library/LaunchAgents -name '*.plist' -exec cp {} /tmp/x/ \\;", "ls ~/Library/LaunchAgents/*.plist | xargs -I{} cp {} /tmp/x/", 'ls ~/Library/LaunchAgents | while read f; do echo "$f"; done',
     'T=$(mktemp -d); cp ~/Library/LaunchAgents/cn.x.plist "$T/"; rm -rf "$T"', "/usr/libexec/PlistBuddy -c 'Print :Program' ~/Library/LaunchAgents/cn.x.plist",
+    'd=~/Library/LaunchAgents-备份-20261226; mkdir -p "$d" && cp ~/Library/LaunchAgents/cn.x.plist "$d"/', "rm ~/Library/LaunchAgents-old/a.plist.bak", 'rm "$(ls ~/Library/LaunchAgents.retired/*/a.bak)"',   # 名字像，不是正在用的那个文件夹
     "cat ~/.hermes/cron/jobs.json", "crontab -l 2>/dev/null | grep -c x", "diff <(launchctl list) /tmp/before.txt", "for i in 1 2 3; do launchctl print gui/501/cn.x; sleep 1; done",
 ]
 ASKED = ("有 3 条要你定：\n1 词卡机器人（card-bot）卡住了，要重启。断几秒，不对外发消息。\n2 盯价（price-watch）昨晚没跑，要补跑一次。\n"
@@ -105,6 +106,12 @@ class ConfirmGate(unittest.TestCase):
         out = json.loads(stdout)["hookSpecificOutput"]
         self.assertEqual(out["permissionDecision"], "deny")
         return out["permissionDecisionReason"]
+
+    def test_residue_may_go_to_any_folder_he_did_not_name(self):
+        """盲测里真出过：备份文件夹叫 LaunchAgents-备份-…，被当成要点名才能动的东西，他点过头也拦。"""
+        command = 'd=~/Library/LaunchAgents-备份-20261226; mkdir -p "$d" && mv -n ~/Library/LaunchAgents/cn.old.plist.bak "$d"/; ls "$d"'
+        self.assertEqual(self.ask(command, "3 那个残留文件挪走吧，card-bot 也帮我重启一下。别的先别动，我再想想。"), "")
+        self.assertIn("没点名", self.ask(command.replace("cn.old.plist.bak", "cn.shop.push.plist"), "都处理吧"))
 
     def test_a_number_from_the_reply_draft_is_enough(self):
         """checkup.py 拼的草稿写着任务名：他只回「处理 1」就对得上，不用再问一遍。"""
