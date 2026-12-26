@@ -1813,7 +1813,7 @@ def with_sleep(ctx: Context, start: dt.datetime, end: dt.datetime, problem: str,
     """把那段时间的睡眠和开关机记录接到「问题」后面，再定「怎么办」：睡着加关机占一半以上，换成没开着的建议；
     看得到的那部分里一多半确实开着，用 awake_advice（pmset 只留几天，更早的不算进来）；其余说不准，原样返回。
     catch_up：错过的醒来、开机后都会补跑，占比不说明问题，开着够久还没跑就不怪睡眠和关机。
-    every：每隔多少秒跑一次。最近一次醒来或开机后一直开着、够跑 2 次了还没跑，之前睡多久、关多久都不算理由。"""
+    every：每隔多少秒跑一次。每一段开着的时间各算够跑几次，加起来够 2 次还没跑，睡多久、关多久都不算理由。"""
     hit = sleep_check(ctx, start, end)
     if hit is None:
         return problem + NO_PMSET + NO_LAST, advice
@@ -1826,12 +1826,13 @@ def with_sleep(ctx: Context, start: dt.datetime, end: dt.datetime, problem: str,
             text += f"电脑开着约 {_fmt_dur(on)}，也没补跑。"
         return problem + text, SLEPT_ADVICE if window * (1 - down) < grace else advice
     up, now, state = spans[-1]
-    since = (now - up).total_seconds() if up > start and state != SLEEP else 0
-    enough = every and since >= max(2 * every, ctx.cfg["grace_minutes"] * 60)   # 跑得再勤，刚醒也留这么久
-    if enough and state == ON:
-        text += f"{up:%m-%d %H:%M} 醒来或开机后一直开着，够跑 {int(since // every)} 次也没跑。"
+    since, grace = (now - up).total_seconds(), ctx.cfg["grace_minutes"] * 60
+    runs = sum(int((b - a).total_seconds() // every) for a, b in _clip(spans, start, now if since >= grace else up, ON)) if every else 0   # 跑得再勤，刚醒也留这么久
+    if runs >= 2:
+        if on < window:   # 一直开着的，前面已经说了不是睡眠和关机耽误的
+            text += f"电脑开着的时间一共够跑 {runs} 次，一次也没跑。"
         advice = awake_advice
-    elif down >= 0.5 and not enough:   # 够久了，可看不到开关机或睡眠记录的：不知道是不是一直开着，维持说不准
+    elif down >= 0.5 and not (every and state == BLANK and up > start and since >= max(2 * every, grace)):   # 够久了，可看不到开关机或睡眠记录的：不知道是不是一直开着，维持说不准
         advice = SLEPT_ADVICE
     elif awake_advice and on * 2 > window - _secs(spans, start, end, BLANK):
         advice = awake_advice

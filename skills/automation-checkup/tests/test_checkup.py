@@ -800,7 +800,7 @@ class SleepAndProxyTests(unittest.TestCase):
         self.assertEqual(fresh.runner.history, [])   # 没有该跑没跑的，两种记录都不读
 
     def test_time_to_run_twice_since_wake_is_no_excuse(self):
-        """每隔 N 分钟跑的：夜里睡掉大半段，可醒来后一直开着、够跑两次了还没跑，就不怪睡眠。"""
+        """每隔 N 分钟跑的：日志一停电脑就睡了，可醒来后一直开着、够跑两次了还没跑，就不怪睡眠。"""
         out = self.home / "out.log"
         out.write_text("ok\n")
         ts = dt.datetime(2026, 11, 4, 22, 0).timestamp()
@@ -812,10 +812,31 @@ class SleepAndProxyTests(unittest.TestCase):
                 (60, "Wake", "10:20", both, checkup.SLEPT_ADVICE),                   # 每分钟跑的，刚醒也先留 15 分钟
                 (3600, "DarkWake", "08:30", both, checkup.SLEPT_ADVICE),             # 维护唤醒不算醒
                 (3600, "Wake", "08:30", {checkup.PMSET}, checkup.UNSURE_ADVICE)):    # 关没关过机看不到
-            ctx = self.ctx(pmset_text(("Sleep", "2026-11-04 23:00"), (kind, f"2026-11-05 {at}")), tools, last_text())
+            ctx = self.ctx(pmset_text(("Sleep", "2026-11-04 22:00"), (kind, f"2026-11-05 {at}")), tools, last_text())
             f = next(f for f in self.job({"StartInterval": every, "StandardOutPath": str(out)}, ctx).findings if f.code == "missed")
             self.assertEqual(f.advice, advice, (every, kind, at, tools))
-            self.assertEqual("11-05 08:30 醒来或开机后一直开着，够跑 2 次也没跑" in f.problem, advice == checkup.REAL_ADVICE)
+            self.assertEqual("电脑开着的时间一共够跑 2 次，一次也没跑" in f.problem, advice == checkup.REAL_ADVICE)
+
+    def test_every_stretch_awake_counts_towards_missed_runs(self):
+        """每隔 N 秒跑的：窗口里每一段开着的时间各自算够跑几次，加起来够两次还没跑，就是真停了。"""
+        out = self.home / "out.log"
+        out.write_text("ok\n")
+        days = ("2026-11-05 23:00", "2026-11-06 09:00", "2026-11-06 23:00", "2026-11-09 09:00")   # 平日 9:00～23:00 开着，周末不开
+        naps, boots = (list(zip(kinds * 2, days)) for kinds in (("Sleep", "Wake"), ("shutdown", "reboot")))
+        for every, stopped, now, power, advice, runs in (
+                (7200, "11-05 15:00", "11-09 11:00", (naps,), checkup.REAL_ADVICE, 12),        # 周四 15:00 停，周一 11:00 体检：4 + 7 + 1
+                (7200, "11-05 15:00", "11-09 11:00", ((), boots), checkup.REAL_ADVICE, 10),    # 关机也一样；开机只精确到分钟，往晚里算，卡在整点的两段各少一次
+                (7200, "11-06 22:00", "11-09 11:00", (naps,), checkup.SLEPT_ADVICE, 0),        # 真是没开着：周五只剩 1 小时，周一只够 1 次
+                (7200, "11-06 20:00", "11-09 10:59", (naps,), checkup.SLEPT_ADVICE, 0),        # 零头不凑：3 小时和 1 小时 59 分各算各的，只够 1 次
+                (60, "11-06 22:59", "11-09 09:10", (naps,), checkup.SLEPT_ADVICE, 0),          # 刚醒 10 分钟，先留 15 分钟
+                (60, "11-06 22:50", "11-09 09:10", (naps,), checkup.REAL_ADVICE, 10)):         # 睡之前那 10 分钟就该跑了，和刚醒无关
+            with self.subTest((every, stopped, now)):
+                ts = dt.datetime.fromisoformat(f"2026-{stopped}").timestamp()
+                os.utime(out, (ts, ts))
+                ctx = power_ctx(*power, now=dt.datetime.fromisoformat(f"2026-{now}"))
+                f = next(f for f in self.job({"StartInterval": every, "StandardOutPath": str(out)}, ctx).findings if f.code == "missed")
+                self.assertEqual(f.advice, advice)
+                self.assertEqual(re.findall(r"一共够跑 (\d+) 次", f.problem), [str(runs)] if runs else [])
 
     def test_proxy_names_checked_values_never_reported(self):
         ctx = self.ctx(tools=set())

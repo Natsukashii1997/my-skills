@@ -1,126 +1,174 @@
 #!/usr/bin/env python3
-"""体检会话里的闸：启停、结束进程、改配置、手动触发，要带上常浩点名这一条的原话才放行。
+"""体检会话里的闸：启停、结束进程、改配置、手动触发，常浩点到的正是这一条才放行。
 
 SKILL.md 的 frontmatter 把它挂成 PreToolUse 钩子，只在用了本 skill 的会话里生效。它只会拦，不替任何操作批准。
-命令末尾写 `# 他说：「…」`，这里去会话记录里核对：真是他说的、点了名、不是「先别动」。
-他只回了「可以」的，再写 `问过：「…」`，核对上一条答复里确实这么问过。
-「都处理」「你看着办」不算点名，只够挪残留文件用。这句话指的是不是这一条，由 agent 判断。
+命令末尾写 `# 他说：「…」`，这里去会话记录里找出是他哪条消息，再拿整条消息核对：命令动的每个对象，都要和他点到的编号、名字或显示名对得上，他没叫停、不是在问、后来也没收回。
+他只回了「可以」的，再写 `问过：「…」`，核对上一条答复里确实这么问过。「都处理」「你看着办」只够挪走清单里列过的残留文件。不分析句子，拿不准就拦，代价是多问一句。
 """
+import glob
 import json
 import os
 import plistlib
 import re
 import shlex
 import sys
+import unicodedata
+from collections import namedtuple
+from contextlib import suppress
+from functools import lru_cache
 from pathlib import Path
 
-LAUNCHCTL = {"load", "unload", "bootstrap", "bootout", "kickstart", "kill", "stop", "start", "enable", "disable", "remove", "submit", "setenv", "unsetenv"}
-WRAPPERS = {"sudo", "nohup", "time", "exec", "env", "command", "builtin", "xargs", "caffeinate", "if", "then", "do", "else", "elif", "while", "until", "!"}
-SHELLS = {"bash", "sh", "zsh"}
-RUNNERS = SHELLS | {"node", "python", "python3", "ruby", "perl", "deno", "bun", "tsx"}
-PACKAGE = {"npm", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "poetry"}
-CHANGE_PACKAGE = {"install", "i", "add", "ci", "remove", "uninstall", "update", "upgrade", "sync"}
-AGENTS = "Library/LaunchAgents"
+LAUNCHCTL = "load|unload|bootstrap|bootout|kickstart|kill|stop|start|enable|disable|remove|submit|setenv|unsetenv"
+WRAPPERS, RUNNERS = map(set, ("sudo nohup nice time exec env command builtin xargs caffeinate if then do else elif while until ! function export local readonly declare".split(),
+                              "bash sh zsh node python python3 ruby perl deno bun tsx".split()))
+AGENTS, MOVES = "Library/LaunchAgents", "mv|cp|ln|install|rsync|ditto"
+EDITS = r"(?:tee|chmod|chown|touch|truncate|(?:sed|perl) (?:.* )?-[a-zE]*i|plutil (?:.* )?-(?:replace|insert|remove|convert)|defaults (?:write|delete|import)|PlistBuddy .*-c \W?(?!\W|Print))\b"
+# 命令整个没看懂时的退路：照字面认，像动手的就算
+RAW = rf"\blaunchctl\s+(?:{LAUNCHCTL})\b|\b(?:kill|pkill|killall|hermes)\b|\bcrontab\b(?!\s+-l\b)|(?:>|\b(?:(?:rm|unlink|trash|{MOVES})\b|{EDITS}))[^\n]*{AGENTS}\b(?!\.)"
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"\\]?)(\w+)['\"]?([^\n]*)\n(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|$)", re.S)
+INNER = re.compile(r"(?:\$|(?<!\S)[<>])\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
+QUOTED = re.compile(r"'([^']*)'|\"((?:\\.|[^\"\\])*)\"|\\(.)", re.S)
+SCAN = re.compile(r"(?<![^\s;&|()])\#[^\n]*|(?P<to>(?:&|(?<![^\s;&|()])\d+)?(?:>[>|]?(?!\()|<<<|<(?![<(]))(?:(?P<fd>&[\d-]+)|&(?!&))?)"      # 词首的注释；重定向
+                  r"|(?P<end>[;&|()\n]+|(?<![^\s;&|()])[{}](?![^\s;&|()]))|(?P<word>(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\s;&|()<>])+)", re.S)
+# 认他的话只用这四张短词表：叫停、在问、纯同意、不能当显示名的通用词。够用就停，拿不准的一律拦
+HOLD = (r"先[别不](?!删)|(?<![特分区级类识个性差告辨])别(?![的人处家忘删])|(?<!能)不能(?!再?[等拖])|(?<!可)不可以|(?<![行是])不行(?!了)|(?<!是)不是|取消|[撤收]回|算了|忽略|跳过|(?<![a-z])(?:pass|skip)(?![a-z])|暂缓|除了|[以之除]外|我自己(?!看)|我来(?=[弄搞处重\W]|$)|没[让叫说]|[留放]着|"
+        r"先[留放等跟问告]|等.*再|等[我等会]|(?:[天点晚会儿周头午末]|(?<!然)后)再|再[说看想]|(?:(?:^|[,。;!?\n])\W*(?:先?停(?:一?下)?|暂停|等一?[下会]|慢着|打住|stop|不了)|不(?:[用要必]|需要)了?)\W*(?:$|[,。;!?\n])|(?<![要能是行好可会])不(?:[用要必想该许准再得能]|可以|需要){0,2}[把给去]?\s*"
+        r"(?:重启|启动|处理|执行|恢复|加载|触发|结束|下线|更新|升级|继续|停(?![地的报重])|[动弄修改跑挪移开关杀装做搞管碰换卸])")
+ASKING = r"\?|吗|呢|么\W*$|(.)[不没]\1|什么|怎么|为啥|多久|哪[个些里条]|如何|是否|干嘛|好像|已经|[启理动弄修跑复挪删做搞]过|^\W*[再先帮我你去]*(?:看看|看一?下|查一?下)|^(?!.*[把将给]).*[停挂坏断死崩]了\W*$"
+YES = r"可以|行|好|对|是的|确认|同意|嗯|ok|按推荐|没问题|就这么办|做吧|[的了吧呀啊哦哈]"
+WORDS = r"重启|启动|处理|恢复|加载|触发|执行|结束|清理|下线|停掉|挪[走到了]|删掉|更新|升级|继续|开始|服务|任务|问题|文件|机器人|配置|脚本|日志|进程|自动化|体检|计划|残留|备份|消息|电脑|一下|自己|看着|随便|全部|所有|现在|今天|建议|推荐|可以|同意|没问题|你定|都行"
+COMMON = WORDS + r"|[的了吧呢吗啊把都也先再就这那你他我它个条项去来给和跟与在是有要不没别弄修改停跑挪移做搞]"
+GIST = re.compile(rf"{COMMON}|(?=((?<![a-z0-9_.-])[a-z][a-z0-9_.-]+|(?:(?!{COMMON})[\u4e00-\u9fff]){{2}}))")   # 显示名：跳过通用词，取英文词和相邻两个汉字
+# 独立的编号。「2 个」「3 次」「1.5」「PR 1」「5120」不是
+NUMBER = r"(?:第\s*|(?<![a-z0-9_./#-])(?<![a-z0-9]:)(?<!pr )(?!\d+\s*(?:个(?!人)|项(?!目)|天(?!气)|[日周月年](?![报志])|[条份点次种遍倍秒件句]|小时|分钟)))(\d{1,3})(?![a-z0-9%]|[.:/-]\d)"
+HEAD, TITLE = r"(?:[^\w\n]|_){0,8}?" + NUMBER, r"^(?:#|---|\*\*[^*\n]+\*\*[ \t]*$)"
+ITEM = re.compile(rf"(?={TITLE}){HEAD}.*?(?={TITLE}|\Z)|^(?!  ){HEAD}.*?(?=^(?!  ){HEAD}|{TITLE}|\n\s*\n\w|\Z)", re.M | re.S)
+Clause = namedtuple("Clause", "text hits aim other hold ask")   # 他的一小句：原文、点到答复里哪几条、点到了什么没有、是不是在说别的、叫停、在问
 
-# 去掉动作词和虚词还剩东西，才算点了名
-EMPTY_WORDS = re.compile(
-    r"\d+\s*[个条项件]|[一二两三四五六七八九十几]+[个条项件]|你?看着办|没问题|按推荐|都|全部|所有|一起|统统|随便|决定|处理|重启|启动|触发|加载|恢复|结束|清理|下线|执行|"
-    r"继续|开始|可以|同意|批准|确认|推荐|问题|任务|服务|东西|毛病|出错|报错|自动化?|帮忙|直接|马上|现在|好的|是的|一下|一次|OK|ok|[停跑挪移走改修弄搞装换清关开杀掉做行好嗯对是吧了的啊呀哈哦请帮给我你他把就也先再这那它些个条来去要全定坏挂和]")
-DO = re.compile(r"处理|重启|启动|触发|加载|恢复|结束|清理|下线|执行|继续|可以|同意|批准|更新|升级|[停跑挪移改修弄搞装换清关开杀做行好删卸]")
-NOT_DO = re.compile(r"好像|好几|运行|进行|停了|挂了|坏了|[没漏]跑|开着|关着|改过|修过")
-HOLD = re.compile(r"别(?!的|人)|先不|不要(?!了)|不用(?!了)|不动|不行|不可以|再想|等等|等会|先放")
-ASKING = re.compile(r"[?？]|吗|什么|怎么|为何|有没有|是不是")
-BLANKET = re.compile(r"都|全部|所有|一起|统统|看着办|随便|你定|你决定")
+
+def names_of(base):
+    """任务和配置文件在话里的叫法：全名、去掉 .plist 以后的主干、主干最后一段。"""
+    stem = re.sub(r"\.plist.*", "", base)
+    return {base, stem, stem.rsplit(".", 1)[-1]}
 
 
-def scripts_of(home):
-    """登记在 launchd 里的脚本：直接跑它们，等于手动触发一次任务。"""
-    found = set()
-    for path in (home / AGENTS).glob("*.plist"):
-        try:
-            data = plistlib.loads(path.read_bytes())
-        except Exception:
-            continue
-        for part in [data.get("Program"), *(data.get("ProgramArguments") or [])]:
-            for word in str(part or "").split():
-                if word.startswith("/") and "/bin/" not in word and not word.startswith(("/usr/", "/System/")):
-                    found.add(os.path.normpath(word))
-    return found
+@lru_cache(maxsize=None)
+def tasks(home, hint=""):
+    """登记的任务：[(在话里能怎么叫, 它的配置文件和脚本)]。给了文件名就只细认提到过它的，免得每条命令都去导入体检脚本。"""
+    out, hermes = [], home / ".hermes"
+    raws = {p: p.read_bytes() for p in [*(home / AGENTS).glob("*.plist"), *hermes.glob("cron/jobs.json"), *hermes.glob("profiles/*/cron/jobs.json")] if p.is_file()}
+    raws = {p: raw for p, raw in raws.items() if raw[:6] == b"bplist" or re.search(rb"(?<![\w.-])" + re.escape(hint.encode()) + rb"(?![\w.-])", raw + p.name.encode())}
+    if raws:
+        sys.dont_write_bytecode = True   # 体检只读，别往仓库里写缓存
+        import checkup   # 认路径和体检脚本用同一份办法
+    for path, raw in raws.items():
+        with suppress(Exception):   # 坏的配置，体检自己会报
+            if path.suffix == ".json":
+                out += [({str(j["id"]), str(j.get("name")), re.split(r"\s*[(（]", str(j.get("name")))[0]}, [path.parents[1] / "scripts" / (j.get("script") or "")]) for j in json.loads(raw)["jobs"]]
+                continue
+            task = plistlib.loads(raw)
+            got = checkup.check_program(task, home)
+            argv = shlex.join([got.program or "", *map(str, (task.get("ProgramArguments") or [])[1:])])
+            runs = [f for words, _, here, run, _ in walk(argv, got.workdir or "/", home, {}) for f in [run, *(os.path.join(here, w) for w in words if re.search(r"\.(?:sh|py|rb|pl|[cm]?[jt]s)$", w))]]
+            out.append((names_of(str(task.get("Label") or "")), [path, got.script or "", *runs]))
+    return [(names, [os.path.realpath(f) for f in files if os.path.isfile(f) and not re.match("/(usr|s?bin|System|opt/homebrew)/", str(f))]) for names, files in out]
+
+
+def called(path, home):
+    """要点名才能动的东西，返回它在话里能怎么叫：LaunchAgents 里的、Hermes 的任务表、登记的脚本、装着这些脚本的目录。别的返回空集。"""
+    base, real, agent = os.path.basename(path), os.path.realpath(path), AGENTS in path or path.endswith("/cron/jobs.json")
+    owners = [names for names, files in tasks(home, base) if any(f == real or not agent and f.startswith(real + "/") for f in files)]
+    owners += [names_of(base) if ".plist" in base else {base}] if agent else []
+    return {base}.union(*owners) if owners else set()
 
 
 def pieces(command):
-    """拆成一段段简单命令（列表）。引号里的不拆；拆不动就按符号硬切。"""
-    command = re.sub(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n\s*\2(?=\n|$)", r"\3", command, flags=re.S)
-    command = re.sub(r"\$\(id -u\)|\$\{?UID\}?", "501", command.replace("\\\n", " "))
-    try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>\n")
-        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
-        words = list(lexer)
-    except ValueError:
-        words = re.sub(r"([;&|()\n]+)", r" \1 ", command).replace("\n", " ; ").split(" ")
-    out = [[]]
-    for word in words:
-        if word and set(word) <= set(";&|()\n"):
-            out.append([])
-        elif word:
-            out[-1].append(word)
-    return [p for p in out if p]
+    """拆成一段段简单命令：[(词, 写到哪些文件, 是不是接在管道后面)]。注释去掉，重定向单拿出来，引号里的不拆。"""
+    out, to = [([], [], False)], ""
+    for m in SCAN.finditer(command):
+        words, files, piped = out[-1]
+        if m["word"]:
+            word = QUOTED.sub(lambda q: (q[1] or "") + re.sub(r"\\(.)", r"\1", q[2] or "", flags=re.S) + (q[3] or ""), m["word"])
+            (files if ">" in to else [] if to else words).append(word)
+        elif m["end"]:
+            pipe = m["end"].strip() in ("|", "|&")
+            out[-1:] = [out[-1], ([], [], pipe)] if words or files else [([], [], piped or pipe)]
+        to = "" if m["fd"] else m["to"] or ""
+    return [piece for piece in out if piece[0] or piece[1]]
+
+
+def walk(command, here, home, values):
+    """一条条给出简单命令：(词, 写到哪些文件, 当时的目录, 跑的是哪个文件, $(…) 和管道里喂给它的那几段)。变量、for、cd、bash -c 都先展开。"""
+    hidden, words, chain = values.setdefault("$(", []), [], []
+    keep = lambda text: hidden.append(text) or f"\2{len(hidden) - 1}\2"   # 要跑了才知道的值，原地留个占位符
+    def expand(word):   # for 循环的变量有几个值，就出几个词
+        word = re.sub(r"(?:^|(?<==))~(?=/|$)", str(home), word)
+        m = next((m for m in re.finditer(r"\$(?:(\w+)|\{(\w+)[^}]*\})", word) if values.get(m[1] or m[2])), None)
+        return [word[:m.start()] + value + tail for tail in expand(word[m.end():]) for value in values[m[1] or m[2]]][:500] if m else [word]
+    command = re.sub(r"\$\(which ([\w.-]+)[^()|;]*\)", r"\1", HEREDOC.sub(r"\3", command).replace("\\\n", " ").replace("command -v ", "which "))   # heredoc 的正文是数据；$(command -v node) 就是 node
+    while INNER.search(command):
+        command = INNER.sub(lambda m: keep(m[1] or m[2] or ""), command)
+    for raw, files, piped in pieces(command):
+        chain, given = [*chain, shlex.join(words)] if piped else [], ""
+        for i in re.findall("\2(\\d+)\2", " ".join(raw + files)):
+            yield from walk(hidden[int(i)], here, home, values)
+        words = [w for word in raw for w in expand(word)]
+        if words[:1] == ["for"] and words[2:3] == ["in"]:
+            values[words[1]] = words[3:]
+        while words and (os.path.basename(words[0]) in WRAPPERS or re.match(r"-|\w+=|\d+$", words[0])):
+            name, _, value = words.pop(0).partition("=")
+            values.update({name: [value[:4000]]} if value else {})
+            given = keep(" | ".join(chain)) if name == "xargs" else given
+        given, words = (words[1], words[words.index("-exec") + 1:]) if "-exec" in words else (given, words)
+        words = ([w.replace("{}", given) for w in words] if "{}" in " ".join(words) else [*words, given] if given else words) or [""]
+        program, plain = os.path.basename(words[0]), [a for a in words[1:] if a[:1] != "-"]
+        run = next((a for a in words[1:] if a == "-" or a[:1] != "-"), "") if program in RUNNERS else words[0] if "/" in words[0] else ""   # python3 - 的代码从标准输入来
+        fed = [[x for w in ws for x in expand(w)] for i in re.findall("\2(\\d+)\2", " ".join(words)) for ws, _, _ in pieces(hidden[int(i)]) if ws]
+        yield words, [os.path.join(here, f) for file in files for f in expand(file)], here, run and os.path.join(here, run), fed
+        values.update(dict.fromkeys(plain, [keep(" | ".join(chain))]) if program == "read" else {})   # … | while read f
+        if program == "cd" and plain:
+            here = os.path.join(here, plain[0])
+        elif program == "eval" or program in ("bash", "sh", "zsh") and any(re.fullmatch(r"-[a-z]*c", a) for a in words):
+            yield from walk(" ".join(plain), here, home, values)
 
 
 def actions(command, cwd, home):
-    """这条命令会动什么：[(动作, 对象)]。只读的返回空。"""
-    scripts, found, here, values = scripts_of(home), [], cwd, {"HOME": str(home)}
-    full = lambda word: os.path.normpath(os.path.join(here, re.sub(r"^~(?=/|$)", str(home), word)))
-    mine = lambda word: AGENTS in full(word) or full(word) in scripts
-    for words in pieces(command):
-        words = [re.sub(r"\$\{?(\w+)\}?", lambda m: values.get(m[1], m[0]), w) for w in words]
-        for word in words:
-            for inner in re.findall(r"\$\(([^()]*)\)|`([^`]*)`", word):
-                found += actions(inner[0] or inner[1], here, home)
-        while words and (words[0] in WRAPPERS or re.match(r"\w+=", words[0]) or (words[0].startswith("-") and len(words) > 1)):
-            if "=" in words[0]:
-                name, value = words[0].split("=", 1)
-                values[name] = value
-            words = words[1:]
-        if "-exec" in words:
-            words = words[words.index("-exec") + 1:] + words[1:2]
-        if not words:
-            continue
-        program, args = os.path.basename(words[0]), words[1:]
-        plain = [a for a in args if not a.startswith("-")]
-        owned = [a for a in plain if mine(a)]
-        if program == "cd" and plain:
-            here = full(plain[0])
-        elif program in SHELLS and "-c" in args or program == "eval":
-            found += actions(" ".join(plain), here, home)
-        elif program == "launchctl" and plain and plain[0] in LAUNCHCTL:
-            found.append(("启停任务", os.path.basename(plain[-1]).removesuffix(".plist")))
-        elif program == "kill" and plain and not {"-0", "-l", "-L"} & set(args) and not all(re.match(r"\$!|%", a) for a in plain):
-            found.append(("结束进程", ""))
+    """这条命令会动什么：[(动作, 对象, 对象在话里能怎么叫)]。只读的返回空。"""
+    found, values = [], {"HOME": [str(home)]}
+    show = lambda thing: re.sub("\2(\\d+)\2", lambda m: f"$({show(values['$('][int(m[1])])})", thing)
+    hunted = lambda segs: {re.sub(r".*:(?=\d+$)|[\[\]\\^$]", "", w) for s in segs if re.search("grep|kill|lsof", s[0]) for w in s[1:] if w[:1] != "-" or re.search(r":\d+$", w)}   # 找进程时写明的端口、匹配词
+    for words, files, here, run, fed in walk(command, str(cwd), home, values):
+        program, args, plain = os.path.basename(words[0]), words[1:], [a for a in words[1:] if a[:1] not in ("", "-")]
+        line, touched = " ".join([program, *args]), []
+        full = lambda w: os.path.normpath(os.path.join(here, home / AGENTS if w[:1] == "\2" and AGENTS in show(w) else "", w))   # $(ls ~/Library/LaunchAgents/…) 算出来的，也是那里面的
+        paths = lambda: [p for w in plain for p in (glob.glob(full(w)) if re.search(r"[*?\[]", w) else []) or [full(w)]]
+        if re.match(rf"launchctl (?:{LAUNCHCTL})\b", line):
+            targets = [a for a in plain[1:] if not re.fullmatch(r"(?:gui|user|pid|login)/[^/]+/?|system/?", a)][plain[0] == "kill":]   # kill 后面先写信号
+            found += [("启停任务", os.path.basename(t).removesuffix(".plist"), ".plist" in t and called(os.path.join(here, t), home) or names_of(os.path.basename(t)) | hunted(fed)) for t in targets or [""]]
+        elif program == "kill" and args[:1] not in (["-0"], ["-l"], ["-L"]):
+            pids = [p.lstrip("-") for p in re.sub(r"^kill(?: -[sn] \w+| -\w+)?", "", line).split() if p != "--" and not re.match(r"-?(?:\$!|%)", p)]   # $! 和 %1 是它自己刚起的
+            found += [("结束进程", pid, {"进程", *re.findall(r"^\d+$", pid)} | hunted(fed)) for pid in pids]
         elif program in ("pkill", "killall"):
-            found.append(("结束进程", ""))
+            found.append(("结束进程", " ".join(plain), {"进程"} | hunted([words])))
         elif program == "crontab" and "-l" not in args:
-            found.append(("改 crontab", ""))
+            found.append(("改", "crontab", {"crontab"}))
         elif program == "hermes":
-            found.append(("运行 hermes 命令", ""))
-        elif program in ("rm", "unlink", "trash") and owned or program == "find" and "-delete" in args and owned:
-            found.append(("删", os.path.basename(owned[0])))
-        elif program == "mv" and owned:
-            found.append(("挪", os.path.basename(owned[0])))
-        elif owned and (program in ("tee", "chmod", "chown", "touch", "truncate")
-                        or program in ("cp", "ln", "install", "rsync", "ditto") and AGENTS + "." not in full(plain[-1]) and mine(plain[-1])
-                        or program in ("sed", "perl") and any(re.match(r"-\w*i", a) for a in args)
-                        or program == "plutil" and {"-replace", "-insert", "-remove", "-convert"} & set(args)
-                        or program == "defaults" and plain[0] in ("write", "delete", "import")
-                        or program == "PlistBuddy" and re.search(r"\b(Set|Add|Delete|Merge|Import|Clear|Copy)\b", " ".join(args))):
-            found.append(("改配置或脚本", os.path.basename(owned[0])))
-        elif program in RUNNERS and plain and full(plain[0]) in scripts and not {"--check", "-n", "-m"} & set(args) or "/" in words[0] and full(words[0]) in scripts:
-            found.append(("手动跑一次任务", os.path.basename(plain[0] if program in RUNNERS else words[0])))
-        elif program in PACKAGE and CHANGE_PACKAGE & set(plain) and any(os.path.dirname(s) == full(d) for s in scripts for d in [here, *plain]):
-            found.append(("改项目依赖", os.path.basename(here)))
-    for target in re.findall(r">>?\s*[\"']?([^\s\"';|&<>]*" + AGENTS + r"/[^\s\"';|&]*)", command):
-        found.append(("改配置或脚本", os.path.basename(target)))
-    return found
+            found += [("运行 hermes 命令", " ".join(plain), names) for names in ([ns for ns, _ in tasks(home) if ns & set(plain)] or [{plain[-1]}] if "cron" in plain else [{"hermes"}])]
+        elif program in ("rm", "unlink", "trash") or program == "find" and "-delete" in args:
+            touched = [("删", p) for p in paths()]
+        elif program in MOVES.split("|") and plain:
+            *sources, target = paths()
+            files += [os.path.join(target, os.path.basename(s)) for s in sources] if os.path.isdir(target) else [target]
+            away = not re.search("(?m)^\2|\\$|^(?:/private)?/tmp/|/" + AGENTS + "/", f"{plain[-1]}\n{target}/")   # 去处没写明、是 /tmp、还在 LaunchAgents 里的，不算整理残留
+            touched = [("挪残留" if away and os.path.dirname(p).endswith("/" + AGENTS) and not p.endswith(".plist") else "挪", p) for p in sources if program == "mv"]
+        elif re.match(EDITS, line):
+            files += [p for p in paths() if ".plist" in show(p) or os.path.exists(p)]   # 别把 's/a/b/' 当成文件
+        elif re.match(r"(?:npm|pnpm|yarn|bun|pip3?|uv|poetry) (?:.* )?(?:install|i|add|ci|remove|uninstall|update|upgrade|sync)(?: |$)", line):
+            touched = [("改项目依赖", p) for p in dict.fromkeys([here, *paths()]) if not f"{home}/".startswith(p.rstrip("/") + "/")]
+        elif os.path.isfile(run) and not {"--check", "-n", "-m"} & set(args):
+            touched = [("手动跑一次任务", run)]
+        found += [(action, os.path.basename(path), called(path, home)) for action, path in touched + [("改配置或脚本", f) for f in files if not re.search(rf"^/dev/|{AGENTS}\.", f)]]
+    return list(dict.fromkeys((action, show(thing), frozenset(norm(n) for n in names if len(n) > 1)) for action, thing, names in found if names))
 
 
 def his_words(record):
@@ -142,80 +190,107 @@ def his_words(record):
 
 
 def talk(transcript):
-    """[(他说的话, 他说之前 agent 的那条答复)]，按先后。弹选择题的答案也算他说的。"""
-    said, answer = [], ""
-    for line in open(transcript, encoding="utf-8", errors="replace"):
-        try:
+    """[(是不是他说的, 文字)]，按先后。弹选择题的答案、他在 agent 干活时插进来的话，都算他说的。"""
+    out = []
+    with open(transcript, "rb") as log:   # 记录能有几百 MB，大头是工具输出，用不上的不解析
+        lines = [line for line in log if (b'"tool_result"' not in line or b'"answers"' in line) and re.search(rb'"(?:user|assistant|queued_command)"', line)]
+    for line in lines:
+        with suppress(ValueError, AttributeError):
             record = json.loads(line)
-        except ValueError:
-            continue
-        if record.get("type") == "assistant" and not record.get("isSidechain"):
-            text = "\n".join(b.get("text", "") for b in record["message"].get("content") or [] if isinstance(b, dict) and b.get("type") == "text").strip()
-            answer = text or answer
-        elif record.get("type") == "user":
-            picked = record.get("toolUseResult")
-            if isinstance(picked, dict) and isinstance(picked.get("answers"), dict):
-                said += [(str(a), str(q)) for q, a in picked["answers"].items()]
-            text = his_words(record)
-            if text:
-                said.append((text, answer))
-    return said
+            cut, picked = record.get("attachment") or {}, record.get("toolUseResult")
+            if cut.get("type") == "queued_command":
+                record.update(type="user", origin=cut.get("origin") or {}, isMeta=cut.get("isMeta"), message={"content": cut.get("prompt")})
+            if record.get("type") == "assistant" and not record.get("isSidechain"):
+                out.append((False, "\n".join(b.get("text", "") for b in (record.get("message") or {}).get("content") or [] if isinstance(b, dict) and b.get("type") == "text").strip()))
+            elif record.get("type") == "user":
+                for question, answer in picked["answers"].items() if isinstance(picked, dict) and isinstance(picked.get("answers"), dict) else []:
+                    out += [(False, f"{question}\n{json.dumps(picked.get('questions'), ensure_ascii=False)}"), (True, "，".join(answer) if isinstance(answer, list) else str(answer))]
+                out.append((True, his_words(record)))
+    return [(his, text) for his, text in out if text]
 
 
-def squeeze(text):
-    return re.sub(r"[\s*`]+", "", text)
+def norm(text):
+    """全角半角、大小写、「第一条」和「第 1 条」，都写成一种。"""
+    return re.sub(r"第\s*([一二三四五六七八九])(?=\s*[条个项])", lambda m: f"第{'一二三四五六七八九'.index(m[1]) + 1}", unicodedata.normalize("NFKC", text).lower())
 
 
-def refusal(command, note, found, transcript):
+@lru_cache(maxsize=None)
+def blocks(answer):
+    """答复拆成 [(编号, 文字, 开头那截的显示名)]。第 N 条从行首标着 N 的那一行起，到下一个编号、标题或隔了空行另起的一段为止；别的行各算一块，编号是 0。"""
+    text = norm(re.sub(r"(?=[①-⑳])", "\n", answer))
+    parts = [(int(m[1] or m[2]), m[0]) for m in ITEM.finditer(text)] + [(0, line) for line in ITEM.sub("", text).splitlines()]
+    return [(n, part, {*GIST.findall(re.split(r"[,。;:!?\n]", part.strip())[0])} - {""}) for n, part in parts]
+
+
+def reading(text, answers):
+    """把他这条消息拆成一小句一小句。answers 是他说这话之前的答复，近的在前。"""
+    def pointed(said):   # 按编号：最近一条列到它的答复；按显示名：开头和它最像的那一条，有两条一样像就不算
+        out, words = [t for n in re.findall(NUMBER, said) for t in next(filter(None, ([t for k, t, _ in blocks(a) if k == int(n)] for a in answers)), [])], {*GIST.findall(said)} - {""}
+        for listed in map(blocks, answers) if words else []:
+            best = max((len(words & title) for *_, title in listed), default=0)
+            top = [(n, t) for n, t, title in listed if best and len(words & title) == best]
+            out += [t for _, t in top] if len({n for n, _ in top if n}) < 2 else []
+        return out
+    out = []
+    for sentence in re.split(r"[。;!\n]|(?<=\?)", norm(text)):
+        for i, half in enumerate(re.split(r"(?=(?:先?(?:别|不[要用]?)[动碰管弄改]?)?(?:别的|其他|其它|其余|剩下|另外))", sentence, maxsplit=1)):   # 从「别的」「别动别的」往后，说的是别人
+            parts = [p.strip() for p in re.findall(r"(?:[\d\s、和第条号]+,)*[^,]+(?:,[\d\s、和第条号]+(?![^,]))*", half) if re.search(r"\w", p)]   # 「1，2 先别动」是一句，「修 1，2 先别动」是两句
+            hits = [pointed(p) for p in parts]
+            aims = [bool(hit or re.search(NUMBER + "|[a-z][a-z0-9_-]{2,}", p)) for p, hit in zip(parts, hits)]
+            doubt = half.strip()[-1:] == "?" and aims[-1:] == [False]   # 「重启它，会不会丢消息？」
+            out += [Clause(p, hit, aim, i > 0, bool(re.search(HOLD, p)), doubt or bool(re.search(ASKING, p))) for p, hit, aim in zip(parts, hits, aims)]
+    return out
+
+
+def refusal(note, found, transcript):
     """不放行的理由；放行返回空串。"""
-    what = "、".join(dict.fromkeys(f"{a} {t}".strip() for a, t in found))
-    tidy = all(a == "挪" for a, _ in found)
-    quote = re.search(r"他说[:：]\s*「(.+?)」", note)
-    asked = re.search(r"问过[:：]\s*「(.+?)」", note)
-    if len({t for a, t in found if a == "启停任务"} - {""}) > 2:
-        return f"一次一条。这条命令要动好几个任务（{what}），拆开，一条一条跟他确认。"
+    quote, asked = (re.search(mark + r"[:：]\s*「((?:[^「」]|「[^「」]*」)+)」", note) for mark in ("他说", "问过"))
     if not quote:
-        return (f"这一步会动他的电脑：{what}。先用一两句话告诉他要做什么、会不会对外发东西、怎么回退，等他点名这一条再做。"
-                "他已经点名的，在命令末尾加注释 `# 他说：「照抄他点名的那句」` 再执行；他只回了「可以」的，注释里再加 `问过：「照抄你问他的那句」`。"
-                "「都处理」「你看着办」不算点名（只挪残留文件的，列过清单就算）。")
-    said, words = talk(transcript), squeeze(quote[1])
-    match = next(((text, answer) for text, answer in reversed(said) if words and words in squeeze(text)), None)
-    if not match:
+        return (f"这一步会动他的电脑：{'、'.join(dict.fromkeys(f'{a} {t}'.strip() for a, t, _ in found))}。先停下问他：要处理的每一条都写清任务名、动什么、会不会对外发东西、怎么回退，要登录或换凭据的写明得他自己来；他点名哪条再做哪条。"
+                "他已经点名的，在命令末尾加注释 `# 他说：「照抄他点名的那句」` 再执行；他只回了「可以」的，注释里再加 `问过：「照抄你问他的那句」`。「都处理」「你看着办」不算点名（只挪残留文件的，列过清单就算）。")
+    flat = lambda text: re.sub(r"[\s*`]+", "", norm(text))
+    # 写着名字才算；连着更长的不算：card-bot-2 不是 card-bot，cn.x.plist.bak 不是正在用的 cn.x.plist
+    says = lambda text, names: any(re.search(r"(?<![a-z0-9_.-])" + re.escape(n) + r"(?![a-z0-9_-]|\.(?!plist(?!\.?[a-z0-9_-]))[a-z0-9])", text) for n in names)
+    said = talk(transcript)
+    at = max((i for i, (his, text) in enumerate(said) if his and flat(quote[1]) in flat(text)), default=None)
+    if at is None:
         return f"在他的消息里找不到「{quote[1]}」。要一字不差照抄他说过的话；他没说过，就先问他。"
-    text, answer = match
-    clause = "".join(c for c in re.split(r"(?<=[，,。；;！!？?\n])", text) if squeeze(c).strip("，,。；;！!？?") and (words in squeeze(c) or squeeze(c).strip("，,。；;！!？?") in words)) or quote[1]
-    if any(a == "删" for a, _ in found) and "删" not in clause:
-        return "不删，只挪：挪到 ~/Library/LaunchAgents.retired/<今天日期>/，并在同目录的 说明.txt 记一行怎么挪回。"
-    if HOLD.search(clause):
-        return f"他说的是「{clause.strip()}」，意思是先别动。停下，等他再说。"
-    if re.search(r"第\s*\d", clause) or len(EMPTY_WORDS.sub("", re.sub(r"[^\w\u4e00-\u9fff]", "", clause))) >= (1 if re.search(r"\d", EMPTY_WORDS.sub("", clause)) else 2):
-        if ASKING.search(clause) or (re.search(r"[\u4e00-\u9fff]", re.sub(r"[和跟、与]", "", clause)) and not DO.search(NOT_DO.sub("", clause))):
-            return f"「{clause.strip()}」不是叫你动手。先告诉他要做什么、怎么回退，等他同意。"
-        return ""
-    if BLANKET.search(clause) and not tidy:
-        return f"「{clause.strip()}」没点名是哪一条，不能拿来{found[0][0]}。一次只问一条：做什么、会不会对外发东西、怎么回退，让他回「{found[0][0][:2]} <编号或名字>」。"
-    if not asked or squeeze(asked[1]) not in squeeze(answer):
-        return f"「{clause.strip()}」没点名。注释里再加 `问过：「…」`，一字不差照抄你上一条里问他的那句；没问过就先问。"
+    before = lambda i: [text for his, text in reversed(said[:i]) if not his][:200]
+    text, last, clauses = said[at][1], "".join(before(at)[:1]), reading(said[at][1], before(at))
+    holds = [(c, i == at or len(re.sub(r"\W", "", t)) <= 8, c.text if i == at else t[:40]) for i, (his, t) in enumerate(said) if his and i >= at and re.search(HOLD, norm(t)) for c in reading(t, before(i)) if c.hold]      # 连同他后来收回的
+    plain = not re.sub(YES + r"|[\W_]", "", norm(text)) and not any(c.ask for c in clauses)   # 整条只有「可以」「好的」
+    broad = any(not c.aim and not c.hold and not c.ask and (plain or re.search(WORDS, c.text)) for c in clauses)   # 没点到哪一条，可意思是让动手：「都处理吧」「你看着办」
+    for action, thing, names in found:
+        means = lambda c: any(says(t, names) for t in [c.text, *c.hits])
+        name = min(names, key=len) if names and action == "启停任务" else thing or action
+        held = next((words for c, alone, words in holds if means(c) or alone and not c.aim and not c.other), "")
+        go = [c.text for c in clauses if means(c) and not c.hold and not c.ask]
+        tidy = broad and action == "挪残留"
+        reason = next(why for hit, why in (   # 从上往下，第一条对上的算数
+            (not names or re.search("[$\2]", "".join(names)), f"命令里看不出动的是哪一个（{action} {thing}）。把名字直接写进命令，别用变量。"),
+            (held, f"他说了「{held}」，意思是先别动。停下，等他再说。"),
+            (action == "删" and not any("删" in c and not re.search("[不别].{0,4}删", c) for c in go), "不删，只挪：挪到 ~/Library/LaunchAgents.retired/<今天日期>/，并在同目录的 说明.txt 记一行怎么挪回。"),
+            (go or tidy and says(norm(last), {norm(thing)}) or plain and asked and flat(asked[1]) in flat(last) and says(norm(asked[1]), names), ""),
+            (tidy, f"上一条答复里没写出 {thing}。先把要挪的文件名一个个列给他看，再请他点头。"),
+            (plain, f"他只回了「{text}」，没点名。注释里再加 `问过：「…」`，一字不差照抄你上一条里问他的那句，那句里要写着 {name}；没这么问过就先问。"),
+            (any(map(means, clauses)) or all(c.ask for c in clauses), f"「{text[:40]}」不是叫你动手。先告诉他要做什么、怎么回退，等他同意。"),
+            (re.search(NUMBER, norm(text)), f"第 {'、'.join(re.findall(NUMBER, norm(text)))} 条里没写到 {name}，先把要动的任务名写给他看，再请他点一次。"),
+            (True, f"「{text[:40]}」没点名是 {name}（「都处理」不算点名）。一次只问一条：做什么、会不会对外发东西、怎么回退，让他回「处理 <编号或名字>」。")) if hit)
+        if reason:
+            return reason
     return ""
 
 
 def main():
-    data = json.load(sys.stdin)
-    given, home = data.get("tool_input") or {}, Path.home()
-    path = str(given.get("file_path") or "")
+    data, home, found = json.load(sys.stdin), Path.home(), None
+    given = data.get("tool_input") or {}
+    path, command = str(given.get("file_path") or ""), str(given.get("command") or "")
     try:
-        if path:
-            found = [("改配置或脚本", os.path.basename(path))] if AGENTS + "/" in path or os.path.normpath(path) in scripts_of(home) else []
-            reason = found and "改配置和脚本走命令行，方便留下他点名的原话：先备份，再用 plutil 或 sed 改，命令末尾加 `# 他说：「照抄他点名的那句」`。"
-        else:
-            command = str(given.get("command") or "")
-            found = actions(command, data.get("cwd") or str(home), home)
-            reason = found and refusal(command, command + "\n" + str(given.get("description") or ""), found, data["transcript_path"])
-    except Exception as error:
-        # 只有认出要动手的命令才拦；连命令都没看懂的放过，免得把只读检查也卡死
-        if not re.search(r"launchctl\s+(" + "|".join(LAUNCHCTL) + r")|\b(kill|pkill|killall)\s", str(given.get("command") or "")):
-            return
-        reason = f"核对不了他点没点头（{type(error).__name__}）。把要执行的命令写给他，请他自己来，或等他再确认一次。"
+        found = called(path, home) if path else actions(command, data.get("cwd") or str(home), home)
+        reason = found and ("改配置和脚本走命令行，方便留下他点名的原话：先备份，再用 plutil 或 sed 改，命令末尾加 `# 他说：「照抄他点名的那句」`。" if path
+                            else refusal(command + "\n" + str(given.get("description") or ""), found, data.get("transcript_path")))
+    except Exception as error:   # 认出要动手的，核对不了就拦；连命令都没看懂的，照字面认，免得把只读检查也卡死
+        reason = (found or re.search(RAW, "> " + path if path else command)) and f"核对不了他点没点头（{type(error).__name__}）。把要执行的命令写给他，请他自己来，或等他再确认一次。"
     if reason:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                  "permissionDecisionReason": "体检的闸：" + reason}}, ensure_ascii=False))
