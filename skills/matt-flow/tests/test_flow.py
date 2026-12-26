@@ -324,13 +324,24 @@ class Start(FlowTest):
             "ssh://git@ssh.github.com:443/me/proj.git": "me/proj，私有", "https://甲:口令@GitHub.com/me/proj/": "me/proj，私有",
             "https://proxy.example/https://github.com/up/proj": "up/proj，公开",
             "git@work:me/proj.git": "", "https://甲:口令@git.example/me/proj.git": "", "https://notgithub.com/me/proj": "",
-            "https://github.com.example/me/proj": "", "ssh://git@example:22/me/proj": "",
+            "https://github.com.example/me/proj": "", "ssh://git@example:22/me/proj": "", "https://gitee.example/mirrors/github.com/me/proj": "",
             "/别处/proj.git": "没接", "../proj.git": "没接", "file:///别处/proj.git": "没接",
         }.items():
             with self.subTest(address):
                 self.git("remote", "set-url", "origin", address)
                 self.expect(self.flow("start"), 0, "GitHub：" + (want or "远端 origin 认不出是不是 GitHub，公开与否没查到，按公开算") + "\n",
                             *[] if "私有" in want or want == "没接" else ["都会公开"], no=["口令"])
+
+    def test_a_rewrite_that_leaves_github_counts_as_public(self):
+        """写的是 GitHub 上的私有仓库，git 改写后其实推到别处：不能照着写的报私有。"""
+        self.make()
+        for key in ("insteadOf", "pushInsteadOf"):
+            with self.subTest(key):
+                self.git("config", f"url.https://gitee.example/me/.{key}", "https://github.com/me/")
+                self.git("remote", "set-url", "origin", "https://github.com/me/other.git")
+                self.gh(repos={"me/other": "PRIVATE"})
+                self.expect(self.flow("start"), 0, "GitHub：me/other（远端 origin），私有；远端 origin 认不出是不是 GitHub", "按公开算\n", "都会公开", KEEP_LOCAL)
+                self.git("config", "--unset", f"url.https://gitee.example/me/.{key}")
 
     def test_unknown_visibility_counts_as_public(self):
         self.make()
@@ -590,7 +601,7 @@ class Claim(FlowTest):
         self.write("GLOSSARY.md", "# 行话\n")
         self.write("docs/adr/0001-存哪.md", "# 存哪\n")
         self.expect(self.flow("claim", 12, at=path), 0, "先办：主目录的 GLOSSARY.md、docs/adr 有没提交的改动",
-                    "随这张卡的分支一起提交，不直接进 main\n下一步：没人在做")
+                    "这次前几站改的，随这张卡的分支一起提交，不直接进 main；不是这次改的别动\n下一步：没人在做")
 
     def test_closed_card(self):
         self.make()
@@ -643,7 +654,7 @@ class ClaimLocalBoard(FlowTest):
         self.write(".scratch/登录/issues/13-别的.md", LOCAL_CARD.replace("ready-for-agent", "claimed"))
         for number in ("3", "03", "#3", "登录-03"):
             self.expect(self.flow("claim", number), 0, f"卡：{self.card}，Status 是 ready-for-agent",
-                        "先办：主目录的 .scratch/登录 有没提交的改动，新开的 worktree 里看不到，先提交进本地 main\n",
+                        "先办：主目录的 .scratch/登录 有没提交的改动，新开的 worktree 里看不到。这次前几站改的，先提交进本地 main；不是这次改的别动\n",
                         "没人在做，从 本地 main 开 worktree 分支 claude/登录-03-<短名>", "把验收项打勾、Status 改成 done\n",
                         no=["有人在做：", "没查到"])
         self.assertEqual(self.calls("gh"), [])

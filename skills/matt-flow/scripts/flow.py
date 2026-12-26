@@ -87,8 +87,12 @@ def read(path):
 # ---------- 项目现状 ----------
 
 def slug(address):
-    """GitHub 地址里的 owner/name，不是 GitHub 的返回空。地址里可能夹着口令，别的部分不许印出去。"""
-    hit = re.search(r"(?i)(?<![\w-])github\.com(?::\d+)?[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?/*$", address)
+    """GitHub 地址里的 owner/name，不是 GitHub 的返回空。地址里可能夹着口令，别的部分不许印出去。
+
+    主机名要在开头，或者是代理后面套着的整个地址：别的网站的路径里也可能写着 github.com。
+    """
+    hit = re.search(r"(?i)(?:^(?:[a-z][a-z+.-]*://)?(?:[^/]*@)?(?:www\.|ssh\.)?|https?://)github\.com(?::\d+)?[:/]+"
+                    r"([\w.-]+/[\w.-]+?)(?:\.git)?/*$", address)
     return hit[1] if hit else ""
 
 
@@ -100,7 +104,8 @@ def local(address):
 def places(root):
     """代码会发到哪：({GitHub 上的 owner/name: [远端名]}, [认不出在哪的远端名])。本机目录不算。
 
-    拉和推的地址都看。git 按 insteadOf 改写后的才是真去的地方；改写后认不出的（走代理、镜像），再看原样。
+    拉和推的地址都看。git 按 insteadOf 改写后的才是真去的地方；改写后认不出的（镜像、别的网站），两边都记：
+    原样写的用来查卡和 PR，公开与否按认不出算。
     """
     urls = {}  # 一个远端都没有时，下面这条的退出码是 1
     for line in git(root, "config", "--get-regexp", r"^remote\..*\.(push)?url$", ok=(0, 1)).splitlines():
@@ -115,7 +120,7 @@ def places(root):
                 place = slug(goes) or slug(wrote)
                 if place:
                     known.setdefault(place, []).append(name)
-                elif not local(goes):
+                if not slug(goes) and not local(goes):
                     strange.append(name)
     return {place: list(dict.fromkeys(names)) for place, names in known.items()}, list(dict.fromkeys(strange))
 
@@ -466,10 +471,10 @@ def cmd_claim(a):
         loose = [x for x in ("GLOSSARY.md", "docs/adr", "" if github else f".scratch/{feature}")
                  if x and git(r.main, "--no-optional-locks", "status", "--porcelain", "--", x)]
         if loose:
-            print(f"先办：主目录的 {'、'.join(loose)} 有没提交的改动，新开的 worktree 里看不到，"
-                  + ("随这张卡的分支一起提交，不直接进 main" if r.remotes else "先提交进本地 main"))
+            print(f"先办：主目录的 {'、'.join(loose)} 有没提交的改动，新开的 worktree 里看不到。这次前几站改的，"
+                  + ("随这张卡的分支一起提交，不直接进 main" if r.remotes else "先提交进本地 main") + "；不是这次改的别动")
         print(f"下一步：没人在做，从 {r.base if r.remotes else '本地 main'} 开 worktree 分支 claude/{name}-<短名>（Codex 用 codex/）"
-              + ("" if github else "；做完并进 main，把验收项打勾、Status 改成 done"))
+              + ("" if github else "；做完并进本地 main（定拆法时没问过他的，先问），把验收项打勾、Status 改成 done"))
     return 3 if closed or others else 4 if unknown else 0
 
 
