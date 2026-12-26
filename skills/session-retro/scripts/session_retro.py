@@ -2286,6 +2286,22 @@ def check_settled(text, items):
     return problems
 
 
+# check 的报错会印提案里的字。标签写在引号外面、写在上一行的口令，脱敏认不出里面的值，所以这一条提到这些词就不印引文
+_SECRET_WORD = re.compile(r"密码|口令|密钥|秘钥|令牌|验证码|passw|pwd|secret|token|api.?key", re.I)
+
+
+def shown(text, around):
+    """报错里要印的一小段提案原文。around 是它所在的那一条。"""
+    return "（这一条提到口令，不印）" if _SECRET_WORD.search(around) else clip(redact(text), 40)
+
+
+def safe_name(name):
+    """报错里要印的文件名或路径：有固定开头的令牌换掉。长 ID 不动，会话文件名就长那样。"""
+    for pattern, replacement in REDACTIONS:
+        name = pattern.sub(replacement, name)
+    return name
+
+
 # 出处「文件:行号」。文件名可以缩写（「…0001.jsonl」），「同文件 :N」接着上一个文件，「:4 至 :8」两头都算
 CITE = re.compile(r"(?:([\w.…~/-]+\.[A-Za-z]\w*(?:\.\w+)?)|同一?文件)`?\s?:(\d+)((?:\s*[至到、~～–-]\s*:\d+)*)", re.A)
 ELLIPSIS = re.compile(r"…+|\.{3,}")
@@ -2326,7 +2342,7 @@ def read_cites(body, index):
         label = (re.match(r"[^（）()\n]*[）)]", rest) or
                  re.match(r"[^（()\n；;。「」]*(?:[（(][^（）()\n]*[）)]\s*)*", rest[:following.start() - m.end()] if following else rest))
         context = re.search(r"(?<![\w/-])context(?![\w/-])", label.group(), re.A)
-        found.append({"at": m.start(), "name": name, "session": session, "skip": not session or bool(context),
+        found.append({"at": m.start(), "name": safe_name(name), "session": session, "skip": not session or bool(context),
                       "missing": [number for number in numbers if not any(number in index[file] for file in files)],
                       "texts": [text for file in files for number in numbers for text in index[file].get(number, [])],
                       "show": "%s:%d" % (name, numbers[0])})
@@ -2391,7 +2407,7 @@ def check_sources(items, index):
                 done["quotes"] += 1
                 if not same:
                     problems.append(_problem(id_, line_at(low + offset), "原话「%s」和出处 %s 的片段对不上" % (
-                        clip(redact(said), 40), "、".join(cite["show"] for cite in near)),
+                        shown(said, body), "、".join(cite["show"] for cite in near)),
                         "照抄「%s」，可以删短、用「……」断开，不能换字；signals 里没有的话，出处后面标「（context）」"
                         % clip(next((text for cite in near for text in cite["texts"]), ""), 80)))
     return problems, done
@@ -2414,20 +2430,22 @@ def check_places(text, items):
             if not m:
                 continue
             placed.append(line)
-            path, number, shown = cited_path(row[:m.start()]), int(m.group(1)), clip(redact(said), 40)
+            path, number = cited_path(row[:m.start()]), int(m.group(1))
+            name, words = safe_name(path), shown(said, next((body for _, head, body in reversed(items) if head < line), row))
             try:
                 with open(os.path.expanduser(path), encoding="utf-8", errors="replace") as stream:
                     lines = list(stream)
             except OSError:
-                problems.append(_problem(item_at(items, line), line, "读不到文件 %s" % path,
+                problems.append(_problem(item_at(items, line), line, "读不到文件 %s" % name,
                                          "路径写全：可以用 ~；相对路径从当前目录 %s 算起" % short_path(os.getcwd())))
                 continue
             if 0 < number <= len(lines):
                 if same_words(said, lines[number - 1]):
                     continue
-                problem, expected = "%s:%d 那一行没有「%s」" % (path, number, shown), "那一行是「%s」，照抄" % clip(redact(lines[number - 1]), 80)
+                # 不印那一行写的什么：规则和记忆文件里也可能有口令
+                problem, expected = "%s:%d 那一行没有「%s」" % (name, number, words), "打开文件，照抄第 %d 行" % number
             else:
-                problem, expected = "%s 只有 %d 行，没有第 %d 行" % (path, len(lines), number), "重新查「%s」在第几行" % shown
+                problem, expected = "%s 只有 %d 行，没有第 %d 行" % (name, len(lines), number), "重新查「%s」在第几行" % words
             moved = "、".join(str(index) for index, content in enumerate(lines, 1) if same_words(said, content))
             problems.append(_problem(item_at(items, line), line, problem, "这句话在第 %s 行" % moved if moved else expected))
     for id_, line, body in items:
@@ -2449,7 +2467,7 @@ def check_lines(text, items, formal):
     for line, row in enumerate(rows, 1):
         blank = re.search("〈[^〉]*〉", row) if formal else None
         if blank:
-            problems.append(_problem(item_at(items, line), line, "%s没填" % clip(redact(blank.group()), 40), "填上；用不着的整行删掉"))
+            problems.append(_problem(item_at(items, line), line, "%s没填" % shown(blank.group(), rows[max(line - 2, 0)] + row), "填上；用不着的整行删掉"))
         after = next((x for x in rows[line:] if x.strip()), "")
         kinds = leaks(row) or ([] if leaks(after) else leaks(row + "\n" + after))  # 「密码：」和值分在两行写的
         if kinds:

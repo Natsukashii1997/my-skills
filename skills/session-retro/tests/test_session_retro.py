@@ -1932,6 +1932,21 @@ class ProposalRuleTests(CheckCase):
         path = "~/.claude/projects/-Users-demo-Work-proj-Alpha--claude-worktrees-weekly-report-0a1b2c/"
         self.assertEqual(self.check(self.swap(("- 共 9 条：", "- 目录 %s，记录 rollout-2026-10-30T14-00-00-019a0000-0000-7000-8000-00000000c0de，令牌：[已脱敏:GitHub令牌]。共 9 条：" % path)))[0], [])
 
+    def test_other_checks_never_print_what_should_have_been_masked(self):
+        word, token = "Zx9qw" + "Erty77", FAKE["{{GH_TOKEN}}"]
+        quote = "- 依据：「又绕过 notify 直接 sendMail 了，夜里把用户吵醒」— …0003.jsonl:20（2026-11-01 09:30）"
+        # 标签写在引号外面、写在上一行、写成要填的空，都只报类型
+        for bad in ("- 依据：常浩贴了测试站密码：「%s」— …0003.jsonl:20" % word, "- 依据：测试站的密码：\n  - 「%s」— …0003.jsonl:20" % word,
+                    "- 依据：测试站密码：〈%s〉 — …0003.jsonl:20" % word, "- 依据：「先看这句\n密码：%s」— …0003.jsonl:20" % word):
+            found, out = self.check(self.swap((quote, bad)))
+            self.assertTrue(found, out)
+            self.assertNotIn(word, out)
+            self.assertIn("这一条提到口令，不印", out)
+        # 令牌混在出处的文件名里
+        found, out = self.check(self.swap((quote, "- 依据：「编的一句」— %s-00000001-aaaa-.jsonl:20" % token)))
+        self.assertTrue(found, out)
+        self.assertNotIn(token, out)
+
     def test_permissions_are_tightened(self):
         def mode(name="提案.md"):
             return (self.tmp / name).stat().st_mode & 0o777
@@ -1995,7 +2010,12 @@ class CheckupTests(CheckCase):
         for (_, problem), words in zip(found, ("读不到文件 rule.md", "rules.md 只有 5 行", "rules.md:2 那一行没有「导出前核对合计」", "rules.md:3 那一行没有", "读不到文件 x/rules.md")):
             self.assertIn(words, problem)
         self.assertIn("这句话在第 3 行", out)
-        self.assertIn("那一行是「2. 导出前核对合计，不只看第一行。」", out)
+        self.assertIn("打开文件，照抄第 3 行", out)
+        self.assertNotIn("不只看第一行", out)  # 那一行写的什么不印，里面可能有口令
+        token = FAKE["{{GH_TOKEN}}"]
+        found, out = self.flags("%s:12「随便一句」" % token, "~/.claude/projects/%s/memory/a.md:3「随便一句」" % token)
+        self.assertEqual({id_ for id_, _ in found}, {"A1", "A2"}, out)
+        self.assertNotIn(token, out)
 
     def test_line_numbers_that_cannot_exist(self):
         (self.tmp / "空.md").write_text("", encoding="utf-8")
