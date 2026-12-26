@@ -1811,9 +1811,9 @@ class ReplyTests(unittest.TestCase):
                 f.new = None
 
     def test_rows(self):
-        self.assertEqual("｜".join(self.rows[1]), "1｜飞书频道桥｜停了，在反复重启｜"
+        self.assertEqual("｜".join(self.rows[1]), "1｜飞书频道桥（ai.lark-channel-bridge.server）｜停了，在反复重启｜"
                          "原因：项目缺少依赖 `ws`，多半是更新后没重新安装｜影响：飞书群里 @ 机器人没反应")
-        weekly = next(r for r in self.rows.values() if r[1] == "路觅周报推送")
+        weekly = next(r for r in self.rows.values() if r[1].startswith("路觅周报推送（"))
         self.assertEqual(weekly[3:], ["原因：定时运行时找不到命令 `lark-cli`", "影响：周一早会没有周报",
                                       "下次运行：11 月 9 日 09:00（3 天后）"])
         hermes = next(r for r in self.rows.values() if r[1].startswith("hermes"))
@@ -1842,7 +1842,7 @@ class ReplyTests(unittest.TestCase):
 
     def test_tidy_and_notes(self):
         self.assertRegex(self.line("顺手整理："), r"^顺手整理：\d+、\d+、\d+（已停用的任务、残留文件）$")
-        self.assertRegex(self.line("注意："), r"^注意：\d+ 飞书网关 Hermes：在跑，但崩溃重启过 等 2 个问题；"
+        self.assertRegex(self.line("注意："), r"^注意：\d+ 飞书网关 Hermes（ai\.hermes\.gateway）：在跑，但崩溃重启过 等 2 个问题；"
                                              r"\d+ NiumaHome 牛马之家（cn\.niuma-home\.worker）：2 小时没跑$")
         many = [self.item(f"任务{i}", (WARN, "log_big", "日志文件太大", "清空。", 70)) for i in range(7)]
         line = self.line("注意：", checkup.render_reply(self.report_of(*many), Path("/none/r.md")))
@@ -1860,7 +1860,7 @@ class ReplyTests(unittest.TestCase):
     def test_blind_and_questions(self):
         self.assertEqual(self.line("看不出"), "看不出有没有按时跑（没配输出日志）：Codex 额度守护")
         asks = self.reply.split("需要你定：\n", 1)[1].split("\n" + self.END)[0].splitlines()
-        self.assertIn("5 GitHub Tidings 快速中心：还要这个任务吗？", asks)
+        self.assertIn("5 GitHub Tidings 快速中心（cn.github-tidings.pull）：还要这个任务吗？", asks)
         self.assertTrue(any(re.fullmatch(r"\d+ 数字世界（local\.digitalworld\.sync）：这个任务还要吗？"
                                          r"确认多出来的是备份后挪走（agent 可以处理）", a) for a in asks), asks)
         self.assertTrue(any(a.endswith("：「旧群同步」已暂停，是故意暂停的吗？") for a in asks), asks)

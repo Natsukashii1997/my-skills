@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 GATE = Path(__file__).resolve().parent.parent / "scripts/confirm_gate.py"
 sys.path.insert(0, str(GATE.parent))
+import checkup  # noqa: E402
 import confirm_gate as gate  # noqa: E402
 
 RESTART = "launchctl kickstart -k gui/$(id -u)/cn.study.card-bot"
@@ -104,6 +105,15 @@ class ConfirmGate(unittest.TestCase):
         out = json.loads(stdout)["hookSpecificOutput"]
         self.assertEqual(out["permissionDecision"], "deny")
         return out["permissionDecisionReason"]
+
+    def test_a_number_from_the_reply_draft_is_enough(self):
+        """checkup.py 拼的草稿写着任务名：他只回「处理 1」就对得上，不用再问一遍。"""
+        it = checkup.Item(key="job:x", name="词卡机器人", kind="job", label="cn.study.card-bot")
+        it.add(checkup.ACT, "not_loaded", "停了", "没加载。", "重新加载。", 10)
+        draft = checkup.render_reply(checkup.Report(now="2026-11-05T10:30", home="/home/x", agents_dir="/none", items=[it], excluded=[], notes=[],
+                                                    hermes_status="", crontab_status="", commands_run=[]), Path("/none/r.md"))
+        self.assertEqual(self.ask(RESTART, "处理 1", before=draft), "")
+        self.assertIn("第 1 条里没写到", self.ask("launchctl stop cn.other", "处理 1", before=draft))
 
     def ask(self, command, said, quote=None, asked=None, before=ASKED, **extra):
         note = f"  # 他说：「{quote or said}」" + (f" 问过：「{asked}」" if asked else "")

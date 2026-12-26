@@ -2369,8 +2369,10 @@ def _dup_names(rep: Report) -> set[str]:
     return {n for n in names if names.count(n) > 1}
 
 
-def _who(its: list[Item], dup_names: set[str]) -> str:
-    return "、".join(_short_name(x, dup_names) for x in its[:4]) + ("等" if len(its) > 4 else "")
+def _who(its: list[Item], dup_names: set[str], full: bool = False) -> str:
+    """full：带上任务名。回复里要带，他回「处理 1」时，点名的闸（confirm_gate.py）靠它对上是哪个任务。"""
+    names = [(_short_name(x, dup_names), x.label if full and x.kind == "job" else None) for x in its[:4]]
+    return "、".join(f"{name}（{label}）" if label and label not in name else name for name, label in names) + ("等" if len(its) > 4 else "")
 
 
 def _display(it: Item) -> str:
@@ -2563,7 +2565,7 @@ def render_reply(rep: Report, report_path: Path) -> str:
     stopped = misconfigured = 0
     rows, down, tidy, kinds, others, asks = [], [], [], [], [], []
     for n, (_, its, code) in enumerate(entries, 1):
-        it, who = its[0], _who(its, dup_names)
+        it, who = its[0], _who(its, dup_names, full=True)
         found = [f for f in it.ranked() if f.advice not in DOWN_ADVICE]
         down += [f"{n} {who}：{f.headline}" for f in it.ranked() if f.advice in DOWN_ADVICE]
         if not found:
