@@ -3,8 +3,8 @@
 
 - 只用 Python 标准库，不联网、不调用任何外部服务或模型。
 - 只读会话文件，不修改、不复制原始记录；输出只含截断后的片段，并统一脱敏。
-- 五个子命令：scan（抽信号）、context（看某条出处的上下文）、match（拿提案草稿对照现有规则）、check（查提案的写法）、
-  decide（用户定完之后，把每条的结论写回提案）。
+- 六个子命令：scan（抽信号）、context（看某条出处的上下文）、match（拿提案草稿对照现有规则）、template（照一次扫描吐一份空提案）、
+  check（查提案的写法、出处和原话）、decide（用户定完之后，把每条的结论写回提案）。
 兼容 macOS 自带的 Python 3.9。
 """
 
@@ -266,7 +266,7 @@ def is_system_text(text):
 
 # 新版 Codex（2026-11 本机实测）不再写 event_msg/user_message，用户的话只能从 role=user 的消息里取，
 # 而这类消息里混着大量注入：应用状态、心跳、技能正文、别的 agent 的历史、计划模式的「开始实施」等。
-# 整条以这些开头的都不算用户的话。依据见 references/session-formats.md。
+# 整条以这些开头的都不算用户的话。
 CODEX_INJECTED_PREFIXES = (
     "<external_codex_apps", "<in-app-browser-context", "<heartbeat", "<skill", "<recommended_plugins",
     "<codex_delegation",
@@ -439,7 +439,9 @@ class Event(object):
         self.channel, self.labels = channel, labels  # channel：用户的话从哪来；labels：wrap_up 给的按钮文字
 
 
-# ---------------------------------------------------------------- 谁说的话（依据见 references/session-formats.md「用户原话的来源」）
+# ---------------------------------------------------------------- 谁说的话
+# 两家都没有公开的格式说明。每个字段从哪看来的、哪些是假设，记在（1.x 的最后一版）
+# https://github.com/Natsukashii1997/my-skills/blob/4cec780/skills/session-retro/references/session-formats.md
 
 # 桌面应用会把提醒（关联会话状态、钩子注入等）作为文字块拼在真人消息前后
 SYSTEM_REMINDER_BLOCK = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
@@ -487,7 +489,7 @@ def wrap_up_labels(block):
 # ---------------------------------------------------------------- Claude Code
 
 def parse_claude(path, coverage, opener=None):
-    """~/.claude/projects/<编码后的目录>/<会话>.jsonl。字段依据见 references/session-formats.md。"""
+    """~/.claude/projects/<编码后的目录>/<会话>.jsonl。"""
     session = {"source": "claude", "path": str(path), "session_id": path.stem, "cwd": None, "events": []}
     events = session["events"]
     calls = {}
@@ -614,7 +616,7 @@ def _codex_output(output):
 
 
 def parse_codex(path, coverage, opener=None):
-    """~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl。字段依据见 references/session-formats.md。"""
+    """~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl。"""
     session = {"source": "codex", "path": str(path), "session_id": path.stem, "cwd": None, "events": [], "subagent": False}
     events = session["events"]
     calls, pending, exit_codes = {}, {}, {}
@@ -1677,6 +1679,11 @@ def cmd_scan(args):
     if repo and not args.allow_in_repo:
         sys.stderr.write("拒绝写入：%s 在 git 仓库 %s 里，结果可能被误提交。换一个目录，或加 --allow-in-repo。\n" % (out if args.out else base, repo))
         return 2
+    # 会同步到云端的目录等于外发，不给放行的参数
+    real = (check if check.exists() else check.parent).resolve()
+    if any((Path.home() / "Library" / name).resolve() in (real, *real.parents) for name in ("Mobile Documents", "CloudStorage")):
+        sys.stderr.write("拒绝写入：%s 会同步到云端，结果里有用户的原话。换一个只在本机的目录。\n" % (out if args.out else base))
+        return 2
     if not args.out:
         # 同一窗口复盘过的目录里有上次的信号和据此写的提案（引用行号），默认不覆盖，另起一个目录；
         # 独占新建目录来预留，两个扫描同时跑也不会选中同一个
@@ -1706,6 +1713,7 @@ def cmd_scan(args):
     signals = result["signals"]
     sys.stdout.write("已写入 %s\n用户原话 %d 条，拒绝/中断 %d 条，连续失败 %d 组；覆盖状态 %s\n" % (
         short_path(out), len(signals["user_messages"]), len(signals["rejections"]), len(signals["repeated_failures"]), result["coverage_status"]))
+    sys.stdout.write("接着读 %s/signals.md\n写提案前先跑 template %s，写完跑 check %s/提案.md\n" % ((short_path(out),) * 3))
     return 3 if result["coverage_status"] == "partial" else 0
 
 
@@ -1801,13 +1809,13 @@ def parse_split(paren, item=None):
                     return None, None
             # 「等于按钮 2、等于推荐 3」是统计说明，不是来源；「等于浏览器」这类照样报
             if any(m.group(1) not in names and m.group(1) not in STAT_LABELS for m in labels):
-                return None, "来源拆分里有认不出的来源「%s」" % "、".join(parts)
+                return None, "来源拆分里有认不出的来源"
         return None, None
     got = {}
     for part in parts:
         m = SPLIT_ITEM.fullmatch(part)
         if not m:
-            return None, "来源拆分里有认不出的部分「%s」" % part
+            return None, "来源拆分里有认不出的来源"
         if m.group(1) in got:
             return None, "来源拆分里「%s」写了两次" % m.group(1)
         got[m.group(1)] = int(m.group(2))
@@ -1849,7 +1857,7 @@ def check_proposal(text, shorts):
             continue
         seen.append(item["id"])
         full = [h for h in hits if h[1] == item["count"]]
-        canon = "「%s」%d 次（%s）" % (item["text"], item["count"], "、".join("%s %d" % (k, v) for k, v in item["channels"].items()))
+        canon = "%s 那句话后面写 %d 次（%s）" % (item["id"], item["count"], "、".join("%s %d" % (k, v) for k, v in item["channels"].items()))
         line_of = lambda pos: text.count("\n", 0, pos) + 1
         if not full:
             continue  # 只提到、没写全窗口次数（比如只写分段次数），不强求
@@ -1861,7 +1869,7 @@ def check_proposal(text, shorts):
             if problem:
                 problems.append({"id": item["id"], "line": line_of(pos), "problem": problem, "expected": canon})
             elif got is not None and got != item["channels"]:
-                problems.append({"id": item["id"], "line": line_of(pos), "problem": "来源拆分和 signals 对不上：%s" % paren, "expected": canon})
+                problems.append({"id": item["id"], "line": line_of(pos), "problem": "来源拆分和 signals 对不上", "expected": canon})
     return seen, problems
 
 
@@ -2135,21 +2143,379 @@ def cmd_decide(args):
     return 0
 
 
+# 每类提案的小节名、标题后面跟什么、要写哪些字段和一句短提示。template 照它吐空格式，check 照它查 A、B、C 有没有写全
+# （D 类的五项由 check_d_items 查）
+_KIND = "〈新增／部分已有／已有但没被遵守〉"
+_TIMES = "〈单次，待验证／多次 / 跨会话〉"
+_CITED = ("依据", "「原话」— 文件:行号（时间）")
+_KNOWN = ("现有规则对照", "哪个文件第几行；没有写「无」")
+_NOTE = ("注意", "要改的是已定内容就写「已定内容，先单独确认」；不是就删掉这行")
+_RULE = (("记录落点", "记在哪；只有〔文字〕才写进 CLAUDE.md"), ("建议原文", "规则本身怎么写"), _CITED, _KNOWN,
+         ("建议层级", "〔结构〕〔机检〕〔体检〕〔文字〕〔提醒〕选一个"), ("理由", "更高的层级为什么做不到"),
+         ("执行落点", "防错做在哪；〔文字〕〔提醒〕写「无」"), ("验证方式", "怎么看出它管用"))
+FORMS = {
+    "A": ("规则提案", (_KIND, _TIMES), _RULE + (_NOTE,)),
+    "B": ("坑提案", (_KIND, _TIMES), _RULE),
+    "C": ("决定", (_KIND,), (("落点", "Vault 哪个目录，或哪份文档"), ("记录内容", "哪天定了什么；会话里没说原因就写「未说明」"), _CITED, _KNOWN)),
+    "D": ("自动化", ("〈多次 / 跨会话〉",), (
+        ("重复信号", "S 编号「短话」几次（来源拆分），等于按钮几、等于推荐几，几个会话"), ("依据", "文件:行号（时间），1 到 3 条"),
+        ("常浩在替 AI 做什么", "一句话"), ("建议做法", "〔改规则〕〔做成 skill〕〔做成钩子或定时任务〕选一个"),
+        ("落点", "改哪个文件哪一段"), ("怎么量", "下一期同一句的次数"), _NOTE)),
+}
+LEVELS = ("结构", "机检", "体检", "文字", "提醒")
+MAX_PROPOSALS = 10
+GAP_WORDS = (("malformed_lines", "坏记录 %d 行"), ("oversized_lines_skipped", "超长记录跳过 %d 行"), ("files_unreadable", "读不了的会话文件 %d 个"),
+             ("records_without_timestamp", "没有时间的记录 %d 条"), ("codex_zst_unread", "没解开的 Codex 压缩记录 %d 个"),
+             ("dirs_unreadable", "读不了的目录 %d 个"), ("roots_missing", "扫描途中没了的来源目录 %d 个"), ("roots_changed", "扫描途中被换掉的来源目录 %d 个"))
+TRUNCATED_WORDS = {"user_messages": "用户原话", "rejections": "拒绝/中断", "repeated_failures": "连续失败"}
+
+
+def _first(names, limit, where=""):
+    more = " 等 %d 个%s" % (len(names), where) if len(names) > limit else ""
+    return "、".join(names[:limit]) + more if names else "无"
+
+
+def render_template(result):
+    """空提案：开头照这次扫描填好，A、B、C、D 各一条空格式，要填的地方用〈…〉标出来。"""
+    window, cov, filters = result["window"], result["coverage"], result["filters"]
+    last_day = date.fromisoformat(window["end_exclusive"][:10]) - timedelta(days=1)
+    sessions = ["%s %s" % (label, "%d 个会话" % cov.get("sessions_in_window_" + key, 0) if filters["source"] in ("all", key) else "没扫")
+                for key, label in (("claude", "Claude Code"), ("codex", "Codex"))]
+    projects = Counter()
+    for path, count in result["projects"].items():
+        projects[_project_name(path.split("/.claude/worktrees/")[0])] += count  # 一个项目的几个工作树算一个
+    gaps = [words % (len(cov[key]) if isinstance(cov[key], list) else cov[key]) for key, words in GAP_WORDS if cov.get(key)]
+    gaps += ["%s超出上限少列 %d 条" % (TRUNCATED_WORDS[key], count) for key, count in result["truncated"].items()]
+    lines = [
+        "# 会话复盘提案：%s 至 %s" % (window["start"][:10], last_day.isoformat()), "",
+        "- 覆盖：%s；%s项目 %s" % ("、".join(sessions), "只看路径里有 %s 的；" % "、".join(filters["projects"]) if filters["projects"] else "",
+                              _first([name for name, _ in projects.most_common()], 8)),
+        "- 缺口：%s" % ("扫描状态 %s：%s" % (result["coverage_status"], "；".join(gaps)) if gaps else "无"),
+        "- 对照过的规则：%s" % _first(cov.get("rules_files_read", []), 3, "（全部列在 signals.md 开头）"),
+        "- 结论：〈A、B、C、D 各几条；最值得批的是哪条、为什么。没有的那一类整节删掉〉", ""]
+    for kind, (section, marks, form) in FORMS.items():
+        lines += ["## %s %s" % (kind, section), "", "### %s1 〈标题〉 · %s" % (kind, " · ".join(marks))]
+        lines += ["- %s：〈%s〉" % field for field in form] + [""]
+    return "\n".join(lines + ["## 已覆盖（不出提案）", "- 〈哪条：哪个文件已有；没有写「无」〉", "", "## 筛掉的信号", "- 〈共几条、主要原因；改主意、一次性的修改、误报、当场改对不会再犯的归这里〉", ""])
+
+
+def cmd_template(args):
+    try:
+        text = render_template(json.loads((Path(args.folder).expanduser() / "signals.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError, KeyError) as error:
+        sys.stderr.write("读不了 signals.json：%s\n" % error)
+        return 2
+    sys.stdout.write(text)
+    return 0
+
+
+_FIELD = re.compile(r"[-*][ \t]+\**(%s)\**[ \t]*(?:[（(].*?[）)])?\**[ \t]*[：:]" % "|".join(
+    sorted({name for _, _, form in FORMS.values() for name, _ in form})))
+# 交付时哪条都没有结论行。定完之后写回的（decide 写的、「待决提案」卡写的）都带日期、写明是常浩回的，靠这个和提前写的区分
+WRITTEN_VERDICT = re.compile(r"%s(?:%s)（\d{4}-\d\d-\d\d，常浩" % (VERDICT_LINE, "|".join(word for _, word in VERDICTS)))
+# 落点提到这些就是要改已定内容。紧跟在「按、照、走」后面的（「提交前照 AGENTS.md 检查」）是照着办，不是改它
+SETTLED = re.compile(r"([按照走]\s*[`《「]*[\w.~/-]*)?(?:(?:CLAUDE|AGENTS|DECIDED)\.md|全局(?:指令|规则|第)|工程流程|合并策略"
+                     r"|(?<![A-Za-z])(?:ADR|adr)(?![A-Za-z]))", re.A)
+
+
+def _problem(id_, line, problem, expected):
+    """problem、expected 只写行号、编号、第几处和固定的字段名，不带提案、signals、规则文件里的一个字：
+    里面可能有没脱敏的口令，标签又不一定写在旁边，脱敏认不全。"""
+    return {"id": id_, "line": line, "problem": problem, "expected": expected}
+
+
+def proposal_items(text):
+    """每条提案：[(编号, 标题在第几行, 正文)]。正文到下一个「#」开头的行为止，和 verdict_lines、「待决提案」卡一个规矩。"""
+    lines = text.split("\n")
+    stops = [index for index, line in enumerate(lines) if line.startswith("#")] + [len(lines)]
+    return [(id_, head + 1, "\n".join(lines[head + 1:next(x for x in stops if x > head)]))
+            for head, id_ in item_headings(text, ITEM_HEAD)]
+
+
+def item_at(items, line):
+    """第几行归哪条提案；不在哪一条里的写「全文」。"""
+    return next((id_ for id_, head, body in reversed(items) if head <= line <= head + 1 + body.count("\n")), "全文")
+
+
+def nth(position, positions, text):
+    """同一行里有好几处时，说清是第几处。"""
+    row = [x for x in positions if text.count("\n", 0, x) == text.count("\n", 0, position)]
+    return "这一行第 %d 处" % (row.index(position) + 1) if len(row) > 1 else ""
+
+
+def item_fields(body):
+    """各个顶层字段的内容在正文里的起止位置，含下面缩进的子项，到下一个顶层条目为止；没写内容的不算。"""
+    found = {}
+    marks = [m.start() for m in re.finditer(r"(?m)^[-*][ \t]", body)] + [len(body)]
+    for start, end in zip(marks, marks[1:]):
+        m = _FIELD.match(body, start, end)
+        if m and body[m.end():end].strip(" \t\n*>-"):
+            found.setdefault(m.group(1), (m.end(), end))
+    return found
+
+
+def check_items(items):
+    """总数、编号、字段写全没有、层级和两个落点配不配、有没有提前写结论。"""
+    problems, counts = [], Counter()
+    if len(items) > MAX_PROPOSALS:
+        id_, line, _ = items[MAX_PROPOSALS]
+        problems.append(_problem(id_, line, "一共 %d 条提案，超过 %d 条" % (len(items), MAX_PROPOSALS),
+                                 "留最该批的 %d 条以内，其余在「筛掉的信号」里写一句" % MAX_PROPOSALS))
+    for id_, line, body in items:
+        kind, spans = id_[0], item_fields(body)
+        fields = {name: body[start:end].strip(" \t\n*") for name, (start, end) in spans.items()}
+        line_of = lambda name: line + 1 + body.count("\n", 0, spans[name][0])
+        counts[kind] += 1
+        right = "%s%d" % (kind, counts[kind])
+        if id_ != right:
+            problems.append(_problem(id_, line, "%s 类第 %d 条编成了 %s" % (kind, counts[kind], id_),
+                                     "### %s 标题；每一类从 1 往下连着编，不跳号、不重复" % right))
+        for number, row in enumerate(body.split("\n"), line + 1):
+            if row.startswith(VERDICT_LINE) and not WRITTEN_VERDICT.match(row):
+                problems.append(_problem(id_, number, "带着结论行，但不是定完之后写回的", "交付时删掉这一行，用户定了再用 decide 写"))
+        need = [name for name, _ in FORMS[kind][2] if name != _NOTE[0]] if kind in "ABC" else []
+        missing = [name for name in need if name not in fields]
+        if missing:
+            problems.append(_problem(id_, line, "缺「%s」" % "」「".join(missing), "%s 类每条都写：%s" % (kind, "、".join(need))))
+        if kind not in "AB" or "建议层级" not in fields:
+            continue
+        level = next((x for x in LEVELS if fields["建议层级"].startswith("〔%s〕" % x)), None)
+        if not level:
+            problems.append(_problem(id_, line_of("建议层级"), "建议层级没写成五个里的一个", "〔%s〕选一个写在最前面" % "〕〔".join(LEVELS)))
+        elif level != "文字" and re.search(r"CLAUDE\.md|\.codex/AGENTS\.md", fields.get("记录落点", "")):
+            problems.append(_problem(id_, line_of("记录落点"), "层级是〔%s〕，记录落点却写了全局指令或 CLAUDE.md" % level,
+                                     "记在项目的 LESSONS，或在项目的 AGENTS.md 里写明由什么执行；只有〔文字〕才把规则写进指令文件"))
+        if level in ("文字", "提醒") and not fields.get("执行落点", "无").startswith("无"):
+            problems.append(_problem(id_, line_of("执行落点"), "层级是〔%s〕，执行落点没写「无」" % level, "执行落点：无；真有东西在拦，就改层级"))
+    return problems
+
+
+def check_settled(text, items):
+    """A、D 两类的落点碰到已定内容的，标题或正文要写明，常浩才知道批这一条还要单独确认。"""
+    problems, lines = [], text.split("\n")
+    for id_, line, body in items:
+        spans = item_fields(body)
+        where = [body[slice(*spans[name])] for name in ("落点", "记录落点", "执行落点") if name in spans]
+        if id_[0] in "AD" and "已定内容" not in lines[line - 1] + body and any(not m.group(1) for x in where for m in SETTLED.finditer(x)):
+            problems.append(_problem(id_, line, "落点碰到已定内容，没写明", "加一行「- 注意：要改的是已定内容，先单独确认」"))
+    return problems
+
+
+# 出处「文件:行号」。文件名可以缩写（「…0001.jsonl」），「同文件 :N」接着上一个文件，「:4 至 :8」两头都算
+CITE = re.compile(r"(?:([\w.…~/-]+\.[A-Za-z]\w*(?:\.\w+)?)|同一?文件)`?\s?:(\d+)((?:\s*[至到、~～–-]\s*:\d+)*)", re.A)
+ELLIPSIS = re.compile(r"…+|\.{3,}")
+SESSION_LIKE = re.compile(r"\.claude/projects/|\.codex/|rollout-|[0-9a-f]{8}-[0-9a-f]{4}-")  # 钩子、应用自己写的 .jsonl 日志不长这样
+
+
+def signal_index(signals_path):
+    """signals.json 里每处出处对应的片段：{会话文件名（不带后缀）: {行号: [片段]}}。
+    窗口大的时候会分段补扫，结果放在提案目录下面一两层，提案引的也可能是那几份，一起算。"""
+    index = defaultdict(lambda: defaultdict(list))
+    for path in [signals_path] + sorted(signals_path.parent.glob("*/signals.json")) + sorted(signals_path.parent.glob("*/*/signals.json")):
+        try:
+            signals = json.loads(path.read_text(encoding="utf-8"))["signals"]
+        except (OSError, ValueError, KeyError):
+            continue
+        repeats = signals.get("repeats") or {}
+        for item in (signals.get("user_messages", []) + signals.get("rejections", []) + signals.get("repeated_failures", [])
+                     + repeats.get("short_messages", []) + repeats.get("long_paragraphs", [])):
+            texts = [item[key] for key in ("text", "prev_assistant", "reason", "prev_user", "tool", "key", "error") if item.get(key)]
+            cites = [item[key] for key in ("citation", "first", "last") if item.get(key)]
+            for cite in cites + item.get("repeats", []) + item.get("citations", []):
+                index[os.path.basename(cite["file"]).split(".jsonl")[0]][cite["line"]] += texts + item.get("variants", [])
+    return index
+
+
+def read_cites(body, index):
+    """一条提案里写到的「文件:行号」。skip 是不核的：标了（context），或者不是会话记录。"""
+    found, token, marks = [], "", list(CITE.finditer(body))
+    for m, following in zip(marks, marks[1:] + [None]):
+        token = m.group(1) or token
+        name = os.path.basename(token)
+        shape = re.compile(".*".join(re.escape(part) for part in ELLIPSIS.split(name.split(".jsonl")[0])))
+        files = [file for file in index if shape.fullmatch(file)]
+        numbers = [int(m.group(2))] + [int(x) for x in re.findall(r"\d+", m.group(3))]
+        session = ".jsonl" in name and bool(files or ELLIPSIS.search(name) or SESSION_LIKE.search(token))
+        # 「（context）」只管它前面那一处；几处一起写在一个括号里的，括号里的 context 管这几处。路径里带这个词的不算
+        rest = body[m.end():]
+        label = (re.match(r"[^（）()\n]*[）)]", rest) or
+                 re.match(r"[^（()\n；;。「」]*(?:[（(][^（）()\n]*[）)]\s*)*", rest[:following.start() - m.end()] if following else rest))
+        context = re.search(r"(?<![\w/-])context(?![\w/-])", label.group(), re.A)
+        found.append({"at": m.start(), "session": session, "skip": not session or bool(context),
+                      "missing": [number for number in numbers if not any(number in index[file] for file in files)],
+                      "texts": [text for file in files for number in numbers for text in index[file].get(number, [])]})
+    return found
+
+
+def quotes(text):
+    """最外层「」里的话：[(起始位置, 内容, 是不是写在括号里)]。里面可以再套引号；少写半边的，收到最后一个 」为止。"""
+    found, depth, aside, start = [], 0, 0, 0
+    for m in re.finditer("[「」（）()]", text):
+        if m.group() == "「":
+            start = start if depth else m.end()
+            depth += 1
+        elif m.group() == "」":
+            if depth == 1:
+                found.append((start, text[start:m.start()], aside > 0))
+            depth = max(depth - 1, 0)
+        elif not depth:
+            aside = max(aside + (1 if m.group() in "（(" else -1), 0)
+    if depth and "」" in text[start:]:
+        found.append((start, text[start:text.rindex("」")], aside > 0))
+    return found
+
+
+def same_words(said, text):
+    """said 是不是 text 里的原话：可以删短、用「……」断开，空白不计，里层引号换成『』也算；别的字都不能换。"""
+    plain = lambda x: re.sub(r"\s+", "", x).replace("『", "「").replace("』", "」")
+    parts = [re.escape(part) for part in ELLIPSIS.split(plain(said)) if part]
+    return bool(parts and re.search(".*".join(parts), plain(text)))
+
+
+def check_sources(items, index):
+    """每条都有会话出处，出处在 signals.json 里找得到，依据里「」引的原话没改字。返回（问题, 核了多少）。"""
+    problems, done = [], Counter()
+    read = [(id_, line, body, read_cites(body, index)) for id_, line, body in items if id_[0] in "ABCD"]
+    sourced = {id_ for id_, _, _, cites in read if any(cite["session"] for cite in cites)}
+    for id_, line, body, cites in read:
+        line_at = lambda position: line + 1 + body.count("\n", 0, position)
+        start, end = item_fields(body).get("依据", (0, 0))
+        # 同一句话两用时依据可以只写一次（「见 C1」）；D 类一处都没写的，check_d_sources 已经报了
+        if not any(cite["session"] for cite in cites) and not sourced & set(re.findall(r"[A-D]\d+", body[start:end])) \
+                and (id_[0] != "D" or SESSION_CITE.search(body)):
+            problems.append(_problem(id_, line, "没写会话出处", "从 signals.md 照抄 文件:行号（时间）；应用日志、规则文件的行号代替不了"))
+        for cite in cites:
+            done["context" if cite["skip"] else "cites"] += cite["session"]
+            if cite["missing"] and not cite["skip"]:
+                problems.append(_problem(id_, line_at(cite["at"]), "%s出处写的第 %s 行，signals.json 里找不到" % (
+                    nth(cite["at"], [x["at"] for x in cites], body), "、".join(map(str, cite["missing"]))),
+                    "照 signals.md 抄对文件名和行号；用 context 查到的行，后面标「（context）」"))
+        given = [cite for cite in cites if cite["session"] and start <= cite["at"] < end]
+        rows = [m.start() for m in re.finditer(r"(?m)^[ \t]*(?:[-*+]|\d+[.)、])[ \t]", body) if start < m.start() < end]
+        for low, high in zip([start] + rows, rows + [end]):
+            here = [cite for cite in cites if low <= cite["at"] < high]
+            given_words = quotes(body[low:high])
+            for offset, said, aside in given_words:
+                # 写法是「原话 — 出处」：归后面最近的出处，后面没有的归前面；这一行没有出处的，跟依据里的全部出处比
+                after = [cite for cite in here if cite["at"] > low + offset][:1]
+                near = after or here[-1:] or given
+                if aside and not (after and not re.search("[）)]", body[low + offset + len(said):after[0]["at"]])):
+                    continue  # 括号里的引语是说明，自己在括号里带了出处的除外
+                same = any(same_words(said, text) for cite in here or given for text in cite["texts"])
+                if not near or (not same and any(cite["skip"] or cite["missing"] for cite in near)):
+                    continue  # 出处核不了的，原话也核不了
+                done["quotes"] += 1
+                if not same:
+                    problems.append(_problem(id_, line_at(low + offset), "%s原话和它的出处对不上" % nth(
+                        low + offset, [low + x for x, _, _ in given_words], body),
+                        "去 signals.md 找这处出处，照抄里面的话；可以删短、用「……」断开，不能换字；signals 里没有的话，出处后面标「（context）」"))
+    return problems, done
+
+
+def cited_path(head):
+    """行号前面那一截里，路径从哪个字开始：路径可以带空格、前面可以紧贴汉字，所以从左往右试，取最长的、真有这个文件的。"""
+    for m in re.finditer(r"(?<![\w.~/-])[^\s`]", head, re.A):
+        if os.path.isfile(os.path.expanduser(head[m.start():])):
+            return head[m.start():]
+    return re.search(r"[^\s`「」（）()；;，,、：:]*$", head).group()
+
+
+def check_places(text, items):
+    """体检提案没有 signals.json，每处「路径:行号「原文」」当场和那个文件的那一行比。返回（问题, 核了几处）。"""
+    problems, placed = [], []
+    for line, row in enumerate(text.split("\n"), 1):
+        found = quotes(row)
+        for start, said, _ in found:
+            m = re.search(r"(?<=[^\d\s])`?:(\d+)`?\s*$", row[:start - 1])  # 「10:02「…」」是时刻，不是位置
+            if not m:
+                continue
+            placed.append(line)
+            path, number = cited_path(row[:m.start()]), int(m.group(1))
+            where = nth(start, [x for x, _, _ in found], row)
+            try:
+                with open(os.path.expanduser(path), encoding="utf-8", errors="replace") as stream:
+                    lines = list(stream)
+            except OSError:
+                problems.append(_problem(item_at(items, line), line, where + "位置里的文件读不到",
+                                         "路径写全：可以用 ~；相对路径从当前目录 %s 算起" % short_path(os.getcwd())))
+                continue
+            if 0 < number <= len(lines):
+                if same_words(said, lines[number - 1]):
+                    continue
+                problem, expected = "%s引的话不在第 %d 行" % (where, number), "打开文件，照抄第 %d 行" % number
+            else:
+                problem, expected = "%s那个文件只有 %d 行，没有第 %d 行" % (where, len(lines), number), "重新查这句话在第几行"
+            moved = "、".join(str(index) for index, content in enumerate(lines, 1) if same_words(said, content))
+            problems.append(_problem(item_at(items, line), line, problem, "这句话在第 %s 行" % moved if moved else expected))
+    for id_, line, body in items:
+        if not any(line < x <= line + 1 + body.count("\n") for x in placed):
+            problems.append(_problem(id_, line, "没有能核对的位置", "写成 rules.md:4「那一行的原文」，路径、行号、引文挨着写"))
+    return problems, len(placed)
+
+
+# 逐行查脱敏时先挖掉这两样：会话路径里的长 ID 会被误判成密钥；已经是占位符的（「令牌：[已脱敏:令牌]」）会被再换一次
+_NOT_SECRET = re.compile(r"\[已脱敏[^\]]*\]|[\w.…~/-]*(?:\.claude/projects/|\.codex/|rollout-|\.jsonl)[\w.…~/-]*", re.A)
+
+
+def check_lines(text, items, formal):
+    """逐行查：提案.md 里没填的〈…〉；用扫描时那套规则再脱敏一遍还会变的，就是漏了，只报类型，不印内容。"""
+    def leaks(row):
+        return [kind or "口令" for part in _NOT_SECRET.split(row) for kind in re.findall(r"\[已脱敏:?([^\]]*)\]", redact(part))]
+
+    problems, rows = [], text.split("\n")
+    for line, row in enumerate(rows, 1):
+        blank = re.search("〈[^〉]*〉", row) if formal else None
+        if blank:
+            field = _FIELD.match(row)
+            problems.append(_problem(item_at(items, line), line, ("「%s」" % field.group(1) if field else "〈…〉") + "没填", "填上；用不着的整行删掉"))
+        after = next((x for x in rows[line:] if x.strip()), "")
+        kinds = leaks(row) or ([] if leaks(after) else leaks(row + "\n" + after))  # 「密码：」和值分在两行写的
+        if kinds:
+            problems.append(_problem(item_at(items, line), line, "有没脱敏的内容（%s）" % "、".join(dict.fromkeys(kinds)),
+                                     "换成 [已脱敏] 或删掉；只是叙述写得像的，换个说法"))
+    return problems
+
+
+def tighten(path):
+    """提案里有用户的原话，只留本人能读写。在 git 仓库里的不动：那是样例，或者别的项目的文件。"""
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode == 0o600 or inside_git_repo(path):
+        return []
+    try:
+        os.chmod(str(path), 0o600)
+    except OSError as error:
+        return ["权限是 %o，没能改成 600：%s" % (mode, error)]
+    return ["权限原来是 %o，已改成 600" % mode]
+
+
 def cmd_check(args):
     proposal = Path(args.proposal).expanduser()
     signals = Path(args.signals).expanduser() if args.signals else proposal.parent / "signals.json"
+    formal = proposal.name == "提案.md"  # 卡片只读这个文件；对话回复里的标题随便写，也不用带出处
+    checkup = formal and not args.signals and not signals.exists() and proposal.resolve().parent.name.startswith("体检-")
     try:
         text = proposal.read_text(encoding="utf-8")
-        shorts = json.loads(signals.read_text(encoding="utf-8"))["signals"]["repeats"]["short_messages"]
+        shorts = [] if checkup else json.loads(signals.read_text(encoding="utf-8"))["signals"]["repeats"]["short_messages"]
     except (OSError, ValueError, KeyError) as error:
         sys.stderr.write("读不了提案或 signals.json：%s\n" % error)
         return 2
-    seen, problems = check_proposal(text, shorts)
-    problems += check_d_items(text, shorts)
-    if proposal.name == "提案.md":  # 卡片只读这个文件；对话回复里的标题随便写，也不用带出处
-        problems += check_headings(text) + check_d_sources(text)
-    lines = ["提到的 S 组：%s" % ("、".join(seen) or "无")]
-    for item in problems:
+    items = proposal_items(text)
+    if checkup:
+        problems, count = check_places(text, items)
+        lines = ["提案 %d 条；核对位置 %d 处" % (len(items), count)]
+    else:
+        seen, problems = check_proposal(text, shorts)
+        problems += check_d_items(text, shorts)
+        lines = ["提到的 S 组：%s" % ("、".join(seen) or "无")]
+    if formal and not checkup:
+        found, done = check_sources(items, signal_index(signals))
+        problems += check_d_sources(text) + check_items(items) + found
+        lines.append("提案 %d 条；核对出处 %d 处、原话 %d 句；标了 context 的 %d 处没核" % (len(items), done["cites"], done["quotes"], done["context"]))
+    if formal:
+        problems += check_headings(text) + check_settled(text, items)
+        lines += tighten(proposal)
+    problems += check_lines(text, items, formal)
+    for item in sorted(problems, key=lambda x: x["line"]):
         lines.append("- 第 %d 行 %s：%s。应写成：%s" % (item["line"], item["id"], item["problem"], item["expected"]))
     lines.append("通过" if not problems else "共 %d 处要改" % len(problems))
     sys.stdout.write("\n".join(lines) + "\n")
@@ -2202,7 +2568,13 @@ def build_parser():
     add_rule_args(match)
     match.set_defaults(func=cmd_match)
 
-    check = sub.add_parser("check", help="查提案或对话回复草稿：「重复」各组第一次写全窗口次数时有没有带来源拆分、拆分数对不对（次数本身写错的查不出）；D 类五项和等于按钮、等于推荐写全没有、合组合计能不能由列出的各组相加得到；提案.md 的标题「待决提案」卡认不认得出，D 类有没有写会话出处（只查有没有，不核对是哪一条）")
+    template = sub.add_parser("template", help="照一次扫描的 signals.json 打印一份空提案：开头填好覆盖、缺口、对照过的规则，A、B、C、D 各一条空格式；只打印，不写文件")
+    template.add_argument("folder", help="扫描输出目录（里面有 signals.json）")
+    template.set_defaults(func=cmd_template)
+
+    check = sub.add_parser("check", help="查提案或对话回复草稿：重复次数的来源拆分和合计、D 类五项、漏脱敏的内容。文件名是 提案.md 的，再查每类的字段、"
+                                         "层级和落点、出处和原话跟 signals.json（含子目录里分段补扫的）对不对得上、条数、编号、结论行、没填的〈…〉、标题写法和"
+                                         "已定内容的说明，并把权限改成 600。体检-<日期>/提案.md 没有 signals.json，改核对它引的每处 路径:行号「原文」")
     check.add_argument("proposal", help="提案.md 路径")
     check.add_argument("--signals", help="signals.json 路径，默认和提案同目录")
     check.set_defaults(func=cmd_check)
