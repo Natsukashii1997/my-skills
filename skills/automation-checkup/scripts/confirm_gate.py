@@ -4,7 +4,7 @@
 SKILL.md 的 frontmatter 把它挂成 PreToolUse 钩子，只在用了本 skill 的会话里生效。它只会拦，不替任何操作批准。
 他那句话是同意、叫停还是带条件，由会话读，这里不猜。这里只核对程序查得准的五件事：
 命令末尾 `# 他说：「…」` 抄的真是他的话，整句没掐头去尾；那句话点到了命令动的每一个；他后来又说过话的，会话看过；改配置之前留了底；不删，只挪。
-只回了「可以」的，再写 `问过：「…」`：他答的那条消息里要写着这个任务，而且只写了这一个。
+只回了「可以」的，再写 `问过：「…」`：他答的那条消息里要写着这个任务，而且只写了这一个。他用别的叫法说的，再写 `叫它：「…」`：那个词要在他话里，清单上只有这一条这么叫。
 """
 import filecmp
 import glob
@@ -21,8 +21,10 @@ from functools import lru_cache
 from pathlib import Path
 
 LAUNCHCTL = "load|unload|bootstrap|bootout|kickstart|kill|stop|start|enable|disable|remove|submit|setenv|unsetenv"
-WRAPPERS, RUNNERS = map(set, ("sudo nohup nice time exec env command builtin xargs caffeinate if then do else elif while until ! function export local readonly declare".split(),
-                              "bash sh zsh node python python3 ruby perl deno bun tsx".split()))
+# 套在命令外面的壳：后面写着哪些选项要多带一个词
+WRAPPERS = {**dict.fromkeys("nohup nice time command builtin caffeinate if then do else elif while until ! function export local readonly declare".split(), ""),
+            "sudo": "ughpCDRTUrt", "env": "uCP", "xargs": "IJEd", "timeout": "sk", "gtimeout": "sk", "exec": "a"}
+RUNNERS = set("bash sh zsh node python python3 ruby perl deno bun tsx".split())
 AGENTS, MOVES = "Library/LaunchAgents", "mv|cp|ln|install|rsync|ditto"
 EDITS = r"(?:tee|chmod|chown|touch|truncate|(?:sed|perl) (?:.* )?-[a-zE]*i|plutil (?!(?:.* )?-o (?!\S*LaunchAgents/))(?:.* )?-(?:replace|insert|remove|convert)|defaults (?:write|delete|import)|PlistBuddy .*-c \W?(?!\W|Print))\b"
 # 命令整个没看懂时的退路：照字面认，像动手的就算
@@ -33,12 +35,11 @@ INNER = re.compile(r"(?:\$|(?<!\S)[<>])\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 QUOTED = re.compile(r"'([^']*)'|\"((?:\\.|[^\"\\])*)\"|\\(.)", re.S)
 SCAN = re.compile(r"(?<![^\s;&|()])\#[^\n]*|(?P<to>(?:&|(?<![^\s;&|()])\d+)?(?:>[>|]?(?!\()|<<<|<(?![<(]))(?:(?P<fd>&[\d-]+)|&(?!&))?)"      # 词首的注释；重定向
                   r"|(?P<end>[;&|()\n]+|(?<![^\s;&|()])[{}](?![^\s;&|()]))|(?P<word>(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\s;&|()<>])+)", re.S)
-# 他话里的编号。「2 个」「3 次」「1.5」「PR#1」不是
-NUMBER = r"(?<![a-z0-9_.:/#-])(\d{1,3})(?![a-z0-9_%]|[.:/-]\d|\s*(?:个|次|天|点|分|秒|小时|月|年|人))"
+# 他话里的编号。「2 个」「3 条都处理」「1.5」「PR#1」不是；「第 3 条」「1、3 条」是，norm 里先把「条」去掉
+COUNTED = "(?:个(?!人)|项(?!目)|处(?!理|置)|批(?!准)|版(?!本)|步(?!骤)|分(?!析|开)|月(?!报)|年(?!报)|人(?!工)|时间|小时|[条件份轮次遍天周点秒台层组场])"
+NUMBER = rf"(?<![a-z0-9_.:/#-])(\d{{1,3}})(?![a-z0-9_%]|[.:/-]\d|\s*{COUNTED})"
 # 清单里的一条从这里起：行首的编号；一行写好几条的（「注意：3 …；12 …」），分号、冒号后面的编号也算。「3 个任务没跑」是数量
 ITEM = re.compile(r"(?:^(?!  )|(?<=[;:]))[^\w\n]{0,8}(\d{1,3})(?=[^\w.%:]|[.:)](?!\d)|$)(?![-/,]\d|\s*(?:个(?!人)|项(?!目)|条(?!目)))", re.M)
-# 谁都能说的词，认不出是哪一个
-COMMON = "处理|重启|启动|恢复|加载|触发|执行|停掉|挪走|清理|更新|任务|服务|机器人|残留|文件|配置|脚本|日志|进程|全部|所有|现在|今天|直接|一下|可以|同意|建议|推荐|看着|那个|这个|几个|问题"
 NUMERALS = "一二三四五六七八九"
 
 
@@ -111,12 +112,16 @@ def walk(command, here, home, values):
         words = [w for word in raw for w in expand(word)]
         if words[:1] == ["for"] and words[2:3] == ["in"]:
             values[words[1]] = words[3:]
-        while words and (os.path.basename(words[0]) in WRAPPERS or re.match(r"-|\w+=|\d+$", words[0])):
+        shell, hole = "", "{}"
+        while words and (os.path.basename(words[0]) in WRAPPERS or re.match(r"-|\w+=|[\d.]+[smhd]?$", words[0])):
             name, _, value = words.pop(0).partition("=")
             values.update({name: [value[:4000]]} if value else {})
             given = keep(" | ".join(chain)) if name == "xargs" else given
+            shell = os.path.basename(name) if os.path.basename(name) in WRAPPERS else shell
+            if len(name) == 2 and name[0] == "-" and name[1] in WRAPPERS.get(shell, "") and words:
+                hole = words.pop(0) if name in ("-I", "-J") else words.pop(0) and hole
         given, words = (words[1], words[words.index("-exec") + 1:]) if "-exec" in words else (given, words)
-        words = ([w.replace("{}", given) for w in words] if "{}" in " ".join(words) else [*words, given] if given else words) or [""]
+        words = ([w.replace(hole, given) for w in words] if given and hole in " ".join(words) else [*words, given] if given else words) or [""]
         program, plain = os.path.basename(words[0]), [a for a in words[1:] if a[:1] != "-"]
         run = next((a for a in words[1:] if a == "-" or a[:1] != "-"), "") if program in RUNNERS else words[0] if "/" in words[0] else ""   # python3 - 的代码从标准输入来
         fed = [[x for w in ws for x in expand(w)] for i in re.findall("\2(\\d+)\2", " ".join(words)) for ws, _, _ in pieces(hidden[int(i)]) if ws]
@@ -159,8 +164,9 @@ def actions(command, cwd, home):
             *sources, target = paths()
             files += [os.path.join(target, os.path.basename(s)) for s in sources] if os.path.isdir(target) else [target]
             away = not re.search("(?m)^\2|\\$|^(?:/private)?/tmp/|/" + AGENTS + "/", f"{plain[-1]}\n{target}/")   # 去处没写明、是 /tmp、还在 LaunchAgents 里的，不算整理残留
+            trashed = "/.Trash/" in f"{target}/"   # 挪进废纸篓就是删
             copied = {os.path.realpath(p) for p in sources} if away and program in ("cp", "ditto", "rsync", "install") else set()
-            touched = [("挪残留" if away and os.path.dirname(p).endswith("/" + AGENTS) and not p.endswith(".plist") else "挪", p) for p in sources if program == "mv"]
+            touched = [("删" if trashed else "挪残留" if away and os.path.dirname(p).endswith("/" + AGENTS) and not p.endswith(".plist") else "挪", p) for p in sources if program == "mv"]
         elif re.match(EDITS, line):
             files += [p for p in paths() if ".plist" in show(p) or os.path.exists(p)]   # 别把 's/a/b/' 当成文件
         elif re.match(r"(?:npm|pnpm|yarn|bun|pip3?|uv|poetry) (?:.* )?(?:install|i|add|ci|remove|uninstall|update|upgrade|sync)(?: |$)", line):
@@ -214,14 +220,19 @@ def talk(transcript):
 
 @lru_cache(maxsize=None)
 def norm(text):
-    """全角半角、大小写、「第一条」「一号」和「1」，都写成一种。"""
+    """全角半角、大小写、「第一条」「一号」和「1」，都写成一种。「这一条」「第一批」换成数字后面还跟着量词，NUMBER 不认。"""
     text = re.sub(rf"(?<=第)\s*[{NUMERALS}](?!十)|(?<![十{NUMERALS}])[{NUMERALS}](?=[条号项、,和跟\s]|$)", lambda m: str(NUMERALS.index(m[0].strip()) + 1), unicodedata.normalize("NFKC", text).lower())
-    return re.sub(r"第\s*(\d{1,3})\s*[条个项号件]?", r" \1 ", text)
+    return re.sub(r"第\s*(\d{1,3})\s*[条个项号件]?", r" \1 ", re.sub(r"(?<=\d)(\s*[、,和跟]\s*\d{1,3})\s*[条项]", r"\1 ", text))
 
 
 def clauses(text):
     """按逗号、句号、换行拆成一小句一小句；空白和标点不计，核对是不是照抄时用。"""
     return [re.sub(r"[\W_]+", "", one) or one for one in re.split(r"[,。;!?\n]+", unicodedata.normalize("NFKC", text).lower()) if one.strip()]
+
+
+def shown(text, most=400):
+    """把他的话给会话看。太长就截，截了多少要写明：「先别重启」正好在后半截，不说就漏了。"""
+    return f"「{text[:most]}」" + (f"（后面还有 {len(text) - most} 字，回去看原话）" if len(text) > most else "")
 
 
 def whole(quote, text):
@@ -237,8 +248,8 @@ def says(text, names):
 
 @lru_cache(maxsize=None)
 def items(answer):
-    """答复里编了号的几条：[(编号, 文字)]。一条到下一个编号为止；隔了空行另起一段的不算它的，标题下面的算。"""
-    text, out = norm(answer), []
+    """答复里编了号的几条：[(编号, 文字)]。一条到下一个编号为止；隔了空行另起一段的不算它的，标题下面的算。「第 1 条要重启」是在提那一条，不是列它。"""
+    text, out = norm(re.sub(rf"第\s*[\d{NUMERALS}]+\s*[条个项](?=\w)", "", answer)), []
     marks = [*ITEM.finditer(text)]
     for m, end in zip(marks, [*(m.start() for m in marks[1:]), len(text)]):
         body = text[m.start():end]
@@ -246,8 +257,9 @@ def items(answer):
     return out
 
 
-def named(quote, names, answers, others):
-    """他这句点到它没有：写着名字；或者写着编号、显示名，而最近一份有这个编号、这个叫法的清单里，那一条写的正是它。"""
+def named(quote, names, answers, others, nicks=()):
+    """他这句点到它没有：写着名字；或者写着编号、别的叫法，而最近一份有这个编号、这个叫法的清单里，那一条写的正是它。
+    nicks 是会话指出来的叫法：清单那一行里还有「还是」「每天」这些词，哪个词是在叫它，程序不猜。"""
     said = norm(quote)
     if says(said, names):
         return True
@@ -256,14 +268,13 @@ def named(quote, names, answers, others):
         mine = [says(text, names) for text in same]
         if any(mine) and not any(says(text, set().union(*others)) for text, own in zip(same, mine) if not own):   # 两张清单都有第 1 条、说的不是一回事，不算
             return True
-    left = re.sub(COMMON, " ", said)
-    words = {*re.findall(r"[a-z][a-z0-9_-]+", left), *(a + b for a, b in zip(left, left[1:]) if min(a, b) >= "\u4e00" and max(a, b) <= "\u9fff")}
+    words = {w for w in map(norm, nicks) if len(re.sub(r"\W", "", w)) > 1 and w in said}
     label = lambda text: re.split(r"[,。;:!?|\n]", re.sub(r"^\W*(?:\d{1,3}\W+)?", "", text), maxsplit=1)[0]   # 一条开头那截，任务名和显示名都在这里
-    for answer in answers:
+    for answer in (a for a in answers if any(w in norm(a) for w in words)):   # 没提这个叫法的不用细看：任务多、答复长时，全看一遍要二十几秒
         own = {n for n, text in items(answer) if says(text, names)}
         known = [(text, n in own) for n, text in items(answer)] + [(line, says(line, names)) for line in norm(answer).splitlines() if says(line, names.union(*others))]
         mine, rest = ({w for text, his in known if his == side for w in words if w in label(text)} for side in (True, False))
-        if mine or rest:
+        if mine or any(says(text, set().union(*others)) for text, his in known if not his and any(w in label(text) for w in words)):   # 单独问的那条只写了显示名，不知道是谁：往前找列过名字的
             return bool(mine - rest)
     return False
 
@@ -272,31 +283,32 @@ def refusal(note, found, transcript, home):
     """不放行的理由；放行返回空串。"""
     marked = lambda mark: next(iter(re.findall(mark + r"[:：]\s*「((?:[^「」]|「[^「」]*」)+)」", note)), "")
     quote, asked, latest = marked("他说"), marked("问过"), marked("后来")
+    nicks = re.findall(r"叫它[:：]\s*「([^「」]+)」", note)
     if not quote:
         return (f"这一步会动他的电脑：{'、'.join(dict.fromkeys(f'{a} {t}'.strip() for a, t, _ in found))}。先停下问他：要处理的每一条都写清任务名、动什么、会不会对外发东西、怎么回退；配置里带 RunAtLoad 的，一加载就会马上跑一次；要登录或换凭据的，得他自己来。他点名哪条再做哪条。"
-                "他已经点名的，用 Bash 执行，在命令末尾加注释 `# 他说：「照抄他点名的那句」`；他只回了「可以」的，注释里再加 `问过：「照抄你问他的那句」`。「都处理」「你看着办」不算点名（只挪残留文件的，列过清单就算）。"
+                "他已经点名的，用 Bash 执行，在命令末尾加注释 `# 他说：「照抄他点名的那句」`；他只回了「可以」的，注释里再加 `问过：「照抄你问他的那句」`；他没写任务名和编号、用的是别的叫法，再加 `叫它：「他用的那个词」`。「都处理」「你看着办」不算点名（只挪残留文件的，列过清单就算）。"
                 "这里只核对原话和点名；他是同意、叫停还是带条件，由你读，拿不准就问。")
     said, listed = talk(transcript), [{norm(n) for n in names if len(n) > 1} for names, _ in tasks(home)]
     hits = [i for i, (his, text, *_) in enumerate(said) if his and whole(quote, text)]
     if not hits:
         cut = next((text for his, text, *_ in reversed(said) if his and "".join(clauses(quote)) in "".join(clauses(text))), "")
-        return f"抄整句，别掐头去尾。他那条的原文：「{cut[:300]}」。" if cut else f"在他的消息里找不到「{quote}」。要一字不差照抄他说过的话；他没说过，就先问他。"
+        return f"抄整句，别掐头去尾。他那条的原文：{shown(cut)}。" if cut else f"在他的消息里找不到「{quote}」。要一字不差照抄他说过的话；他没说过，就先问他。"
     for action, thing, names in found:
         at = max([i for i in hits if says(norm(said[i][2]), names)] or hits)   # 几道选择题答得一样的，看问的是它的那一题
         answers = [text for text in (said[at][2], *(text for his, text, *_ in reversed(said[:at]) if not his)) if text][:50]
         newer = [text for his, text, _, n in said[at + 1:] if his and n > said[at][3]]
         others, last = [ns for ns in listed if not ns <= names], norm(answers[0]) if answers else ""
         names = names.difference(*others)   # 几个任务都能这么叫的，不算点名
-        mixed = [max(ns, key=len) for ns in others if says(last, {n for n in ns if re.search(r"[-.\d]|[^\x00-\x7f]", n)})][action == "结束进程":]   # 进程号看不出是谁的，消息里写着的那一个就是它
-        shown = action == "挪残留" and any(says(norm(a), {norm(thing)}) for a in answers)   # 列过清单的残留，笼统点头就算；那句点的是别的任务，不算
-        fine = named(quote, names, answers, others) or shown and not all(any(named(one, ns, answers, [o for o in listed if o != ns]) for ns in others) for one in re.split(r"[，。；！？,;!?\n]+", quote) if one.strip())
+        mixed = [max(ns, key=len) for ns in others if says(last, {n for n in ns if re.search(r"[-.\d]|[^\x00-\x7f]", n)})][action == "结束进程":] if thing not in ("jobs.json", "crontab") else []   # 进程号看不出是谁的，消息里写着的那一个就是它；几个任务共用的表，本来就该写明改的是哪一个
+        listed_it = action == "挪残留" and any(says(norm(a), {norm(thing)}) for a in answers)   # 列过清单的残留，笼统点头就算；那句点的是别的任务，不算
+        fine = named(quote, names, answers, others, nicks) or listed_it and not all(any(named(one, ns, answers, [o for o in listed if o != ns]) for ns in others) for one in re.split(r"[，。；！？,;!?\n]+", quote) if one.strip())
         reason = next(why for hit, why in (   # 从上往下，第一条对上的算数
             (not names or re.search("[$\2]", "".join(names)), f"命令里看不出动的是哪一个（{action} {thing}）。把名字直接写进命令，别用变量。"),
-            (newer and not (latest and whole(latest, newer[-1])), f"他后来又说了{'、'.join(f'「{text[:60]}」' for text in newer[-5:])}。逐句看有没有叫停、换一条、带条件：有就照他后来说的；都不影响这一步的，注释里再加 `后来：「照抄他最后那条里的一整句」`。"),
+            (newer and not (latest and whole(latest, newer[-1])), f"他后来又说了{'、'.join(map(shown, newer))}。逐句看有没有叫停、换一条、带条件：有就照他后来说的；都不影响这一步的，注释里再加 `后来：「照抄他最后那条里的一整句」`。"),
             (action == "删" and "删" not in quote, "不删，只挪：挪到 ~/Library/LaunchAgents.retired/<今天日期>/，并在同目录的 说明.txt 记一行怎么挪回。"),
-            (action == "挪残留" and not fine and not shown, f"之前的答复里没写出 {thing}。先把要挪的文件名一个个列给他看，再请他点头。"),
-            (not fine and not asked, f"「{quote[:40]}」没点名是 {thing or action}（「都处理」不算点名）。他是在答你单独问的这一条，注释里就再加 `问过：「照抄你问他的那句」`；没单独问过就先问，一次只问一条：做什么、会不会对外发东西、怎么回退，让他回「处理 <编号或名字>」。"),
-            (not fine and ("".join(clauses(asked)) not in "".join(clauses(answers[0] if answers else "")) or not says(norm(asked), names)), f"「问过」要照抄他答的那条消息里你问他的话，里面要写着 {thing or action}。没这么问过就先问。"),
+            (action == "挪残留" and not fine and not listed_it, f"之前的答复里没写出 {thing}。先把要挪的文件名一个个列给他看，再请他点头。"),
+            (not fine and not asked, f"「{quote[:40]}」没点名是 {thing or action}（「都处理」不算点名）。他用的是别的叫法，注释里再加 `叫它：「他用的那个词」`，要在他话里，清单上只有这一条这么叫；他是在答你单独问的这一条，就加 `问过：「照抄你问他的那句」`；没单独问过就先问，一次只问一条：做什么、会不会对外发东西、怎么回退，让他回「处理 <编号或名字>」。"),
+            (not fine and ("".join(clauses(asked)) not in "".join(clauses(answers[0] if answers else "")) or not named(asked, names, answers, others, nicks)), f"「问过」要照抄他答的那条消息里你问他的话，里面要写着 {thing or action}，或者它在清单上的编号；写的是清单上的显示名，再加 `叫它：「显示名」`。没这么问过就先问。"),
             (not fine and mixed, f"他答的那条消息里还写着 {'、'.join(mixed[:3])}，他只回了「{quote[:40]}」，看不出是哪一个。单独问这一条，消息里只写它，再等他点头。"),
             (action == "没备份就改", f"先备份再改：同一条命令里先把 {thing} 拷一份到 ~/Library/LaunchAgents.retired/<今天日期>/，在同目录的 说明.txt 记一行怎么放回去，用 && 接着改。改完先 `plutil -lint`，通过了再重新加载；`bootout` 之后等它卸完再 `bootstrap`。"),
             (True, "")) if hit)
@@ -305,8 +317,22 @@ def refusal(note, found, transcript, home):
     return ""
 
 
+def leave_note(session, home):
+    """Claude Code 把 skill 自带的挂钩记在进程里，会话退出重开就没了，他隔天回「处理 3」时闸已经不在。
+    所以头一回跑就按会话号留张条子，写明闸在哪；agent-kit 的 skill-gate.sh 看见条子，接着叫它把关。两个月前的条子清掉。"""
+    folder = home / "Library/Application Support/my-skills/gates"
+    if re.fullmatch(r"[\w-]+", session) and not (folder / session).exists():
+        with suppress(OSError):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / session).write_text(os.path.abspath(__file__), encoding="utf-8")
+            for old in folder.iterdir():
+                if old.stat().st_mtime < time.time() - 60 * 86400:
+                    old.unlink()
+
+
 def main():
-    data, home, found = json.load(sys.stdin), Path.home(), None
+    data, home, found = json.loads(getattr(sys.stdin, "buffer", sys.stdin).read()), Path.home(), None   # 按字节读：语言环境设成 ASCII 时也不能崩，崩了就等于放行
+    leave_note(str(data.get("session_id") or ""), home)
     given = data.get("tool_input") or {}
     path, command = str(given.get("file_path") or ""), str(given.get("command") or "")
     try:

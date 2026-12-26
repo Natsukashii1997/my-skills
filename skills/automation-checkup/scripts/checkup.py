@@ -2605,7 +2605,7 @@ def render_reply(rep: Report, report_path: Path) -> str:
     if tidy:
         L.append(f"顺手整理：{'、'.join(tidy)}（{'、'.join(dict.fromkeys(kinds))}）")
     if blind:
-        L.append("看不出有没有按时跑（没配输出日志）：" + "、".join(blind))
+        L.append("\n看不出有没有按时跑（没配输出日志）：" + "、".join(blind))   # 空一行：紧跟在编号后面，点名闸会当成那一条里的
     if asks:
         L += ["需要你定：", *asks]
     if entries:

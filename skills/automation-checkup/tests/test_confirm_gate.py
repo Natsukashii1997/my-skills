@@ -29,6 +29,8 @@ CHANGING = [
     "chmod 644 ~/Library/LaunchAgents/cn.x.plist", "touch ~/Library/LaunchAgents/cn.x.plist", "nice -n 10 node ~/shop/push.mjs", "cd ~/shop && node push.mjs", "node ~/shop/push.mjs", "cd ~/shop && npm install", "npm --prefix ~/shop install",
     "sed -i '' 's/a/b/' ~/shop/push.mjs", "plutil -convert xml1 -o ~/Library/LaunchAgents/cn.x.plist /tmp/x.plist", "plutil -convert xml1 ~/Library/LaunchAgents/cn.x.plist",
     # 平常会写的：管道喂给 xargs、带信号的进程组、大括号和函数里、变量和循环、heredoc 写文件
+    "timeout 30 launchctl stop cn.x", "timeout -s KILL 1.5m launchctl stop cn.x", "sudo -u root launchctl stop cn.x", "env -u HTTP_PROXY launchctl stop cn.x", "nice -n 5 launchctl stop cn.x",
+    "echo cn.x | xargs -I {} launchctl stop {}", "echo cn.x | xargs -I F launchctl stop F",
     "lsof -ti :8123 | xargs kill -9", "pgrep -f watch.mjs | xargs -r kill", "kill -TERM -4242", "kill -9 -- -4242", "kill -s TERM 5120", 'PID=5120; kill -9 "$PID"',
     "{ launchctl kickstart -k gui/501/cn.x; }", "again() { launchctl stop cn.x; }; again", "function again { launchctl stop cn.x; }; again",
     "cd ~/Library/LaunchAgents && cat > cn.bot.plist <<'EOF'\n<plist/>\nEOF", 'P=~/Library/LaunchAgents/cn.bot.plist; cat > "$P" <<\'EOF\'\n<plist/>\nEOF',
@@ -54,7 +56,7 @@ READING = [
     "cat > /tmp/a.md <<'EOF'\necho x > ~/Library/LaunchAgents/cn.x.plist\nlaunchctl kickstart gui/501/x\nEOF", "echo x >> ~/Library/LaunchAgents.retired/20261226/说明.txt",
     "tail -50 ~/shop/push.log", "rm ~/shop/push.log", "touch ~/Library/Application", "mkdir -p ~/shop/sub && cd ~/shop/sub && npm install", "npm install -g x", "command -v hermes", 'head -1 "$(command -v hermes)"',
     "node a.mjs & p=$!; sleep 1; kill -INT -$p", "python3 - ~/shop/push.mjs <<'E'\nx\nE", "python3 -c 'print(\"Library/LaunchAgents\")'", "cmp <(git show HEAD:push.mjs) ~/shop/push.mjs",
-    "find ~/Library/LaunchAgents -name '*.plist' -exec cp {} /tmp/x/ \\;", "ls ~/Library/LaunchAgents/*.plist | xargs -I{} cp {} /tmp/x/", 'ls ~/Library/LaunchAgents | while read f; do echo "$f"; done',
+    "find ~/Library/LaunchAgents -name '*.plist' -exec cp {} /tmp/x/ \\;", "ls ~/Library/LaunchAgents/*.plist | xargs -I{} cp {} /tmp/x/", "ls ~/Library/LaunchAgents/*.plist | xargs -I {} cp {} /tmp/x/", "timeout 5 launchctl list", "sudo -n launchctl list", "time -p tail -5 ~/shop/push.log", 'ls ~/Library/LaunchAgents | while read f; do echo "$f"; done',
     'T=$(mktemp -d); cp ~/Library/LaunchAgents/cn.x.plist "$T/"; rm -rf "$T"', "/usr/libexec/PlistBuddy -c 'Print :Program' ~/Library/LaunchAgents/cn.x.plist",
     'd=~/Library/LaunchAgents-备份-20261226; mkdir -p "$d" && cp ~/Library/LaunchAgents/cn.x.plist "$d"/', "rm ~/Library/LaunchAgents-old/a.plist.bak", 'rm "$(ls ~/Library/LaunchAgents.retired/*/a.bak)"',   # 名字像，不是正在用的那个文件夹
     "cat ~/.hermes/cron/jobs.json", "crontab -l 2>/dev/null | grep -c x", "diff <(launchctl list) /tmp/before.txt", "for i in 1 2 3; do launchctl print gui/501/cn.x; sleep 1; done",
@@ -124,6 +126,13 @@ class ConfirmGate(unittest.TestCase):
                                                     hermes_status="", crontab_status="", commands_run=[]), Path("/none/r.md"))
         self.assertEqual(self.ask(RESTART, "处理 1", before=draft), "")
         self.assertIn("没点名是 cn.other", self.ask("launchctl stop cn.other", "处理 1", before=draft))
+        blind = checkup.Item(key="job:y", name="card-bot", kind="job", label="cn.study.card-bot", blind=True)
+        idle = checkup.Item(key="job:z", name="旧的", kind="job", label="cn.idle")
+        idle.add(checkup.WARN, "disabled", "停用着", "配置还留着。", "不用的话挪走。", 60)
+        draft = checkup.render_reply(checkup.Report(now="2026-11-05T10:30", home="/home/x", agents_dir="/none", items=[idle, blind], excluded=[], notes=[],
+                                                    hermes_status="", crontab_status="", commands_run=[]), Path("/none/r.md"))
+        self.assertIn("顺手整理：1", draft)
+        self.assertIn("没点名", self.ask(RESTART, "处理 1", before=draft))      # 下一行「看不出有没有按时跑：card-bot」不是第 1 条的
         draft = "注意：3 日报（daily）：晚了 10 分钟；12 词卡机器人（card-bot）：重启过 5 次；另有 2 项见报告"      # 「注意」一行写好几条
         self.assertEqual(self.ask(RESTART, "处理 12", before=draft), "")
         self.assertIn("没点名", self.ask(RESTART, "处理 3", before=draft))
@@ -194,17 +203,22 @@ class ConfirmGate(unittest.TestCase):
             with self.subTest(command):
                 got = gate.actions(command, str(self.home), self.home)
                 self.assertEqual([names], [n for _, _, n in got])
-        for command, thing in (('kill "$(cat "$S/srv.pid")"', '$(cat "$S/srv.pid")'), ("lsof -ti :8123 | xargs kill -9", "$(lsof -ti :8123)")):      # 给他看的对象要写全
+        for command, thing in (('kill "$(cat "$S/srv.pid")"', '$(cat "$S/srv.pid")'), ("lsof -ti :8123 | xargs kill -9", "$(lsof -ti :8123)"), ("echo cn.x | xargs -I F launchctl stop F", "$(echo cn.x)")):      # 给他看的对象要写全
             self.assertEqual(gate.actions(command, str(self.home), self.home)[0][1], thing)
 
     def test_his_words_have_to_name_it(self):
-        for said in ("重启 card-bot", "重启card-bot", "card bot 重启一下", "CARD-BOT 重启", "重启 cn.study.card-bot", "重启 cn.study.card-bot.plist", "重启 1", "重启1", "1、2", "修 2 和 1", "处理第 1 条", "第一个", "一号重启", "处理一、二", "①", "词卡机器人重启一下", "先弄词卡那个",
+        for said in ("重启 card-bot", "重启card-bot", "card bot 重启一下", "CARD-BOT 重启", "重启 cn.study.card-bot", "重启 cn.study.card-bot.plist", "重启 1", "重启1", "1、2", "修 2 和 1", "处理第 1 条", "第一个", "一号重启", "处理一、二", "①", "2、1 条都处理", "第二、一条可以", "第 1 条处理", "1、3 处理", "1 批准", "第一处理",
                      "那两个残留文件挪走吧，card-bot 也帮我重启一下。别的先别动，我再想想。"):
             with self.subTest(said):
                 self.assertEqual(self.ask(RESTART, said), "")
-        for said in ("都处理吧，你看着办。", "全部重启", "处理一下", "机器人都重启", "谢谢", "修 2", "处理第 3 条", "盯价重启吧", "重启 card-bot-2", "重启 my-card-bot", "把那 1 个修了", "1.5 小时后重启", "合并 PR#1", "12 重启", "第十一条"):
+        for said in ("都处理吧，你看着办。", "全部重启", "处理一下", "机器人都重启", "谢谢", "修 2", "处理第 3 条", "盯价重启吧", "重启 card-bot-2", "重启 my-card-bot", "把那 1 个修了", "1.5 小时后重启", "合并 PR#1", "12 重启", "第十一条", "这一条可以", "一条一条来", "1 条都别漏",
+                     "都处理，一条一条来", "每一条都弄", "弄完第一时间告诉我", "先做第一批", "1 处都别漏", "1 件一件来", "跑第 1 轮", "1 版就行"):
             with self.subTest(said):
                 self.assertIn("没点名是 cn.study.card-bot", self.ask(RESTART, said))
+        three = "1 词卡机器人（card-bot）\n2 盯价（price-watch）\n3 门店推送（cn.shop.push）没加载"
+        for said, fine in (("三条都处理吧", False), ("3 条都处理", False), ("3 件都弄", False), ("处理第三条", True), ("3 处理", True)):      # 几条是数量，第几条才是点名
+            with self.subTest(said):
+                self.assertEqual(self.ask("launchctl stop cn.shop.push", said, before=three) == "", fine)
         for said in ("重启 card bot", "重启 cn.study.card-bot.plist"):      # 没列过清单，光凭名字也认
             self.assertEqual(self.ask(RESTART, said, before="看过了，一切正常。"), "")
 
@@ -252,17 +266,30 @@ class ConfirmGate(unittest.TestCase):
                 (["1 盯价（price-watch）没跑。\n2 日程提醒（card-bot）卡住了。\n3 个人日报（day）停了。"], "处理 2", True),
                 (["时间 12-26，1,200 次\n1 盯价没跑"], "处理 12", False),
                 (["12-26 card-bot 跑过一次\n1 盯价没跑"], "处理 12", False),
-                (["1 盯价没跑\n3 个人日报（card-bot）停了。"], "处理 3", True),
-                (["1 词卡机器人（cn.study.card-bot）\n2 盯价"], "词卡机器人重启", True),
-                (["- 词卡机器人（card-bot）卡住了\n- 门店推送（cn.shop.push）没跑"], "词卡重启", True),       # 没编号的清单
-                (["- 词卡机器人（card-bot）卡住了\n- 门店推送（cn.shop.push）没跑"], "推送重启", False),
-                (["1 card-bot（词卡机器人）\n2 盯价"], "词卡机器人重启", True),
-                (["1 词卡机器人（card-bot）\n2 盯价没跑\n\n盯价的日志里有 card-bot 三个字"], "盯价重启", False),
-                (["1 推送（card-bot）没跑", "1 推送（cn.shop.push）没跑"], "推送重启", False),                      # 叫法也以最近一次为准
-                (["- 定时重启（card-bot）卡住了\n- 门店推送（cn.shop.push）没跑"], "全都重启", False),        # 「重启」谁都能说，认不出是哪一个
-                (["1 词卡机器人（card-bot）\n2 词卡同步（card-sync）"], "词卡重启一下", False)):        # 两条都叫词卡，分不清
+                (["1 盯价没跑\n3 个人日报（card-bot）停了。"], "处理 3", True)):
             with self.subTest((answers, said)):
                 self.assertEqual(self.run_gate({"command": RESTART + f"  # 他说：「{said}」"}, [*map(agent, answers), human(said)]) == "", fine)
+
+    def test_a_nickname_counts_when_the_session_points_at_it(self):
+        """清单那一行里还写着「还是」「每天」：2026-12-27 试出来，「还是都处理了吧」也算点了名。哪个词是在叫它，由会话指出来，这里核对。"""
+        two = "1 词卡机器人（card-bot）每天 9 点那次还是没跑\n2 盯价（price-watch）没跑"
+        bare = "- 词卡机器人（card-bot）卡住了\n- 门店推送（cn.shop.push）没跑"
+        run = lambda answers, said, extra="": self.run_gate({"command": RESTART + f"  # 他说：「{said}」{extra}"}, [*map(agent, answers), human(said)])
+        for said in ("还是都处理了吧", "都处理吧，每天都要看到", "词卡机器人重启"):
+            with self.subTest(said):
+                self.assertIn("再加 `叫它：", run([two], said))
+        for answers, said, nick, fine in (
+                ([two], "词卡机器人重启一下", "词卡机器人", True), ([two], "先弄词卡那个", "词卡", True), ([bare], "词卡重启", "词卡", True), (["1 card-bot（词卡机器人）\n2 盯价"], "词卡机器人重启", "词卡机器人", True),
+                (["1 词卡机器人（card-bot）：卡住了\n2 盯价（price-watch）没跑：词卡的日志里也有报错"], "词卡重启", "词卡", True),      # 只看一条开头那截
+                ([two], "都处理吧", "词卡", False), ([two], "先弄词卡那个", "卡", False),       # 他没这么说；一个字认不准
+                ([two], "盯价重启", "盯价", False), ([bare], "推送重启", "推送", False), (["1 词卡机器人（card-bot）\n2 盯价没跑\n\n盯价的日志里有 card-bot 三个字"], "盯价重启", "盯价", False),      # 叫的是别的
+                (["1 推送（card-bot）没跑", "1 推送（cn.shop.push）没跑"], "推送重启", "推送", False),      # 叫法也以最近一次为准
+                (["1 词卡机器人（card-bot）\n2 词卡同步（card-sync）"], "词卡重启一下", "词卡", False)):      # 两条都叫词卡，分不清
+            with self.subTest((answers, said, nick)):
+                self.assertEqual(run(answers, said, f"叫它：「{nick}」") == "", fine)
+        both, said = "launchctl stop cn.study.card-bot; launchctl stop cn.a.price-watch  # 他说：「词卡和盯价都停掉」", [agent(two), human("词卡和盯价都停掉")]
+        self.assertIn("没点名是 cn.a.price-watch", self.run_gate({"command": both + "叫它：「词卡」"}, said))
+        self.assertEqual(self.run_gate({"command": both + "叫它：「词卡」叫它：「盯价」"}, said), "")
 
     def test_every_object_has_to_be_named(self):
         three = "for x in cn.study.card-bot cn.a.price-watch cn.b.sync; do launchctl stop $x; done"
@@ -279,6 +306,28 @@ class ConfirmGate(unittest.TestCase):
             self.assertIn("看不出", self.ask(unclear, "停 1"))
         self.assertEqual(self.ask("hermes cron edit c02 $(date +%H)", "改 c02"), "")
 
+    def test_an_odd_locale_does_not_open_the_gate(self):
+        """钩子崩了 Claude Code 就放行，所以语言环境设成 ASCII 时也得读得懂。"""
+        log = self.home / "log.jsonl"
+        log.write_text(json.dumps(agent(ASKED), ensure_ascii=False) + "\n", encoding="utf-8")
+        got = subprocess.run([sys.executable, str(GATE)], input=json.dumps({"tool_input": {"command": RESTART + "  # 他说：「重启」"}, "cwd": str(self.home), "transcript_path": str(log)}, ensure_ascii=False).encode(),
+                             capture_output=True, env={"PATH": os.environ["PATH"], "HOME": str(self.home), "LC_ALL": "en_US.US-ASCII"})
+        self.assertEqual(json.loads(got.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_a_note_is_left_for_when_the_session_is_reopened(self):
+        """2026-12-27 实测：会话退出重开以后，skill 自带的挂钩没了。agent-kit 的全局钩子凭这张条子接着叫闸。"""
+        folder = self.home / "Library/Application Support/my-skills/gates"
+        send = lambda session: subprocess.run([sys.executable, str(GATE)], input=json.dumps({"session_id": session, "tool_input": {"command": "ls"}}), capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": str(self.home)})
+        self.assertEqual((send("abc-1").stdout, (folder / "abc-1").read_text()), ("", str(GATE)))
+        os.utime(folder / "abc-1", (time.time() - 61 * 86400,) * 2)
+        send("abc-1")
+        self.assertTrue((folder / "abc-1").exists())      # 还在用的会话不清
+        send("def-2")
+        self.assertEqual([p.name for p in folder.iterdir()], ["def-2"])      # 新会话留条子时，顺手清掉两个月前的
+        for odd in ("../x", "", None):
+            self.assertEqual(send(odd).returncode, 0)
+        self.assertEqual((len(list(folder.iterdir())), [p.name for p in folder.parent.iterdir()]), (1, ["gates"]))      # 会话号不像样的，不拿去当文件名
+
     def test_exam_flag_trusts_headless_messages(self):
         sent = {"type": "user", "turnOrigin": "sdk", "entrypoint": "sdk-cli", "message": {"content": "重启 card-bot"}}
         command = {"command": RESTART + "  # 他说：「重启 card-bot」"}
@@ -289,6 +338,11 @@ class ConfirmGate(unittest.TestCase):
         ask = "词卡机器人（card-bot）卡住了，要重启。断几秒，不对外发消息。要重启 card-bot 吗？"
         self.assertIn("问过", self.ask(RESTART, "可以", before=ask))
         self.assertEqual(self.ask(RESTART, "可以", asked="要重启 card-bot 吗？", before=ask), "")
+        listed, yes = agent("1 词卡机器人（card-bot）卡住了\n2 盯价（price-watch）没跑"), human("可以")      # 清单里写过名字的，单独问时写编号、写显示名都行，不用为了一个文件名再问他一遍
+        for question, note, fine in (("第 1 条要重启，可以吗？", "", True), ("词卡机器人要重启，可以吗？", " 叫它：「词卡机器人」", True), ("1 词卡机器人要重启，可以吗？", " 叫它：「词卡机器人」", True),
+                                     ("词卡机器人要重启，可以吗？", "", False), ("第 2 条要重启，可以吗？", "", False), ("盯价要重启，可以吗？", " 叫它：「盯价」", False)):
+            with self.subTest((question, note)):
+                self.assertEqual(self.run_gate({"command": RESTART + f"  # 他说：「可以」 问过：「{question}」{note}"}, [listed, human("都处理吧"), agent(question), yes]) == "", fine)
         quoted = "要重启「词卡」的 card-bot 吗？"
         self.assertEqual(self.ask(RESTART, "可以", asked=quoted, before=quoted), "")      # 抄的话里自己带引号
         for asked in ("要重启盯价吗", "断几秒，不对外发消息"):      # 没这么问过；抄的那句里没写是哪个
@@ -319,6 +373,7 @@ class ConfirmGate(unittest.TestCase):
             with self.subTest(said):
                 self.assertIn("没点名是 cn.old.plist.bak", self.ask(MOVE, said))
         self.assertIn("没写出 cn.old.plist.bak", self.ask(MOVE, "都处理吧", before="残留文件有 2 个，可以挪走。"))
+        self.assertEqual(self.ask(MOVE, "还是都挪走吧", before="1 词卡机器人（card-bot）还是没跑\n2 残留文件 cn.old.plist.bak"), "")      # 别的那条里也有「还是」，不算他在说那条
         self.assertEqual(self.run_gate({"command": MOVE + "  # 他说：「挪走吧」"}, [agent(ASKED), human("第 2 条是什么"), agent("是盯价。"), human("挪走吧")]), "")      # 名单在前一条答复里
         (self.home / "Library/LaunchAgents/cn.old.plist.bak").write_text("")
         listed = ASKED + "\n正在用的 cn.shop.push.plist 不用动。"
@@ -331,12 +386,22 @@ class ConfirmGate(unittest.TestCase):
         # 点的是残留那条，不能拿来挪同名的、正在用的配置
         self.assertTrue(self.ask("mv ~/Library/LaunchAgents/cn.old.plist ~/Library/LaunchAgents.retired/", "3 挪走"))
 
+    def test_long_talks_do_not_slow_it_down(self):
+        """闸跑超时 Claude Code 就放行。任务多、答复又长又多时，挪几个残留文件要过二十几秒：每条答复都拿每个任务名找了一遍。"""
+        for n in range(30):
+            (self.home / f"Library/LaunchAgents/cn.job{n}.plist").write_bytes(plistlib.dumps({"Label": f"cn.job{n}", "ProgramArguments": ["/bin/echo"]}))
+        long = "\n".join(f"{n} 示例{n}（cn.job{n}）没跑，要补跑一次" for n in range(1, 16)) + "\n16 残留文件 cn.old.plist.bak"
+        with patch.object(gate, "says", wraps=gate.says) as looked:
+            self.assertEqual(self.run_gate({"command": MOVE + "  # 他说：「都处理吧，别的我再想想」"}, [*(agent(f"{long}\n第 {n} 次") for n in range(40)), human("都处理吧，别的我再想想")]), "")
+        self.assertLess(looked.call_count, 3000)
+
     def test_never_delete(self):
         rm = "rm ~/Library/LaunchAgents/cn.old.plist.bak"
         for said in ("3 挪走", "都处理吧"):
             self.assertIn("只挪", self.ask(rm, said))
         self.assertEqual(self.ask(rm, "3 删掉"), "")
         self.assertIn("没点名", self.ask(rm, "都删了吧"))
+        self.assertIn("只挪", self.ask("mv ~/Library/LaunchAgents/cn.old.plist.bak ~/.Trash/", "都处理吧"))      # 挪进废纸篓就是删
 
     def test_later_words_have_to_be_seen(self):
         """他点完名又说过话的：先逐句看给会话，它抄了最后那句才放行。"""
@@ -349,6 +414,8 @@ class ConfirmGate(unittest.TestCase):
         self.assertTrue(go(human("快点"), human("算了"), note=" 后来：「快点」"))      # 只看了前一句
         self.assertEqual(go(human("快点"), human("弄完告诉我一声"), note=" 后来：「弄完告诉我一声」"), "")
         self.assertEqual(go(human("？？？"), note=" 后来：「？？？」"), "")      # 光是标点也要能抄
+        self.assertIn("「算了，1 先别重启」", go(human("算了，1 先别重启"), *(human(f"第 {n} 句闲话") for n in range(9))))      # 隔了好多句也要列出来
+        self.assertIn("（后面还有 104 字，回去看原话）", go(human("长" * 499 + "先别重启。")))      # 太长的截断，写明还有多少
         self.assertEqual(self.run_gate({"command": RESTART + "  # 他说：「重启 1」"}, [*start, human("先别动"), agent("停了。"), human("重启 1")]), "")      # 又点了一次名，以这次为准
 
     def test_config_is_copied_before_it_changes(self):
@@ -369,6 +436,8 @@ class ConfirmGate(unittest.TestCase):
         jobs = lambda command: self.ask(command, "处理 1", before="1 Hermes 任务表（jobs.json）里有一条坏了，要改。")
         self.assertIn("先备份再改", jobs(table))
         self.assertEqual(jobs(f"cp ~/.hermes/cron/jobs.json {kept}/ && {table}"), "")
+        ask = "要把 jobs.json 里的「示例日报·写稿」改到 11 点吗？"      # 几个任务共用一张表，写明改的是哪一个，不能反而过不去
+        self.assertEqual(self.ask(f"cp ~/.hermes/cron/jobs.json {kept}/ && {table}", "可以", asked=ask, before=ask), "")
         now, folder = self.home / "Library/LaunchAgents/cn.shop.push.plist", self.home / "Library/LaunchAgents.retired/20261226"
         folder.mkdir(parents=True)
         (folder / "cn.shop.push.plist.bak").write_text("去年的")      # 今天刚挪走的残留，不是现在这份的底
