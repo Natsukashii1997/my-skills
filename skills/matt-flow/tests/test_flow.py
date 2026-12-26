@@ -45,7 +45,10 @@ def pick(row):
     return {field: row[field] for field in args[args.index("--json") + 1].split(",")}
 
 if what == "repo view":
-    data = pick(state["repo"])
+    if args[2] not in state["repos"]:
+        sys.exit("GraphQL: Could not resolve to a Repository with the name '%s'. (repository)" % args[2])
+    data = {field: {"nameWithOwner": args[2], "visibility": state["repos"][args[2]]}[field]
+            for field in args[args.index("--json") + 1].split(",")}
 elif what == "pr list":
     data = [pick(row) for row in state[args[args.index("--state") + 1]][:int(args[args.index("--limit") + 1])]]
 elif what == "issue view":
@@ -173,7 +176,7 @@ class FlowTest(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.state = {"sleep": False, "fail": {}, "open": [], "merged": [], "issues": {}, "native": {},
-                      "repo": {"nameWithOwner": "me/proj", "visibility": "PRIVATE", "url": "https://github.com/me/proj"}}
+                      "repos": {"me/proj": "PRIVATE", "up/proj": "PUBLIC"}}
         self.gh()
 
     # ---- 搭环境 ----
@@ -288,13 +291,51 @@ class Start(FlowTest):
     def test_public_repo_warns_before_publishing(self):
         self.make()
         for visibility in ("PUBLIC", "INTERNAL"):  # INTERNAL 是整个组织都能看
-            self.gh(repo={**self.state["repo"], "visibility": visibility})
+            self.gh(repos={"me/proj": visibility})
             self.expect(self.flow("start"), 0, "GitHub：me/proj，公开", "都会公开", "他同意才发\n" + KEEP_LOCAL)
+
+    def test_every_remote_is_checked(self):
+        """代码会发到的地方有一个公开，就按公开算：只看一个远端，会把公开的报成私有。"""
+        self.make()
+        up = "https://github.com/up/proj.git"
+        for change, undo, names in [
+            (("remote", "add", "github", up), ("remote", "remove", "github"), "github"),
+            (("remote", "add", "upstream", up), ("remote", "remove", "upstream"), "upstream"),
+            (("config", "remote.origin.pushurl", up), ("config", "--unset", "remote.origin.pushurl"), "origin"),
+            (("config", "--add", "remote.origin.url", up), ("config", "--unset", "remote.origin.url", up), "origin"),
+        ]:
+            with self.subTest(change):
+                self.git(*change)
+                self.expect(self.flow("start"), 0, "GitHub：me/proj（远端 origin），私有；", f"up/proj（远端 {names}），公开\n", "都会公开", KEEP_LOCAL)
+                self.git(*undo)
+        self.expect(self.flow("start"), 0, "GitHub：me/proj，私有\n", no=["都会公开"])
+        self.git("remote", "add", "upstream", up)  # 公开的排在前面，也不能让后面那个私有的盖过去
+        self.gh(repos={"me/proj": "PUBLIC", "up/proj": "PRIVATE"})
+        self.expect(self.flow("start"), 0, "GitHub：me/proj（远端 origin），公开；up/proj（远端 upstream），私有\n", "都会公开", KEEP_LOCAL)
+
+    def test_where_the_code_goes(self):
+        """认不出的不能当成没接，也不能把地址里的口令印出来。"""
+        self.make()
+        self.git("config", "url.https://github.com/.insteadOf", "gh:")
+        self.git("config", "url.git@github.com:.pushInsteadOf", "gh:")
+        self.git("config", "url.git@github.com:up/proj.insteadOf", "work:proj")
+        for address, want in {
+            "gh:me/proj": "me/proj，私有", "work:proj": "up/proj，公开", "git@github.com:me/proj.git": "me/proj，私有",
+            "ssh://git@ssh.github.com:443/me/proj.git": "me/proj，私有", "https://甲:口令@GitHub.com/me/proj/": "me/proj，私有",
+            "https://proxy.example/https://github.com/up/proj": "up/proj，公开",
+            "git@work:me/proj.git": "", "https://甲:口令@git.example/me/proj.git": "", "https://notgithub.com/me/proj": "",
+            "https://github.com.example/me/proj": "", "ssh://git@example:22/me/proj": "",
+            "/别处/proj.git": "没接", "../proj.git": "没接", "file:///别处/proj.git": "没接",
+        }.items():
+            with self.subTest(address):
+                self.git("remote", "set-url", "origin", address)
+                self.expect(self.flow("start"), 0, "GitHub：" + (want or "远端 origin 认不出是不是 GitHub，公开与否没查到，按公开算") + "\n",
+                            *[] if "私有" in want or want == "没接" else ["都会公开"], no=["口令"])
 
     def test_unknown_visibility_counts_as_public(self):
         self.make()
         self.each_broken_gh(lambda why: self.expect(
-            self.flow("start"), 0, f"GitHub：没查到，按公开算（{why}）", "都会公开", KEEP_LOCAL, f"PR 没查全（{why}）"))
+            self.flow("start"), 0, f"GitHub：me/proj，公开与否没查到，按公开算（{why}）", "都会公开", KEEP_LOCAL, f"PR 没查全（{why}）"))
 
     def test_merged_list_alone_failing_is_told(self):
         self.make()
@@ -323,6 +364,14 @@ class Start(FlowTest):
         (self.bin / "git").unlink()
         for args in (["start"], ["claim", 12], ["cards", 12]):
             self.expect(self.flow(*args), 4, "没查到：git 没装或跑不起来")
+
+    def test_unreadable_repo_is_not_called_no_repo(self):
+        self.make()
+        path = self.tree("claude/12-甲")
+        (self.repo / ".git/config").write_text("[remote\n", encoding="utf-8")
+        self.expect(self.flow("start", at=self.repo / "docs"), 4, "没查到：fatal: bad config line 1", no=["git init"])
+        self.repo.rename(self.tmp / "搬走了")
+        self.expect(self.flow("start", at=path), 4, "没查到：fatal: not a git repository", no=["git init"])
 
     def test_config_gaps(self):
         self.config()
@@ -419,6 +468,14 @@ class Start(FlowTest):
         self.expect(self.flow("start"), 0, "没收尾的分支和 PR：11 条，只列最近 10 条", "claude/1100-活", "claude/200-活",
                     no=["claude/100-活"])
 
+    def test_remote_not_named_origin(self):
+        self.make()
+        self.git("remote", "rename", "origin", "github")
+        self.branch("claude/14-没合")
+        self.gh(issues={"12": issue(12)})
+        self.expect(self.flow("start"), 0, "没收尾的分支和 PR：1 条\n  - claude/14-没合", no=["的分支没查到"])
+        self.expect(self.flow("claim", 12), 0, "从 github/main 开 worktree 分支", no=["没查到"])
+
     def test_no_main_branch(self):
         self.make(github=False)
         self.git("branch", "-m", "trunk")
@@ -437,7 +494,7 @@ class Claim(FlowTest):
 
     def test_number_matches_exactly(self):
         self.make()
-        for name in ("claude/112-a", "codex/120-b", "claude/1200", "claude/12a-c", "claude/修-12-d", "me/12-e"):
+        for name in ("claude/112-a", "codex/120-b", "claude/1200", "claude/12a-c", "claude/修-12-d", "12-e", "甲/乙/12-f"):
             self.branch(name)
         self.git("branch", "claude/512-f", "main", cwd=self.remote)
         self.gh(open=[pull(60, "a", title="改（#112）"), pull(61, "b", title="改（#120）", body="Closes #120"),
@@ -493,6 +550,48 @@ class Claim(FlowTest):
         self.git("push", "-q", "origin", f"{self.branch('临时', day=5)}:refs/heads/claude/12-旧的")
         self.expect(self.flow("claim", 12), 3, "有人在做：Claude 的分支 claude/12-旧的")
 
+    def test_branches_not_named_our_way_are_told(self):
+        self.make()
+        self.branch("agent/12-登录")
+        self.expect(self.flow("claim", 12), 0, "不算在做：分支 agent/12-登录 也带这个卡号，名字不是照约定起的，打开看一眼", "没人在做")
+
+    def test_merged_once_but_open_again(self):
+        """同一个提交在别处合并过，又开了 PR 往这边合：还在做。"""
+        self.make()
+        oid = self.branch("claude/12-甲")
+        self.gh(open=[pull(61, "claude/12-甲", headRefOid=oid)], merged=[pull(50, "claude/12-甲", headRefOid=oid)])
+        self.expect(self.flow("claim", 12), 3, "有人在做：Claude 的分支 claude/12-甲 · PR #61", no=["已经合并、没删"])
+
+    def test_every_remote_is_asked(self):
+        self.make()
+        other = self.tmp / "另一个.git"
+        self.git("clone", "-q", "--bare", self.repo, other)
+        self.git("branch", "codex/12-乙", "main", cwd=other)
+        self.git("config", f"url.{other}.insteadOf", "https://github.com/up/proj.git")
+        self.git("remote", "add", "upstream", "https://github.com/up/proj.git")
+        self.expect(self.flow("claim", 12), 3, "有人在做：Codex 的分支 codex/12-乙 · 只在远端")
+        shutil.rmtree(other)
+        self.expect(self.flow("claim", 12), 4, "没查到：远端分支（没连上 upstream）")
+
+    def test_unrecognised_remote_is_not_nobody(self):
+        """卡在 GitHub 上，远端却认不出或没接：PR 和远端分支都没查过，不能说没人在做。"""
+        self.make()
+        self.git("remote", "set-url", "origin", "git@work:me/proj.git")  # PATH 里没有 ssh，连不上
+        why = "none of the git remotes configured for this repository point to a known GitHub host."
+        self.gh(fail={"pr list": (1, why)})
+        self.expect(self.flow("claim", 12), 4, "没查到：远端分支（没连上 origin）", f"没查到：PR（{why}）", no=["没人在做，"])
+        self.git("remote", "remove", "origin")
+        self.expect(self.flow("claim", 12), 4, "没查到：远端分支和 PR（卡在 GitHub 上，这个目录却没有远端）", no=["没人在做，"])
+
+    def test_documents_left_uncommitted(self):
+        self.make()
+        self.expect(self.flow("claim", 12), 0, no=["先办"])
+        path = self.tree("随手")
+        self.write("GLOSSARY.md", "# 行话\n")
+        self.write("docs/adr/0001-存哪.md", "# 存哪\n")
+        self.expect(self.flow("claim", 12, at=path), 0, "先办：主目录的 GLOSSARY.md、docs/adr 有没提交的改动",
+                    "随这张卡的分支一起提交，不直接进 main\n下一步：没人在做")
+
     def test_closed_card(self):
         self.make()
         self.gh(issues={"12": issue(12, state="CLOSED")})
@@ -544,7 +643,9 @@ class ClaimLocalBoard(FlowTest):
         self.write(".scratch/登录/issues/13-别的.md", LOCAL_CARD.replace("ready-for-agent", "claimed"))
         for number in ("3", "03", "#3", "登录-03"):
             self.expect(self.flow("claim", number), 0, f"卡：{self.card}，Status 是 ready-for-agent",
-                        "没人在做，从 本地 main 开 worktree 分支 claude/登录-03-<短名>", no=["有人在做：", "没查到"])
+                        "先办：主目录的 .scratch/登录 有没提交的改动，新开的 worktree 里看不到，先提交进本地 main\n",
+                        "没人在做，从 本地 main 开 worktree 分支 claude/登录-03-<短名>", "把验收项打勾、Status 改成 done\n",
+                        no=["有人在做：", "没查到"])
         self.assertEqual(self.calls("gh"), [])
 
     def test_status_line(self):
@@ -759,6 +860,15 @@ class Find(FlowTest):
         path = self.skill(".agents/skills/tdd")
         self.expect(self.flow("find", "tdd", "--codex"), 0, f"原文：{path}\n")
 
+        self.skill(".claude/skills/tdd")  # 脚本从 ~/.agents/skills/ 里跑的，就是 Codex 在用
+        with mock.patch.object(FLOW, "__file__", str(self.home / ".agents/skills/matt-flow/scripts/flow.py")):
+            self.expect(self.flow("find", "tdd"), 0, f"原文：{path}\n", no=[".claude"])
+
+    def test_what_only_this_station_needs(self):
+        for name, want in {"teach": "~/Sandbox/", "improve-codebase-architecture": "先问他一句"}.items():
+            self.skill(f".claude/skills/{name}")
+            self.expect(self.flow("find", name), 0, "下一步：读原文照做", want)
+
     def test_name_is_checked(self):
         for bad in ("../tdd", "TDD", "mattpocock-skills:tdd", "*"):
             self.expect(self.flow("find", bad), 2, "技能名只能有小写字母、数字、连字符")
@@ -789,9 +899,10 @@ class Whole(FlowTest):
         for call in asked:  # gh api 带这些参数就不再是 GET
             self.assertFalse({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(call), call)
         self.assertEqual({line.replace("--no-optional-locks ", "").split()[0] for line in self.calls("git")},
-                         {"rev-parse", "config", "worktree", "for-each-ref", "status", "ls-remote"})
-        self.assertEqual({line for line in self.calls("git") if line.startswith(("worktree", "config"))},
-                         {"worktree list --porcelain", r"config --get-regexp ^remote\..*\.url$"})
+                         {"rev-parse", "config", "remote", "worktree", "for-each-ref", "status", "ls-remote"})
+        self.assertEqual({line for line in self.calls("git") if line.startswith(("worktree", "config", "remote"))},
+                         {"worktree list --porcelain", r"config --get-regexp ^remote\..*\.(push)?url$",
+                          "remote get-url --all origin", "remote get-url --push --all origin"})
 
     def test_command_line(self):
         """真的起一个进程：退出码传得出来，终端不是 UTF-8 也不崩。"""

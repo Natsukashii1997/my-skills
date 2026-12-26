@@ -27,6 +27,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from functools import partial
+from itertools import zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,6 +36,9 @@ TIMEOUT = 10
 SHOW = 10
 ROLES = ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix")
 AGENTS = "docs/agents"
+# 说明里不写、进这一站才用得上的
+ASIDES = {"teach": "在 ~/Sandbox/ 的学习目录里做，不写进项目仓库；一句话能答的直接答",
+          "improve-codebase-architecture": "要扫全库，先问他一句"}
 
 
 # ---------- 读命令和文件 ----------
@@ -82,16 +86,55 @@ def read(path):
 
 # ---------- 项目现状 ----------
 
+def slug(address):
+    """GitHub 地址里的 owner/name，不是 GitHub 的返回空。地址里可能夹着口令，别的部分不许印出去。"""
+    hit = re.search(r"(?i)(?<![\w-])github\.com(?::\d+)?[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?/*$", address)
+    return hit[1] if hit else ""
+
+
+def local(address):
+    """本机目录：没写协议，第一段里也没有冒号（有冒号的是「主机:路径」）。"""
+    return address.startswith("file:") or "://" not in address and ":" not in address.split("/")[0]
+
+
+def places(root):
+    """代码会发到哪：({GitHub 上的 owner/name: [远端名]}, [认不出在哪的远端名])。本机目录不算。
+
+    拉和推的地址都看。git 按 insteadOf 改写后的才是真去的地方；改写后认不出的（走代理、镜像），再看原样。
+    """
+    urls = {}  # 一个远端都没有时，下面这条的退出码是 1
+    for line in git(root, "config", "--get-regexp", r"^remote\..*\.(push)?url$", ok=(0, 1)).splitlines():
+        key, _, address = line.partition(" ")
+        name, kind = key.removeprefix("remote.").rsplit(".", 1)
+        urls.setdefault(name, {"url": [], "pushurl": []})[kind].append(address)
+    known, strange = {}, []
+    for name, raw in urls.items():
+        for push, plain in (([], raw["url"]), (["--push"], raw["pushurl"] or raw["url"])):
+            real, _ = run(root, "git", "remote", "get-url", *push, "--all", name)
+            for goes, wrote in zip_longest(real.splitlines() or plain, plain, fillvalue=""):
+                place = slug(goes) or slug(wrote)
+                if place:
+                    known.setdefault(place, []).append(name)
+                elif not local(goes):
+                    strange.append(name)
+    return {place: list(dict.fromkeys(names)) for place, names in known.items()}, list(dict.fromkeys(strange))
+
+
 def repo(where):
     """项目的 git 现状；不是 git 仓库的，root 就是给的目录，别的都空着。"""
-    r = SimpleNamespace(root=where, main=where, git=False, github=False, branch="", trees={}, heads={})
+    r = SimpleNamespace(root=where, main=where, git=False, github={}, strange=[], remotes=[], base="main",
+                        branch="", trees={}, heads={})
     top = git(where, "rev-parse", "--show-toplevel", ok=(0, 128)).rstrip("\n")
     if not top:
+        # 有 .git 却读不了（配置写坏了、主目录搬走了），不能当成「不是仓库」：再跑一次，让它自己报错停下。
+        if any((path / ".git").exists() for path in (where, *where.parents)):
+            git(where, "rev-parse", "--show-toplevel")
         return r
     r.git, r.root = True, Path(top).resolve()
-    # 接没接 GitHub 只在这里判断。不用 git remote -v：配了 url.<别处>.insteadOf 时它给的是改写后的地址。
-    # 一个远端都没有时，这条的退出码是 1。
-    r.github = "github.com" in git(r.root, "config", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1))
+    r.github, r.strange = places(r.root)
+    r.remotes = sorted({name for names in r.github.values() for name in names} | set(r.strange))
+    if r.remotes:
+        r.base = ("origin" if "origin" in r.remotes else r.remotes[0]) + "/main"
     for i, block in enumerate(git(r.root, "worktree", "list", "--porcelain").strip().split("\n\n")):
         tree = dict(line.partition(" ")[::2] for line in block.split("\n"))
         path = Path(tree["worktree"]).resolve()
@@ -112,7 +155,7 @@ def clock(stamp):
 
 def pulls(r):
     """(开着的 PR, 已合并 PR 的 (分支, 提交), 没查到的原因)。压缩合并后没删的旧分支，git 自己认不出已经合并。"""
-    if not r.github:
+    if not r.remotes:
         return [], set(), ""
     (opened, why), (merged, why_merged) = together(
         lambda: gh(r.root, "pr", "list", "--state", "open", "--limit", "200",
@@ -125,7 +168,7 @@ def pulls(r):
 def on_github(r):
     """任务卡放不放 GitHub：issue-tracker.md 标题写明的听它的，没写才看接没接。"""
     title = "".join(re.findall(r"^#.*", read(r.root / AGENTS / "issue-tracker.md") or "", re.M)[:1]).lower()
-    return "local" not in title and "本地" not in title and ("github" in title or r.github)
+    return "local" not in title and "本地" not in title and ("github" in title or bool(r.github))
 
 
 # ---------- 读卡 ----------
@@ -235,7 +278,7 @@ def progress(r):
 
 def unfinished(r, opened, done):
     """带卡号的 worktree、没并进 main 的分支、开着的 PR，按分支合成一条，新的在前。返回 (各条, 没查到的原因)。"""
-    ahead, why = run(r.root, "git", "for-each-ref", f"--no-merged={'origin/main' if r.github else 'main'}",
+    ahead, why = run(r.root, "git", "for-each-ref", f"--no-merged={r.base}",
                      "--format=%(refname:lstrip=2)", "refs/heads")
     names = {n for n in r.trees if re.match(r"(?:claude|codex)/(?:.+-)?\d+(?:-|$)", n)} | set(ahead.splitlines())
     # change-review/ 是 agent-kit 审改动时自己建的快照，不是谁在做的活。
@@ -262,17 +305,24 @@ def cmd_start(a):
     else:
         print(f"仓库：{r.root}，不是 git 仓库；1 档起要先问常浩要不要 git init")
 
-    (view, why_view), (opened, done, why_prs) = together(
-        lambda: gh(r.root, "repo", "view", "--json", "visibility,nameWithOwner,url") if r.github else (None, ""),
+    *views, (opened, done, why_prs) = together(
+        *[partial(gh, r.root, "repo", "view", place, "--json", "visibility,nameWithOwner") for place in r.github],
         lambda: pulls(r))
-    private = bool(view) and view["visibility"] == "PRIVATE"
-    print("GitHub：" + (f"{view['nameWithOwner']}，{'私有' if private else '公开'}" if view
-                       else f"没查到，按公开算（{why_view}）" if r.github else "没接"))
-    if r.github and not private:
+    # 有几个远端就查几个：只看一个，会把公开的报成私有。有一个公开或查不到，就按公开算。
+    exposed, lines = bool(r.strange), []
+    for (place, names), (view, why) in zip(r.github.items(), views):
+        private = bool(view) and view["visibility"] == "PRIVATE"
+        exposed |= not private
+        lines.append((view["nameWithOwner"] if view else place)
+                     + (f"（远端 {'、'.join(names)}）" if len(r.github) + len(r.strange) > 1 else "")
+                     + ("，私有" if private else "，公开" if view else f"，公开与否没查到，按公开算（{why}）"))
+    lines += [f"远端 {name} 认不出是不是 GitHub，公开与否没查到，按公开算" for name in r.strange]
+    print("GitHub：" + ("；".join(lines) or "没接"))
+    if exposed:
         print("  issue、卡、PR、提交说明都会公开：带常浩原话或内部信息的，先把那几句列给他，他同意才发\n"
               "  他不同意公开的，原话写进主目录 .scratch/<功能>/原话.md（先确认没进 git），issue 里写「原话在本机」，实现和审查照样对照它")
     print("任务卡放：" + ("GitHub Issues" if on_github(r) else "本地 .scratch/")
-          + ("" if r.github else "；还没接 GitHub，建不建仓库由常浩定"))
+          + ("" if r.remotes else "；还没接 GitHub，建不建仓库由常浩定"))
 
     gaps = config_gaps(r)
     station = "setup-matt-pocock-skills，只补缺的" if (r.root / "AGENTS.md").is_file() else "project-starter（没有 AGENTS.md）"
@@ -337,28 +387,38 @@ def cmd_claim(a):
         closed = bool(re.match(r"done|complete|resolved|closed|已?完成", word)) or word == roles["wontfix"].lower()
         if word and not closed and word not in {name.lower() for name in roles.values()}:
             others.append(f"卡上 Status 写着 {word}")
-    pattern = rf"(claude|codex)/{number if github else f'{re.escape(feature)}-0*{number}'}(?:-|$)"
+    card = number if github else rf"{re.escape(feature)}-0*{number}"
+    pattern = rf"(claude|codex)/{card}(?:-|$)"
 
-    (live, why_live), (opened, done, why_prs), (issue, why_issue) = together(
-        lambda: run(r.root, "git", "ls-remote", "--heads", "origin") if r.github else ("", ""), lambda: pulls(r),
+    *heads, (opened, done, why_prs), (issue, why_issue) = together(
+        *[partial(run, r.root, "git", "ls-remote", "--heads", name) for name in r.remotes], lambda: pulls(r),
         lambda: gh(r.root, "issue", "view", number, "--json", "number,title,state,assignees,url") if github else (None, ""))
-    if why_live:
-        unknown.append("远端分支（没连上 origin）")
+    remote = {}
+    for name, (live, why) in zip(r.remotes, heads):
+        if why:
+            unknown.append(f"远端分支（没连上 {name}）")
+        for line in live.splitlines():
+            oid, ref = line.split("\t")
+            remote.setdefault(ref.removeprefix("refs/heads/"), set()).add(oid)
+    if github and r.git and not r.remotes:
+        unknown.append("远端分支和 PR（卡在 GitHub 上，这个目录却没有远端）")
     if why_prs:
         unknown.append(f"PR（{why_prs}）")
-    remote = {ref.removeprefix("refs/heads/"): oid for oid, ref in (line.split("\t") for line in live.splitlines())}
     prs, old = {p["headRefName"]: p for p in opened}, []
 
     def tell(p):
         return f"PR #{p['number']}「{p['title']}」{'草稿，' if p['isDraft'] else ''}{p['author']['login']} 开的"
 
     for name in sorted({*r.heads, *remote, *prs}):
+        if not re.match(rf"[^/]+/{card}(?:-|$)", name):
+            continue
+        ends = {r.heads.get(name, ("",))[0], *remote.get(name, ())} - {""}
+        if ends and name not in prs and all((name, oid) in done for oid in ends):
+            old.append(name)
+            continue
         who = re.match(pattern, name)
         if not who:
-            continue
-        ends = {r.heads.get(name, ("",))[0], remote.get(name, "")} - {""}
-        if ends and all((name, oid) in done for oid in ends):
-            old.append(name)
+            notes.append(f"分支 {name} 也带这个卡号，名字不是照约定起的，打开看一眼")
             continue
         bits = [f"{who[1].capitalize()} 的分支 {name}"]
         bits += [f"worktree {r.trees[name]}"] if name in r.trees else []
@@ -402,7 +462,14 @@ def cmd_claim(a):
         print("下一步：只有你自己在做，接着做")
     else:
         name = number if github else f"{feature}-{path.stem.split('-')[0]}"
-        print(f"下一步：没人在做，从 {'origin/main' if r.github else '本地 main'} 开 worktree 分支 claude/{name}-<短名>（Codex 用 codex/）")
+        # 前几站改的这些没提交，新开的 worktree 里就没有
+        loose = [x for x in ("GLOSSARY.md", "docs/adr", "" if github else f".scratch/{feature}")
+                 if x and git(r.main, "--no-optional-locks", "status", "--porcelain", "--", x)]
+        if loose:
+            print(f"先办：主目录的 {'、'.join(loose)} 有没提交的改动，新开的 worktree 里看不到，"
+                  + ("随这张卡的分支一起提交，不直接进 main" if r.remotes else "先提交进本地 main"))
+        print(f"下一步：没人在做，从 {r.base if r.remotes else '本地 main'} 开 worktree 分支 claude/{name}-<短名>（Codex 用 codex/）"
+              + ("" if github else "；做完并进 main，把验收项打勾、Status 改成 done"))
     return 3 if closed or others else 4 if unknown else 0
 
 
@@ -538,7 +605,7 @@ def cmd_cards(a):
 
 def cmd_find(a):
     home = Path.home()
-    if a.codex:
+    if a.codex or ".agents" in Path(__file__).parts:  # Codex 从 ~/.agents/skills/ 里跑
         spots = [home / ".agents/skills" / a.name / "SKILL.md"]
     else:
         plugin = home.glob(f".claude/plugins/marketplaces/*/mattpocock-skills/skills/*/{a.name}/SKILL.md")
@@ -551,7 +618,7 @@ def cmd_find(a):
     print(f"原文：{found[0]}" + ("（插件里的未发布草稿）" if found[0].parts[-3] == "in-progress" else ""))
     for path in found[1:]:
         print(f"还有一份，不用：{path}")
-    print("下一步：读原文照做，它引用的同目录文件按需读")
+    print("下一步：读原文照做，它引用的同目录文件按需读" + (f"。{ASIDES[a.name]}" if a.name in ASIDES else ""))
     return 0
 
 
