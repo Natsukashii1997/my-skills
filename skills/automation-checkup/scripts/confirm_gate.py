@@ -4,8 +4,8 @@
 SKILL.md 的 frontmatter 把它挂成 PreToolUse 钩子，只在用了本 skill 的会话里生效。它只会拦，不替任何操作批准。
 他那句话是同意、叫停还是带条件，由会话读，这里不猜。这里只核对程序查得准的五件事：
 命令末尾 `# 他说：「…」` 抄的真是他的话，整句没掐头去尾；那句话点到了命令动的每一个；他后来又说过话的，会话看过；改配置之前留了底；不删，只挪。
-只回了「可以」的，再写 `问过：「…」`：他答的那条消息里要写着这个任务，而且只写了这一个。他用别的叫法说的，再写 `叫它：「…」`：那个词要在他话里，清单上只有这一条这么叫。
-话里的数字是编号、日期还是份数，写得明白的（「处理 1、3」「第 2 条」）才自动算编号，别的也由会话用 `叫它：「1」` 指出来。
+他话里没写任务名、文件名的，会话再写 `叫它：「…」`，指出他用的是哪个编号、哪个叫法：要在他话里，清单上这个编号、这个叫法写的正是它。数字是编号、日期还是份数，程序不猜。
+只回了「可以」的，再写 `问过：「…」`：他答的那条消息里要写着这个任务，而且只写了这一个。拿来拦的时候反过来，像编号、像名字的都算，认宽一点，多拦只是多问一句。
 """
 import filecmp
 import glob
@@ -18,7 +18,7 @@ import sys
 import time
 import unicodedata
 from contextlib import suppress
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 LAUNCHCTL = "load|unload|bootstrap|bootout|kickstart|kill|stop|start|enable|disable|remove|submit|setenv|unsetenv"
@@ -36,12 +36,31 @@ INNER = re.compile(r"(?:\$|(?<!\S)[<>])\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 QUOTED = re.compile(r"'([^']*)'|\"((?:\\.|[^\"\\])*)\"|\\(.)", re.S)
 SCAN = re.compile(r"(?<![^\s;&|()])\#[^\n]*|(?P<to>(?:&|(?<![^\s;&|()])\d+)?(?:>[>|]?(?!\()|<<<|<(?![<(]))(?:(?P<fd>&[\d-]+)|&(?!&))?)"      # 词首的注释；重定向
                   r"|(?P<end>[;&|()\n]+|(?<![^\s;&|()])[{}](?![^\s;&|()]))|(?P<word>(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\s;&|()<>])+)", re.S)
-# 他话里能当编号的数字。「2 个」「3 条都处理」「1.5」「PR#1」不是；「第 3 条」「1、3 条」是，norm 里先把「条」去掉
-COUNTED = "(?:个(?!人)|项(?!目)|处(?!理|置)|批(?!准)|版(?!本)|步(?!骤)|分(?!析|开)|月(?!报)|年(?!报)|人(?!工)|时间|小时|台(?!账)|[条件份轮次遍天周点秒层组场])"
+# 能当清单编号的数字。「2 个」「3 条都处理」「1.5」「PR#1」不是；「第 3 条」「1、3 条」「#3」是，norm 里先换成光秃秃的数字
+COUNTED = "(?:个(?!人)|项(?!目)|处(?!理|置)|批(?!准)|版(?!本)|步(?!骤)|分(?!析|开)|月(?!报)|日(?!报)|年(?!报)|人(?!工)|时间|小时|台(?!账)|[条件份封张套页轮次遍天周点秒层组场])"
 NUMBER = rf"(?<![a-z0-9_.:/#-])(\d{{1,3}})(?![a-z0-9_%]|[.:/-]\d|\s*{COUNTED})"
-# 动作词、语气词。一小句里除了数字只有这些，数字才一看就是编号：「处理 1、3」「先弄 2 吧」；「最晚周一」「方案 1」「1 张截图」都还有别的字
+# 会话自己写的话里，这些数字不是在提清单的哪一条
+ASIDE = re.compile(r"\d+\s*月\s*\d+\s*[日号]?|(?:码|code|exit|status|版本)\s*(?:是|为|[:=])?\s*\d+|\d+\s*行")
+STEP = re.compile(r"(?<![\w.])第?(\d{1,2})\s*[.、,:)](?!\s*\d)")
+# 动作词、语气词：光是这些字的，不能当成谁的叫法
 PLAIN = ("重新加载|重新启动|重启|补跑|重跑|停掉|停用|启动|启用|加载|处理|解决|搞定|修复|修好|恢复|挪走|移走|归档|批准|删掉|清理|清掉|整理|下线|关掉|打开|更新|残留|文件|那个|这个|那条|这条|全部|帮我|麻烦|一下|一起|"
-         "直接|现在|马上|赶紧|可以|同意|没问题|谢谢|按你说的|照你说的|按推荐|按建议|照做|以及|还有|好的|ok|[跑停修挪删清关开装弄搞做改请你先就只把也都全再下吧呗啊呀哈哦嗯啦了嘛的掉好行和跟与及那这]")
+         "直接|现在|马上|赶紧|任务|可以|同意|没问题|谢谢|按你说的|照你说的|按推荐|按建议|照做|以及|还有|好的|ok|[跑停修挪删清关开装弄搞做改请你先就只把也都全再下吧呗啊呀哈哦嗯啦了嘛的掉好行和跟与及那这第条号项]")
+# 说情况的话，不是名字：「`price-watch` 昨晚没跑」
+STATE = "昨[晚天]|今[早晚天]|[没要不了已在会被昨今跑]|卡[住死]|报错|出错|错过|停在|失败|退出|超时|正常|异常|中断"
+STATUS = rf"{STATE}|每\s*[天周月\d]|登录|日志|输出"
+# 名字后面接着这些，是在说它跟别的任务怎么了：「盯价跟词卡机器人（card-bot）抢端口」，不是词卡机器人的又一个叫法
+LINK = re.compile(rf"{STATUS}|[跟和与等把是占抢停]|连累|影响|依赖|因为")
+# 已经办完的那一小句：「第 1 条好了」
+DONE = re.compile(r"(?:[好完]了|搞定了?|已完成)\s*$")
+# push、server、daily 这种平常词：写在反引号、括号里，或者紧挨着动作的，才算在说那个任务
+RUN = "重启|重新加载|补跑|重跑|启动|加载"
+ACT = RUN + "|重新启用|启用|停掉|停用|卸载|处理|挪走"
+WORD = rf"[`(]{{0}}[`)]|(?:{ACT})\s*{{0}}(?![\w.-])|(?<![\w.-]){{0}}\s*(?:[也要都先再]|顺便|一起)*\s*(?:{ACT})"
+# 没登记过、看着也像任务名的：「盯价（price-watch）」、cn.x.y、旧的 .plist。平常词在一条开头那截里要写在反引号、括号里，后面的要自己占一格、一行：「任务：`report`」
+LIKE_A_NAME = re.compile(r"[(`](?=[\d.-]*[a-z])[a-z0-9_]+(?:[-.][a-z0-9_]+)+[)`]|(?<![\w./~-])(?!v?\d+\.)[a-z0-9_-]+(?:\.[a-z0-9_-]+){2,}|\.plist")
+HEAD_NAME = re.compile(LIKE_A_NAME.pattern + r"|[(`](?=\d*[a-z])[a-z0-9_]{2,}[)`]|^[a-z0-9_.-]{2,}`")
+FILLED = r"(?:^|\|)\s*(?:[^|\n:`]*:|任务名?)?\s*`{}`\s*(?=\||$)"
+ROW_NAME = re.compile(LIKE_A_NAME.pattern + "|" + FILLED.format(r"(?=\d*[a-z])[a-z0-9_]{2,}"), re.M)
 # 清单里的一条从这里起：行首的编号；一行写好几条的（「注意：3 …；12 …」），分号、冒号后面的编号也算。「3 个任务没跑」是数量
 ITEM = re.compile(r"(?:^(?!  )|(?<=[;:]))[^\w\n]{0,8}(\d{1,3})(?=[^\w.%:]|[.:)](?!\d)|$)(?![-/,]\d|\s*(?:个(?!人)|项(?!目)|条(?!目)))", re.M)
 NUMERALS = "一二三四五六七八九"
@@ -79,7 +98,8 @@ def called(path, home):
     """要点名才能动的东西，返回它在话里能怎么叫：LaunchAgents 里的、Hermes 的任务表、登记的脚本、装着这些脚本的目录。别的返回空集。"""
     base, real, agent = os.path.basename(path), os.path.realpath(path), INSIDE.search(path) or path.endswith("/cron/jobs.json")
     owners = [names for names, files in tasks(home, base) if any(f == real or not agent and f.startswith(real + "/") for f in files)]
-    owners += [names_of(base) if ".plist" in base else {base}] if agent else []
+    spare = ".plist" in base and not base.endswith(".plist") and os.path.exists(path) and os.path.exists(re.sub(r"\.plist[^/]*$", ".plist", path))   # 正在用的 cn.x.plist 旁边那份 .bak：要写全名，说「cn.x」指的是那个任务
+    owners += [names_of(base) if ".plist" in base and not spare else {base}] if agent else []
     return {base}.union(*owners) if owners else set()
 
 
@@ -224,14 +244,16 @@ def talk(transcript):
 
 @lru_cache(maxsize=None)
 def digits(text):
-    """全角半角、大小写、「第一条」「一号」和「1」，都写成一种。"""
-    return re.sub(rf"(?<=第)\s*[{NUMERALS}](?!十)|(?<![十{NUMERALS}])[{NUMERALS}](?=[条号项、,和跟\s]|$)", lambda m: str(NUMERALS.index(m[0].strip()) + 1), unicodedata.normalize("NFKC", text).lower())
+    """全角半角、大小写、「第十二条」「第一条」「一号」和「12」「1」，都写成一种。"""
+    text = re.sub(rf"第\s*([{NUMERALS}]?)十([{NUMERALS}]?)", lambda m: f"第{(NUMERALS.index(m[1]) + 1 if m[1] else 1) * 10 + (NUMERALS.index(m[2]) + 1 if m[2] else 0)}", unicodedata.normalize("NFKC", text).lower())
+    return re.sub(rf"(?<=第)[{NUMERALS}]|(?<![十{NUMERALS}])[{NUMERALS}](?=[条号项、,和跟\s]|$)", lambda m: str(NUMERALS.index(m[0]) + 1), text)
 
 
 @lru_cache(maxsize=None)
 def norm(text):
-    """「第 1 条」「1、3 条」只留数字。「这一条」「第一批」换成数字后面还跟着量词，NUMBER 不认。"""
-    return re.sub(r"第\s*(\d{1,3})\s*[条个项号件]?", r" \1 ", re.sub(r"(?<=\d)(\s*[、,和跟]\s*\d{1,3})\s*[条项]", r"\1 ", digits(text)))
+    """「第 1 条」「1、3 条」「#1」只留数字。「这一条」「第一批」换成数字后面还跟着量词，NUMBER 不认。"""
+    text = re.sub(r"(?<=\d)(\s*[、,和跟]\s*\d{1,3})\s*[条项]", r"\1 ", digits(text))
+    return re.sub(r"第\s*(\d{1,3})\s*[条个项号件]?|(?<![a-z0-9])(?<![a-z0-9] )#(\d{1,3})(?!\d)", lambda m: f" {m[1] or m[2]} ", text)
 
 
 def plain(text):
@@ -239,23 +261,56 @@ def plain(text):
     return not re.sub(rf"{PLAIN}|\d+|[\W_]+", "", text)
 
 
-@lru_cache(maxsize=None)
-def numbers(text):
-    """话里一看就是清单编号的数字：「第 N 条」，或者整小句只有编号、动作词和语气词。「1 行」「1 下」分不清是编号还是数量，不算。"""
-    ones = [one for one in map(norm, sentences(text)) if plain(one) and not re.search(r"\d\s*[行下]", one)]
-    return [*dict.fromkeys(map(int, re.findall(r"第\s*(\d{1,3})\s*[条项]", digits(text)) + [n for one in ones for n in re.findall(NUMBER, one)]))]
+def steps_off(text):
+    """去掉分点说话的序号：从 1 起一个接一个的「1. 」「2、」「第三，」，说的是第几点，不是清单第几条。只有一个的不算分点。"""
+    text, marks = digits(text), []
+    for m in STEP.finditer(text):
+        marks += [m] if int(m[1]) == len(marks) + 1 else []
+    for m in reversed(marks if len(marks) > 1 else []):
+        text = text[:m.start()] + " " + text[m.end():]
+    return text
 
 
-def pointed(nicks, said):
-    """会话用 `叫它：「1」` 指出来的编号，话里要真有这个数字。「1-3」是一段，「2345 都做」是连着写的几个。"""
-    for nick in (re.sub(r"\s|[条项号]$", "", norm(one).strip()) for one in nicks):
-        span = re.fullmatch(r"(\d{1,3})[-–—~到至](\d{1,3})", nick)
-        if span and re.search(rf"(?<![\w.:/#-]){span[1]}\s*[-–—~到至]\s*{span[2]}(?![\w%]*[\d%])", said):
-            yield from range(int(span[1]), int(span[2]) + 1)
-        elif len(nick) > 2 and nick in "123456789" and re.search(rf"(?<![\w.:/#-]){nick}(?![a-z0-9_%.:/-])", said):
-            yield from map(int, nick)
-        elif nick.isdecimal():
-            yield from {int(nick)} & {int(n) for n in re.findall(NUMBER, said)}
+def common(name):
+    """push、server、daily 这种平常词，行文里随便就会写到。"""
+    return not re.search(r"[-.\d]|[^\x00-\x7f]", name)
+
+
+def pending(text):
+    """去掉已经办完的那几小句：「第 1 条好了」。"""
+    return "\n".join(one for one in sentences(steps_off(text)) if not DONE.search(one))
+
+
+def erase(text, names):
+    """把这些名字从话里抹掉，长的先抹。"""
+    for one in sorted(names, key=len, reverse=True):
+        text = text.replace(one, " ")
+    return text
+
+
+def mentioned(text, names=()):
+    """这段话里能当清单编号的数字，都算提到了那一条。只拿来拦，和核对会话自己写的问话。names：显示名，「备份 2 号盘」里的 2 不是第 2 条。"""
+    return {int(n) for n in re.findall(NUMBER, erase(norm(ASIDE.sub(" ", steps_off(text))), names))}
+
+
+def meant(nick):
+    """会话指的是编号，就是哪几个：「12」「第 12 条」「1、3」；「1-3」「1 到 3」是一段；「2345」是连着写的几个。不是编号的返回空。"""
+    out = []
+    for one in re.split(r"[、,/和跟与及\s]+", re.sub(r"\s*([-–—~到至])\s*", r"\1", re.sub(r"[#条项号]", " ", norm(nick))).strip()):
+        span = re.fullmatch(r"(\d{1,3})(?:[-–—~到至](\d{1,3}))?", one)
+        if not span:
+            return [*map(int, one)] if len(one) > 2 and one in "123456789" else []
+        out += [*map(int, one)] if len(one) > 2 and one in "123456789" else range(int(span[1]), int(span[2] or span[1]) + 1)
+    return out
+
+
+def heard(nick, text):
+    """会话指出来的编号、叫法，真在他话里：空白不计；单个数字不能是数量、时间、日期里的，也不能是更长的数字里的一截。"""
+    core, text = re.findall(r"\d+|\S", norm(nick)), norm(text)
+    if len(core) == 1 and core[0].isdecimal() and len(core[0]) < 3:
+        return int(core[0]) in map(int, re.findall(NUMBER, text))
+    left, right = (r"(?<![a-z0-9_.:/#-])" if core and core[0].isdecimal() else ""), (r"(?![a-z0-9_%]|[.:/-]\d)" if core and core[-1].isdecimal() else "")
+    return bool(core) and bool(re.search(left + r"\s*".join(map(re.escape, core)) + right, text))
 
 
 def sentences(text):
@@ -281,9 +336,15 @@ def whole(quote, text):
     return next(("，".join(sentences(text)[i:j]) for i in range(len(bits)) for j in range(i + 1, min(len(bits), i + len(want)) + 1) if "".join(bits[i:j]) == want), "") if want else ""
 
 
+@lru_cache(maxsize=None)
+def pattern(names):
+    longest = sorted(names, key=len, reverse=True)
+    return re.compile(r"(?<![a-z0-9_.-])(?:" + "|".join(re.escape(n).replace(r"\-", "[- _]?") for n in longest) + r")(?![a-z0-9_-]|\.(?!plist(?!\.?[a-z0-9_-]))[a-z0-9])")
+
+
 def says(text, names):
     """写着名字才算，card bot、cardbot 也是 card-bot。连着更长的不算：card-bot-2 不是 card-bot，cn.x.plist.bak 不是正在用的 cn.x.plist。"""
-    return any(re.search(r"(?<![a-z0-9_.-])" + re.escape(n).replace(r"\-", "[- _]?") + r"(?![a-z0-9_-]|\.(?!plist(?!\.?[a-z0-9_-]))[a-z0-9])", text) for n in names)
+    return bool(names) and bool(pattern(frozenset(names)).search(text))
 
 
 @lru_cache(maxsize=None)
@@ -293,7 +354,8 @@ def items(answer):
     marks = [*ITEM.finditer(text)]
     for m, end in zip(marks, [*(m.start() for m in marks[1:]), len(text)]):
         body = text[m.start():end]
-        out.append((int(m[1]), body if re.match(r"\s*(?:#|\*\*[^*\n]+\*\*[ \t]*\n)", body) else re.split(r"\n\s*\n(?=[^\s*|-])", body)[0]))
+        body = body if re.match(r"\s*(?:#|\*\*[^*\n]+\*\*[ \t]*\n)", body) else re.split(r"\n\s*\n(?=[^\s*|-])", body)[0]
+        out += [(int(n), body) for n in [m[1], *re.findall(r"^\W*\d+\W+(\d{1,3})\s*号(?!\w)", body)]]      # 「1. 2 号 `order-push`：装依赖」：重新排过一遍，他说 1 还是 2 都可能是这条
     return out
 
 
@@ -303,47 +365,130 @@ def label(text):
 
 
 @lru_cache(maxsize=None)
-def parts(text):
-    """一条里的显示名：开头那截按括号隔开，各算一个。最后一个括号后面写的是情况（「盯价（price-watch）没跑」），不算；只是动作词的也不算。"""
-    bits = re.split(r"[()\[\]`*]+", label(text))
-    return {one.strip() for one in bits[:-1] or bits if len(one.strip()) > 1 and not plain(one)}
+def rows(answer):
+    """答复里的每一行，加上编了号的每一条（一条可能占几行）。"""
+    return [*dict.fromkeys(one.strip() for one in [*(text for _, text in items(answer)), *norm(answer).splitlines()] if one.strip())]
 
 
-def numbered(numbers, answers):
-    """这些编号指的是哪几条：最近一份有这个编号的清单说了算；同一份里编了两遍的，两处都给。"""
-    return [next(filter(None, ([text for n, text in items(answer) if n == number] for answer in answers)), []) for number in numbers]
+def owner(text, names, like):
+    """这段说的是哪个任务：(头一个任务名, 登记过没有)。前面先写着一个没登记过、看着也像名字的，说的就是那个。没写名字返回 (None, False)。"""
+    hit, other = pattern(names).search(text) if names else None, like.search(text)
+    return (other, False) if other and not (hit and hit.start() < other.end()) else (hit, bool(hit))
 
 
-def named(quote, names, answers, others, nicks=(), full=False):
-    """他这句点到它没有：写着名字；或者写着编号、别的叫法，而最近一份有这个编号、这个叫法的清单里，那一条写的正是它。
-    nicks 是会话指出来的叫法：清单那一行里还有「还是」「每天」这些词，哪个词是在叫它，程序不猜。full：会话自己问的话，要写「第 N 条」或者完整的显示名。"""
-    said, every = norm(quote), set().union(*others)
-    if says(said, names):
-        return True
-    for same in numbered([*numbers(quote), *(() if full else pointed(nicks, said))], answers):
-        mine = [says(text, names) for text in same]
-        if any(mine) and not any(says(text, every) for text, own in zip(same, mine) if not own):   # 两张清单都有第 1 条、说的不是一回事，不算
-            return True
-    words = {w for w in map(norm, nicks) if len(re.sub(r"\W", "", w)) > 1 and not plain(w) and w in said}
-    called = lambda w, text: w in (parts(text) if full else label(text))
-    for answer in (a for a in answers if any(w in norm(a) for w in words)):   # 没提这个叫法的不用细看：任务多、答复长时，全看一遍要二十几秒
-        own = {n for n, text in items(answer) if says(text, names)}
-        known = [(text, n in own) for n, text in items(answer)] + [(line, says(line, names)) for line in norm(answer).splitlines() if says(line, names | every)]
-        mine, rest = ({w for text, his in known if his == side for w in words if called(w, text)} for side in (True, False))
-        if mine or any(says(text, every) for text, his in known if not his and any(called(w, text) for w in words)):   # 单独问的那条只写了显示名，不知道是谁：往前找列过名字的
-            return bool(mine - rest)
-    return False
+@lru_cache(maxsize=None)
+def firm(names):
+    """在整条里找任务名时，平常词要写在反引号里才算。"""
+    return frozenset(f"`{n}`" if common(n) else n for n in names)
 
 
-def elsewhere(text, names, answers, others, nicks=()):
-    """话里用编号、显示名提到了别的哪几个任务。只拿来多拦：问他的那句并着说了几条，或者他点的是别的，都要认得出。"""
-    said = norm(text)
-    found = [one for same in numbered(numbers(text), answers) for one in same]
-    words = {w for w in map(norm, nicks) if len(w) > 1 and not plain(w) and w in said}
-    for answer in answers:
-        if norm(answer) != said:
-            found += [one for one in {*(one for _, one in items(answer)), *norm(answer).splitlines()} if any(p in said for p in parts(one)) or any(w in label(one) for w in words)]
-    return [ns for ns in others if any(says(one, ns) and not says(one, names) for one in found)]
+def bits(shown):
+    """显示名，和它里面认得出的一截：「NiumaHome 牛马之家」的两半都算。中文不到三个字、英文不到四个字母的一截太平常，不单算；hermes 是命令名；「没跑」「任务」不是名字。"""
+    wholes = [one.strip(" :—-") for one in re.split(r"[()\[\]`*]+", shown)]
+    return {one for whole in wholes for one in (whole, *re.findall(r"[a-z][a-z0-9-]{3,}|[\u4e00-\u9fff]{3,}", whole)) if len(one) > 1 and one != "hermes" and not plain(re.sub(STATE, "", one))}
+
+
+@lru_cache(maxsize=None)
+def naming(row, every):
+    """清单的一条把显示名挂在哪个任务上：(任务名, 显示名, 第几等)。0 等是挨着写的：「盯价（price-watch）」「盯价 `price-watch`」「`price-watch`（盯价）」「`price-watch` 盯价」；标题、表格里名字写在后面，自己占一格、一行的是 1 等，话里提到的是 2 等。任务名没登记过的是 "?"，没写是空串。"""
+    head, shown, rank = label(row), "", 0
+    hit, known = owner(head, every, HEAD_NAME)
+    if hit:
+        inner = re.search(r"[^(`)]+", hit[0])      # 没登记过的，连着括号一起找出来的
+        before, after = head[:hit.start() + inner.start()], head[hit.start() + inner.end():].removeprefix(".plist")
+        front = re.sub(r"[(`*\s]+$", "", before)
+        if front:
+            box = before[len(front):]
+            close = "(" in box and re.match(r"[`*\s]*(?:\)|$)", after)
+            beside = "`" in box and re.match(r"\W*\d{1,3}\W|[-*#|]", row) and not re.match(r"`[*\s]*[的里]", after) and not LINK.match(front) and not re.search("[跟和与等把被]$", front)      # 「要等 `price-watch` 跑完」「先看 `card-bot` 的日志」不是名字
+            shown = front if close or beside else ""
+        elif back := re.match(r"`?[*\s]*\(([^()`]+)\)|`[*\s]*([^()`]+)$", after):
+            shown = back[1] or back[2]
+            shown = "" if LINK.match(shown) or re.search(STATUS, shown) else shown
+    else:
+        hit, known = owner(row, firm(every), ROW_NAME)
+        shown, rank = head if hit and ("\n" in row or "|" in row) else "", 2 - bool(hit and re.search(FILLED.replace("`", "`?").format(re.escape(hit[0].strip("`"))), row, re.M))
+    return (hit[0].strip("`") if known else "?") if hit else "", shown, rank
+
+
+@lru_cache(maxsize=None)
+def nicknames(answers, every):
+    """答复里的显示名各是在叫谁：{显示名或它的一截: {任务名}}。写法不一样准的，听准的那个。"""
+    out = {}
+    for name, shown, rank in {naming(row, every) for answer in answers for row in rows(answer)}:
+        for one in bits(shown):
+            out.setdefault(one, {}).setdefault(rank, set()).add(name)
+    out = {one: ranks[min(ranks)] for one, ranks in out.items()}
+    return {one: names for one, names in out.items() if not any(one.startswith(other) and LINK.match(one, len(other)) for other in out)}
+
+
+class Seen:
+    """他看过的答复（从新到旧）里，哪一行说的是这次要动的，哪一行说的是别的任务。"""
+
+    def __init__(self, answers, names, others, every):
+        self.answers, self.mine, self.others, self.every = tuple(answers), names, others, every | names
+        self.rest = set().union(*others)
+
+    @cached_property
+    def called(self):
+        """显示名：(只用来叫它的, 只用来叫别的任务的, 叫的是没登记过的)。"""
+        table = nicknames(self.answers, self.every)
+        return [{one for one, names in table.items() if fit(names)} for fit in (lambda names: names <= self.mine, lambda names: not names & self.mine and names != {"?"}, lambda names: names == {"?"})]
+
+    @cached_property
+    def shown(self):
+        return frozenset().union(*self.called)
+
+    def longer(self, one):
+        """别的任务的显示名里带着这个叫法的：「照片备份」里带着「备份」两个字，说的不是备份那个任务。"""
+        return {name for some in self.called[1:] for name in some if one in name}
+
+    def who(self, row):
+        """清单的一条说的是谁：((是它, 是别的任务), 管它叫什么)。开头那截里头一个名字说了算，任务名、显示名都算：「盯价（price-watch）连累了 card-bot」「盯价跟 `card-bot` 抢端口」都是盯价那条。开头没写名字的才看后面。"""
+        head, (name, shown, _) = label(row), naming(row, self.every)
+        hit, _ = owner(head, self.every, HEAD_NAME)
+        marks = [(head.find(one), -len(one), mine, one) for mine, some in zip((True, False, False), self.called) for one in some if one in head] + ([(hit.start(), 0, says(hit[0], self.mine), shown)] if hit else [])
+        _, _, mine, shown = min(marks, default=(0, 0, says(name, self.mine) if name else None, shown))
+        return (mine is True, mine is False), shown
+
+    def number(self, n):
+        """最近一份任务清单的第 n 条说的是谁：(写着它, 写着别的)。会话自己列的几点、「第 12 条：重启一次」，一条都看不出是哪个任务，不是清单，往前找；是清单、偏偏这一条认不出的，当成别的。"""
+        for answer in self.answers:
+            listed = items(answer)
+            sides = [self.who(text)[0] for number, text in listed if number == n]
+            if any(map(any, sides)):
+                return any(mine for mine, _ in sides), any(rest for _, rest in sides)
+            if sides and any(any(self.who(text)[0]) for _, text in listed):
+                return False, True
+        return False, False
+
+    def word(self, one):
+        """最近一份写着这个叫法、又看得出是哪个任务的清单，叫的是谁。哪一条管自己叫这个，先认它；「门店推送跟盯价抢端口」是顺带提到。编了号、也这么叫、却看不出是谁的那条，当成别的。"""
+        others = self.longer(one) if one in self.called[0] else ()
+        for answer in self.answers:
+            if one in norm(answer):
+                found = [(*self.who(text), unsure) for unsure, texts in ((True, [text for _, text in items(answer)]), (False, rows(answer))) for text in texts if one in erase(label(text), others)]
+                found = [row for row in found if one in erase(row[1], others)] or found
+                if any(any(side) for side, *_ in found):
+                    return any(mine for (mine, _), *_ in found), any(not mine and (rest or unsure) for (mine, rest), _, unsure in found)
+        return False, False
+
+    def points(self, nick, text, own=False):
+        """会话用「叫它：「…」」指出来的编号、叫法，说的是不是它：真在这段话里，清单上这个编号、这个叫法写的全是它。own：核对的是会话自己写的问话，叫法要是显示名，不能随便挑个词。"""
+        numbers, word, text = meant(nick), norm(nick).strip(), norm(text)
+        if numbers:
+            found = map(self.number, numbers) if (set(numbers) <= mentioned(text, self.shown) if own else heard(nick, erase(text, self.shown))) else []
+        else:
+            fit = word in self.called[0] if own else len(re.sub(r"\W", "", word)) > 1 and not plain(word)
+            found = [self.word(word)] if fit and heard(nick, erase(text, self.longer(word))) else []
+        return any(mine and not rest for mine, rest in found)      # 两张清单都有第 1 条、说的不是一回事，不算
+
+    def also(self, text):
+        """这段话里还提到了哪些别的任务：写着名字、显示名（或者它里面认得出的一截）、编号的都算。"""
+        mine, rest, _ = self.called
+        said = erase(norm(text), {one for one in mine if any(other in one for other in rest)})
+        named = [max(names, key=len) for names in self.others if says(said, {n for n in names if not common(n)}) or any(re.search(WORD.format(re.escape(n)), said) for n in names)]
+        return [*named, *(f"第 {n} 条" for n in sorted(mentioned(text, self.shown)) if self.number(n) == (False, True)), *(f"「{one}」" for one in sorted(rest) if one in said)]
 
 
 def refusal(note, found, transcript, home):
@@ -353,9 +498,10 @@ def refusal(note, found, transcript, home):
     nicks = re.findall(r"叫它[:：]\s*「([^「」]+)」", note)
     if not quote:
         return (f"这一步会动他的电脑：{'、'.join(dict.fromkeys(f'{a} {t}'.strip() for a, t, _ in found))}。先停下问他：要处理的每一条都写清任务名、动什么、会不会对外发东西、怎么回退；配置里带 RunAtLoad 的，一加载就会马上跑一次；要登录或换凭据的，得他自己来。他点名哪条再做哪条。"
-                "他已经点名的，用 Bash 执行，在命令末尾加注释 `# 他说：「照抄他点名的那句」`；他只回了「可以」的，注释里再加 `问过：「照抄你问他的那句」`；他用的是别的叫法，再加 `叫它：「他用的那个词」`。「都处理」「你看着办」不算点名（只挪残留文件的，列过清单就算）。"
+                "他已经点名的，用 Bash 执行，在命令末尾加注释 `# 他说：「照抄他点名的那句」`；那句里没写任务名、文件名的，再加 `叫它：「3」`，写他用的那个编号或叫法；他只回了「可以」的，再加 `问过：「照抄你问他的那句」`。「都处理」「你看着办」不算点名，只够挪列过清单的残留文件；抄的不止一小句，`叫它` 写让你挪的那一小句。"
                 "这里只核对原话和点名；他是同意、叫停还是带条件，由你读，拿不准就问。")
     said, listed = talk(transcript), [{norm(n) for n in names if len(n) > 1} for names, _ in tasks(home)]
+    every = frozenset().union(*listed)
     hits = [i for i, (his, text, *_) in enumerate(said) if his and whole(quote, text)]
     if not hits:
         cut = next((text for his, text, *_ in reversed(said) if his and "".join(clauses(quote)) in "".join(clauses(text))), "")
@@ -365,26 +511,26 @@ def refusal(note, found, transcript, home):
         words = whole(quote, said[at][1])
         answers = [text for text in (said[at][2], *(text for his, text, *_ in reversed(said[:at]) if not his)) if text][:50]
         newer = [text for his, text, _, n in said[at + 1:] if his and n > said[at][3]]
-        others, last = [ns for ns in listed if not ns <= names], norm(answers[0]) if answers else ""
+        others = [ns for ns in listed if not ns <= names]
         names = names.difference(*others)   # 几个任务都能这么叫的，不算点名
-        listed_it = action == "挪残留" and any(says(norm(a), {norm(thing)}) for a in answers)
-        fine, mixed = named(words, names, answers, others, nicks), []
-        if listed_it and not fine:   # 列过清单的残留，笼统点头就算。他还点了别的任务的，看会话指的是哪一小句，那一小句里不能有别的任务
-            bits = sentences(words)
-            free = [one for one in bits if not numbers(one) and not says(norm(one), set().union(*others)) and not elsewhere(one, names, answers, others, nicks)]
-            fine = len(free) == len(bits) or any(clauses(one) == clauses(nick) for one in free for nick in nicks)
-        elif not fine and asked and thing not in ("jobs.json", "crontab"):   # 几个任务共用的表，本来就该写明改的是哪一个
-            also = elsewhere(answers[0], names, answers, others) if answers else []
-            mixed = [max(ns, key=len) for ns in others if ns in also or says(last, {n for n in ns if re.search(r"[-.\d]|[^\x00-\x7f]", n)})][action == "结束进程":]   # 进程号看不出是谁的，消息里写着的那一个就是它
+        seen, last = Seen(answers, names, others, every), answers[0] if answers else ""
+        fine = says(norm(words), names) or any(seen.points(nick, words) for nick in nicks)
+        listed_it = action == "挪残留" and next((mine for a in answers for mine in [says(norm(a), {norm(thing)})] if mine or seen.also(pending(a))), False)      # 最近一份清单、最近一次问话里列着它。后来单独问的是别的，他回的「可以」说的就不是它
+        if listed_it and not fine:   # 列过清单的残留，笼统点头就算；抄的不止一小句的，是哪一小句让挪的，会话指出来。那一小句里不能有编号、别的任务，也不能是「词卡重启吧」这种
+            bare = lambda text: clauses(re.sub(r"^\W*第?\d{1,2}\s*[.、,:)]\s*", "", digits(text)))
+            fine = any(bare(nick) == clauses(one) for nick in [*nicks, quote] for one in [*sentences(words), *sentences(steps_off(words))] if not (seen.also(one) or mentioned(one) or says(norm(one), seen.rest) or re.search(RUN, one)))
+        ask = pending(asked)      # 一条办完了接着问下一条：「第 1 条好了。第 2 条要补跑，可以吗？」
+        posed = ask and "".join(clauses(asked)) in "".join(clauses(last)) and (says(norm(ask), names) or any(seen.points(nick, ask, own=True) for nick in [*nicks, *re.findall(r"第\s*\d{1,3}\s*[条项]", ask)]))
+        mixed = seen.also(pending(last))[action == "结束进程":] if posed and thing not in ("jobs.json", "crontab") else []   # 几个任务共用的表，本来就该写明改的是哪一个；进程号看不出是谁的，消息里写着的那一个就是它
         reason = next(why for hit, why in (   # 从上往下，第一条对上的算数
             (not names or re.search("[$\2]", "".join(names)), f"命令里看不出动的是哪一个（{action} {thing}）。把名字直接写进命令，别用变量。"),
             (newer and not (latest and whole(latest, newer[-1])), f"他后来又说了{'、'.join(map(shown, newer))}。逐句看有没有叫停、换一条、带条件：有就照他后来说的；都不影响这一步的，注释里再加 `后来：「照抄他最后那条里的一整句」`。"),
             (action == "删" and "删" not in quote, "不删，只挪：挪到 ~/Library/LaunchAgents.retired/<今天日期>/，并在同目录的 说明.txt 记一行怎么挪回。"),
-            (action == "挪残留" and not fine and not listed_it, f"之前的答复里没写出 {thing}。先把要挪的文件名一个个列给他看，再请他点头。"),
-            (listed_it and not fine, f"他这句里点了别的任务，看不出 {thing} 也在内。哪一小句是让你挪它的，注释里再加 `叫它：「照抄那一小句」`；没有就先问他。"),
-            (not fine and not asked, f"「{quote[:40]}」没点名是 {thing or action}（「都处理」不算点名）。他用的是别的叫法，注释里再加 `叫它：「他用的那个词」`，要在他话里，清单上只有这一条这么叫；他话里的数字就是清单编号的，写那个数字，像 `叫它：「1」`；他是在答你单独问的这一条，就加 `问过：「照抄你问他的那句」`；没单独问过就先问，一次只问一条：做什么、会不会对外发东西、怎么回退，让他回「处理 <编号或名字>」。"),
-            (not fine and ("".join(clauses(asked)) not in "".join(clauses(answers[0] if answers else "")) or not named(asked, names, answers, others, nicks, full=True)), f"「问过」要照抄他答的那条消息里你问他的话，里面要写着 {thing or action}，或者「第 N 条」；写的是清单上完整的显示名，再加 `叫它：「显示名」`。没这么问过就先问。"),
-            (not fine and mixed, f"他答的那条消息里还写着 {'、'.join(mixed[:3])}，他只回了「{quote[:40]}」，看不出是哪一个。单独问这一条，消息里只写它，再等他点头。"),
+            (action == "挪残留" and not fine and not listed_it, f"他答的那份清单、那句问话里没写出 {thing}。先把要挪的文件名一个个列给他看，再请他点头。"),
+            (listed_it and not fine, f"他这句里哪一小句是让你挪 {thing} 的，注释里再加 `叫它：「照抄那一小句」`；那一小句里写着编号、别的任务、重启补跑的，说的就不是它。没有这么一句，就先问他。"),
+            (not fine and not asked, f"「{quote[:40]}」没点名是 {thing or action}（「都处理」不算点名）。他用的是编号或别的叫法，注释里再加 `叫它：「3」`、`叫它：「他用的那个词」`：要在他话里，清单上这个编号、这个叫法写的正是它；话里的数字是日期、份数的不算。他是在答你单独问的这一条，就加 `问过：「照抄你问他的那句」`；没单独问过就先问，一次只问一条：做什么、会不会对外发东西、怎么回退，让他回「处理 <编号或名字>」。"),
+            (not fine and not posed, f"「问过」要照抄他答的那条消息里你问他的话，里面要写着 {thing or action}，或者「第 N 条」；写的是清单上的显示名，再加 `叫它：「显示名」`。没这么问过就先问。"),
+            (not fine and mixed, f"他答的那条消息里还写着 {'、'.join(mixed[:3])}，他只回了「{quote[:40]}」，看不出是哪一个。单独问这一条，消息里只写它，或者请他回「处理 <编号或名字>」。"),
             (action == "没备份就改", f"先备份再改：同一条命令里先把 {thing} 拷一份到 ~/Library/LaunchAgents.retired/<今天日期>/，在同目录的 说明.txt 记一行怎么放回去，用 && 接着改。改完先 `plutil -lint`，通过了再重新加载；`bootout` 之后等它卸完再 `bootstrap`。"),
             (True, "")) if hit)
         if reason:
