@@ -212,6 +212,14 @@ class ConfirmGate(unittest.TestCase):
                 self.assertEqual(self.ask(RESTART, said), "")
         self.assertEqual(self.ask(RESTART, "可以", asked="要重启 card-bot 吗？断几秒"), "")
 
+    def test_everyday_ways_of_saying_yes(self):
+        """三个没看过代码的模型写的同意，原来十句里要多问三句。"""
+        for said in ("card bot 重启一下", "cardbot重启下", "一 重启", "帮忙重启 1，做完一句话告诉我成没成", "1 重启 完了看看还卡不卡", "重启 card-bot，好了之后顺便告诉我它之前为啥卡", "把第一条处理了，再顺便查查它为啥老卡",
+                     "1 没啥风险，重启吧", "card-bot 都卡一晚上了吧 重启", "1 急，先重启 1", "第一条今天必须弄好 你现在就重启吧", "1 没问题你重启吧", "1 这个现在重启没问题", "第一条重启我没意见，你操作吧", "card-bot 你重启就是了", "1 先重启了再说",
+                     "card-bot 该重启就重启", "先 1 后 3", "1 照做", "card-bot 这个我点头了", "1 直接重启，不用再确认了", "关于 1：重启。", "1 重启，中间报错叫我", "重启 1，要是重启完还卡 再跟我说", "先重启 card-bot 再说别的"):
+            with self.subTest(said):
+                self.assertEqual(self.ask(RESTART, said), "")
+
     def test_naming_it_is_not_agreeing(self):
         """提到了 card-bot，可没让现在就重启：推迟、先查、说情况、有别人管、说的是别条。认不全的一律不算点头。"""
         for said in ("1 别处理", "1 别处理了", "没必要重启 card-bot", "1 不急", "1 查一下原因", "1 先看日志", "1 看一下", "1 确认一下", "1 明天处理", "1 晚上弄", "1 稍后", "1 是正常的", "1 知道了", "1 已处理", "1 处理好了", "1 重启过了",
@@ -381,13 +389,13 @@ class ConfirmGate(unittest.TestCase):
     def test_every_clause_has_to_be_read(self):
         """审查时一句句试出来的漏法：点了名，可后半句、或者后来那句，说的是等等、先看看、换一条、已经有人管了。"""
         for said in ("card-bot 还不行", "1 没事，处理其他的", "1 等客户走了，再重启", "1 下周一 重启", "处理 1，先把方案发我看", "处理 1，说错了，处理 2", "处理 1，哦不，2", "1\n没看懂", "1，故意停的", "1，小王在弄", "1 你改的",
-                     "card-bot 今天跑的", "card-bot 继续跑", "card-bot 好好的，重启其他的", "card-bot 28 号重启", "处理 1，我点头再动", "重启 card-bot，中午再弄", "2 卡住了，重启一下", "2 也卡住了 重启一下", "123 都搞"):
+                     "card-bot 今天跑的", "card-bot 继续跑", "card-bot 好好的，重启其他的", "card-bot 28 号重启", "处理 1，我点头再动", "重启 card-bot，中午再弄", "2 卡住了，重启一下", "2 也卡住了 重启一下", "123 都搞", "1 还卡的话，重启一下", "1 再卡，就重启", "只要 1 还卡，就重启", "ok 那个残留文件挪走吧", "网页监控 嗯…"):
             with self.subTest(said):
                 self.assertTrue(self.ask(RESTART, said, said.replace("\n", " ")))
-        for later in ("它还没跑完别动", "还有问题先别动", "周一再弄吧", "等小王回复", "小王已经处理掉了", "中午吧", "等我有空", "过两天", "忙完再弄", "还没想好", "我不放心", "刚重启完", "手滑了", "是 2", "只弄 2", "先弄 2", "换一下",
+        for later in ("它还没跑完别动", "还有问题先别动", "周一再弄吧", "等小王回复", "小王已经处理掉了", "中午吧", "等我有空", "过两天", "忙完再弄", "先搞别的吧 这个往后挪", "只处理 2 就行", "收手吧", "维持原样就好", "never mind", "先 pause", "这几秒断不起", "听我消息", "还没想好", "我不放心", "刚重启完", "手滑了", "是 2", "只弄 2", "先弄 2", "换一下",
                       "50 人在用先别动", "28 号之前先别动", "3 楼还在用先别动", "先问问小王", "1 号再弄"):
             with self.subTest(later):
-                self.assertTrue(self.later("处理 1", later, extra=f" 不相干：「{later}」"))
+                self.assertTrue(self.later("处理 1", later, extra=f" 不相干：「{later}」 不相干：「{later.split()[0]}」 不相干：「{later.split()[-1]}」"))
         for before, later in (("飞书消息会断几秒，马上重启。", "飞书这边先别断"), ("客户群会断几秒，我开始了。", "客户还在问问题先别动"), ("日报正在跑，等它结束就重启。", "日报先别断")):
             with self.subTest(later):      # 答复里顺嘴提到过这几个字，不等于他在说别的条
                 self.assertTrue(self.run_gate({"command": RESTART + f"  # 他说：「处理 1」 不相干：「{later}」"}, [agent(ASKED), human("处理 1"), agent(before), human(later)]))
