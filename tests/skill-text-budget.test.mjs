@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 // 想加字，先看能不能做成脚本里的检查或提示；不能，就按 evals.md 里的盲测做法重跑一轮，赢了再调上限。
 const BUDGET = {
   'session-retro': 2000,
+  'matt-flow': 16100,
 };
 
 // AI 干活时不读这几样，不算

@@ -2,6 +2,16 @@
 
 版本号写在 SKILL.md frontmatter 的 `metadata.version`，和这里最上面一条保持一致。升版本规则见 `templates/CHANGELOG.md`；每次升版本后重跑 evals。
 
+## 4.0.0 - 2026-12-26
+
+能由程序查的规矩搬进脚本，剩下的文字用消融盲测和老题回归定去留（#289）。
+
+- 新增：`scripts/flow.py`，四个只读命令。`start` 开工前一次查清（公开还是私有、任务卡放哪、2 和 3 档的配置缺什么、插件版本、没收尾的活）；`claim` 撞卡检查；`cards` 发卡前自查、发卡后逐行读回；`find` 找只能手动进的那几站的原文。查不到就写查不到，不当成没有。
+- 去掉：`references/` 里的 `tiers.md`、`entries.md`、`skills.md`、`glossary.md`（30,319 字节），路线表、每一站的写法和术语解释并进 SKILL.md 或交给脚本；SKILL.md 从 20,636 字节减到 7,162。
+- 不变：对外写入的范围、公开仓库先问、硬清单单独问、已定内容单独确认、原话一字不改，一条没放宽；五种专项（`references/specialized.md`）原样保留。
+- 考题：E12、E16b 按 2026-12-23 起的全局规则「原话点名的动作就是批准」改了题面；E1、E2、E10 各有一句标准改过，原因见 evals.md。
+- 盲测：见 [evals.md](evals.md)「4.0.0 消融盲测和老题回归」。
+
 ## 3.3.0 - 2026-12-24
 
 - 改动：`thinking-review` 改成点名才用（#276），第 7 节第 2 条、`references/tiers.md` 两处和 `references/entries.md` 一处「检查节点」跟着改：自己拿不准方向，说清楚请他定，不自己开评审。
