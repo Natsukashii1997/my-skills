@@ -252,6 +252,22 @@ class ScanTests(FixtureCase):
         self.assertIn("拒绝写入", err)
         self.assertFalse((repo / "out").exists())
 
+    def test_refuses_output_that_syncs_to_the_cloud(self):
+        # 只在本机处理是用户定的边界；直接指过去、经软链指过去、还没建的子目录都算
+        home = self.tmp / "home"
+        cloud = home / "Library/Mobile Documents/com~apple~CloudDocs"
+        cloud.mkdir(parents=True)
+        (home / "Library/CloudStorage").mkdir()
+        (home / "桌面").symlink_to(cloud)
+        argv = ["scan"] + WINDOW + ["--claude-root", self.claude_root, "--codex-root", self.codex_root, "--no-default-rules", "--allow-in-repo", "--out"]
+        with unittest.mock.patch.dict(os.environ, {"HOME": str(home)}):
+            for out in (cloud, cloud / "retro", home / "Library/CloudStorage/某盘", home / "桌面/retro"):
+                code, _, err = run_cli(argv + [str(out)])
+                self.assertEqual((code, "会同步到云端" in err), (2, True), err)
+            self.assertEqual([x.name for x in cloud.iterdir()], [])
+            self.assertIn(run_cli(argv + [str(home / "retro")])[0], (0, 3))  # 3 是样例里有坏记录，照样写出来
+            self.assertTrue((home / "retro/signals.json").exists())
+
     def test_default_out_does_not_overwrite_previous_scan(self):
         # 盲测 E2（2026-11-27）实际踩到：同一窗口不带 --out 再跑一次，覆盖了上次复盘的 signals.*
         home = self.tmp / "home"
@@ -1218,21 +1234,21 @@ class OriginTests(FixtureCase):
             "sessions": ("- 「合并」在 5 个会话里反复出现\n- 「合并」覆盖 5 个会话\n- 「合并」5 个项目\n", 0, []),
             # P2-02：同一来源写两次、来源名认不出，都要报
             "dup": ("- S1「合并」5 次（输入框 4、驿窗侧栏 1、输入框 4）\n", 1, ["「输入框」写了两次"]),
-            "unknown": ("- S1「合并」5 次（输入框 4、侧栏 1）\n", 1, ["认不出的部分「侧栏 1」"]),
+            "unknown": ("- S1「合并」5 次（输入框 4、侧栏 1）\n", 1, ["来源拆分里有认不出的来源"]),
             "total": ("- 「合并」共 5 次（输入框 4、驿窗侧栏 1）\n", 0, []),
             # ChatGPT 审查第 2 轮 P2-01：消息数、带空格的百分号也不是次数
             "units": ("- 「合并」5 条消息\n- 「合并」5 %\n- 合并 5 个会话\n", 0, []),
             "forms": ("- 「合并」：5（输入框 4、驿窗侧栏 1）\n- 「合并」合计 5 次\n- 合并 5（输入框 4、驿窗侧栏 1）\n", 0, []),
             # P2-02：一个合法来源都没有的「侧栏 1」，第一次出现和后面再出现都要报
-            "pure-unknown-first": ("- S1「合并」5 次（侧栏 5）\n", 1, ["认不出的来源「侧栏 5」"]),
-            "pure-unknown-later": ("- S1「合并」5 次（输入框 4、驿窗侧栏 1）\n- 再说一次「合并」5 次（侧栏 5）\n", 1, ["认不出的来源「侧栏 5」"]),
+            "pure-unknown-first": ("- S1「合并」5 次（侧栏 5）\n", 1, ["来源拆分里有认不出的来源"]),
+            "pure-unknown-later": ("- S1「合并」5 次（输入框 4、驿窗侧栏 1）\n- 再说一次「合并」5 次（侧栏 5）\n", 1, ["来源拆分里有认不出的来源"]),
             # 第 3 轮 P2-01：「次」后面跟别的计量也不是全窗口次数；半角括号的拆分照样认
             "freq": ("- 「合并」5次以上\n- 「合并」5次/周\n", 0, []),
             "half-paren": ("- 合并 5 (输入框 4, 驿窗侧栏 1)\n", 0, []),
             "half-paren-wrong": ("- 合并 5 (输入框 3, 驿窗侧栏 2)\n", 1, ["来源拆分和 signals 对不上"]),
             # 第 3 轮 P2-07：没收录的叫法在后面再提时也报；按项目拆、数字对不上的说明不报
             "unlisted-later": ("- S1「合并」5 次（输入框 4、驿窗侧栏 1）\n- 「合并」5 次（ChatGPT 3、网页端 2）\n- 「合并」5 次（浏览器 5）\n", 1,
-                               ["认不出的来源「ChatGPT 3、网页端 2」", "认不出的来源「浏览器 5」"]),
+                               ["第 2 行 S1：来源拆分里有认不出的来源", "第 3 行 S1：来源拆分里有认不出的来源"]),
             "not-source": ("- S1「合并」5 次（输入框 4、驿窗侧栏 1）\n- 「合并」5 次（proj-gamma 5）\n- 「合并」5 次（输入法 2）\n- 「合并」5 次（插件 2）\n", 0, []),
             "note-paren": ("- S1「合并」5 次（输入框 4、驿窗侧栏 1）\n- 「合并」5 次（等于推荐 1）\n", 0, []),
             "segment": ("- 「合并」段1 2 次、段2 3 次\n- 这组 5% 不算次数\n", 0, []),
@@ -1257,7 +1273,7 @@ class OriginTests(FixtureCase):
             for needle in needles:
                 self.assertIn(needle, stdout)
             if want:
-                self.assertIn("应写成：「合并」5 次（输入框 4、驿窗侧栏 1）", stdout)
+                self.assertIn("应写成：S1 那句话后面写 5 次（输入框 4、驿窗侧栏 1）", stdout)
         # 盲测 E2 复测：D 类漏了「落点」、合组只写了等于按钮
         d_text = ("### D1 合并 · 多次\n- 重复信号：S1「合并」5 次（输入框 4、驿窗侧栏 1），等于按钮 2、等于推荐 1\n"
                   "- 常浩在替 AI 做什么：点头\n- 建议做法：〔改规则〕\n- 落点：工程流程\n- 怎么量：下期次数\n\n"
@@ -1734,6 +1750,9 @@ def example_signals():
             "long_paragraphs": []}}}
 
 
+SOURCE = Path(sr.__file__).read_text(encoding="utf-8")
+
+
 class CheckCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="session-retro-check-")).resolve()
@@ -1749,6 +1768,10 @@ class CheckCase(unittest.TestCase):
         found = [(int(line), id_, problem) for line, id_, problem in re.findall(r"(?m)^- 第 (\d+) 行 (\S+?)：(.+?)。应写成：.", out)]
         self.assertEqual(code, 1 if found else 0, out + err)
         self.assertIn("共 %d 处要改" % len(found) if found else "通过", out)
+        # 报错不带提案里的原文：引的话、没填的空、文件名，都可能带着没脱敏的口令。脚本里写死的词除外
+        for words in re.findall(r"「([^「」\n]{4,})」|〈([^〉\n]{4,})〉|([^\s「」（）；，、]{6,}):\d", text):
+            for word in filter(None, words):
+                self.assertFalse(word in out and word not in SOURCE, "报错里带出了原文：%s\n%s" % (word, out))
         return found, out
 
     def swap(self, *pairs):
@@ -1810,12 +1833,12 @@ class ProposalRuleTests(CheckCase):
         self.assert_flags(self.swap(("- 执行落点：无（只靠", "- 执行落点：LESSONS（只靠")), [("- 执行落点：LESSONS", "B2", "〔提醒〕")])
 
     def test_sources_are_looked_up_in_signals(self):
-        self.assert_flags(self.swap(("…0003.jsonl:20", "…0003.jsonl:21")), [("…0003.jsonl:21", "A2", "…0003.jsonl:21")])
-        self.assert_flags(self.swap(("1111….jsonl:11", "9999….jsonl:11")), [("9999….jsonl", "A1", "9999….jsonl:11")])
+        self.assert_flags(self.swap(("…0003.jsonl:20", "…0003.jsonl:21")), [("…0003.jsonl:21", "A2", "出处写的第 21 行，signals.json 里找不到")])
+        self.assert_flags(self.swap(("1111….jsonl:11", "9999….jsonl:11")), [("9999….jsonl", "A1", "出处写的第 11 行")])
         self.assert_flags(self.swap(("rollout-….jsonl:5", "rollout-….jsonl:6")), [("rollout-….jsonl:6", "C1", "找不到")])
-        self.assert_flags(self.swap(("3333….jsonl:18", "3333….jsonl:19")), [("3333….jsonl:19", "D1", "找不到")])
-        self.assert_flags(self.swap(("…0001.jsonl:4 至 :8", "…0001.jsonl:4 至 :9")), [("…0001.jsonl:4 至 :9", "B1", "…0001.jsonl:9")])
-        self.assert_flags(self.swap(("— …0002.jsonl:2（", "— 同文件 :12（")), [("同文件 :12", "A1", "1111….jsonl:12")])
+        self.assert_flags(self.swap(("3333….jsonl:18", "3333….jsonl:19")), [("3333….jsonl:19", "D1", "这一行第 2 处出处写的第 19 行，signals.json 里找不到")])
+        self.assert_flags(self.swap(("…0001.jsonl:4 至 :8", "…0001.jsonl:4 至 :9")), [("…0001.jsonl:4 至 :9", "B1", "第 9 行")])
+        self.assert_flags(self.swap(("— …0002.jsonl:2（", "— 同文件 :12（")), [("同文件 :12", "A1", "出处写的第 12 行")])
         # 标了 context 的不核：写在哪种括号里都认，只管它前面那一处
         for label in ("（2026-11-01 09:30）（context）", "（2026-11-01 09:30，context）", "（开头那句来自 context）"):
             self.assertEqual(self.check(self.swap(("…0003.jsonl:20（2026-11-01 09:30）", "…0003.jsonl:21" + label)))[0], [], label)
@@ -1853,8 +1876,9 @@ class ProposalRuleTests(CheckCase):
 
     def test_quotes_have_to_be_verbatim(self):
         quote = "「不对，我说的是按周汇总，不是按月……」"
-        out = self.assert_flags(self.swap((quote, "「不对，我要的是按周汇总，不是按月……」")), [("我要的是", "A1", "「不对，我要的是按周汇总，不是按月……」")])
-        self.assertIn("照抄「不对，我说的是按周汇总", out)
+        out = self.assert_flags(self.swap((quote, "「不对，我要的是按周汇总，不是按月……」")), [("我要的是", "A1", "原话和它的出处对不上")])
+        self.assertIn("去 signals.md 找这处出处", out)
+        self.assertNotIn("我说的是按周汇总", out)  # 会话里的原话也不印
         self.assert_flags(self.swap((quote, "「不对，我说的是不是按月」")), [("我说的是不是", "A1", "对不上")])  # 中间删了字要用……断开
         self.assert_flags(self.swap((quote, "「不是按月……我说的是按周汇总」")), [("不是按月……", "A1", "对不上")])  # 顺序也不能换
         self.assert_flags(self.swap(("「这次改动先别合并，定了：所有 PR 都由我来审」", "「定了：以后 PR 都由我来审」")), [("以后 PR", "C1", "对不上")])
@@ -1867,7 +1891,7 @@ class ProposalRuleTests(CheckCase):
         self.assert_flags(self.swap(("第二天又说了一次 —", "第二天又说了一次（AI 回「随便写的」— …0002.jsonl:2）—")), [("随便写的", "A1", "对不上")])
         pair = "（2026-10-30 10:02）；拒绝时说「别直接推 main」— 同文件 :30（10:20）；接着「%s」— 同文件 :31（%s）"
         self.assertEqual(self.check(self.swap(("（2026-10-30 10:02）", pair % ("随便写的", "context"))))[0], [])
-        self.assert_flags(self.swap(("（2026-10-30 10:02）", (pair % ("随便写的", "10:21")).replace(":31", ":30"))), [("随便写的", "A1", "「随便写的」")])
+        self.assert_flags(self.swap(("（2026-10-30 10:02）", (pair % ("随便写的", "10:21")).replace(":31", ":30"))), [("随便写的", "A1", "这一行第 3 处原话")])
         self.assertEqual(self.check(self.swap((quote, quote + "（对应「先复述」那条）"), ("第二天又说了一次 —", "第二天又说了一次，规则「先复述」在 ~/.claude/CLAUDE.md:9 —")))[0], [])
         # 原话写在单独一行、出处在别的行时，跟这一条的全部出处比
         alone = "- 依据：…0003.jsonl:20（2026-11-01 09:30）\n  - 「%s」\n"
@@ -1899,7 +1923,7 @@ class ProposalRuleTests(CheckCase):
 
     def test_blanks_left_from_the_template(self):
         self.assert_flags(self.swap(("- 理由：只出现过一次，重跑就好，复发代价低", "- 理由：〈为什么不能更高〉"), ("- 共 9 条：", "- 共〈几〉条：")),
-                          [("〈为什么", "B2", "〈为什么不能更高〉没填"), ("共〈几〉条", "全文", "〈几〉没填")])
+                          [("〈为什么", "B2", "「理由」没填"), ("共〈几〉条", "全文", "〈…〉没填")])
 
     def test_settled_content_has_to_be_named(self):
         note = "- 注意：要改的是已定内容，先单独确认\n"
@@ -1931,20 +1955,35 @@ class ProposalRuleTests(CheckCase):
         path = "~/.claude/projects/-Users-demo-Work-proj-Alpha--claude-worktrees-weekly-report-0a1b2c/"
         self.assertEqual(self.check(self.swap(("- 共 9 条：", "- 目录 %s，记录 rollout-2026-10-30T14-00-00-019a0000-0000-7000-8000-00000000c0de，令牌：[已脱敏:GitHub令牌]。共 9 条：" % path)))[0], [])
 
-    def test_other_checks_never_print_what_should_have_been_masked(self):
+    def test_messages_never_carry_a_password_wherever_it_sits(self):
         word, token = "Zx9qw" + "Erty77", FAKE["{{GH_TOKEN}}"]
         quote = "- 依据：「又绕过 notify 直接 sendMail 了，夜里把用户吵醒」— …0003.jsonl:20（2026-11-01 09:30）"
-        # 标签写在引号外面、写在上一行、写成要填的空，都只报类型
-        for bad in ("- 依据：常浩贴了测试站密码：「%s」— …0003.jsonl:20" % word, "- 依据：测试站的密码：\n  - 「%s」— …0003.jsonl:20" % word,
-                    "- 依据：测试站密码：〈%s〉 — …0003.jsonl:20" % word, "- 依据：「先看这句\n密码：%s」— …0003.jsonl:20" % word):
-            found, out = self.check(self.swap((quote, bad)))
-            self.assertTrue(found, out)
-            self.assertNotIn(word, out)
-            self.assertIn("这一条提到口令，不印", out)
-        # 令牌混在出处的文件名里
-        found, out = self.check(self.swap((quote, "- 依据：「编的一句」— %s-00000001-aaaa-.jsonl:20" % token)))
-        self.assertTrue(found, out)
-        self.assertNotIn(token, out)
+        head = next(line for line in EXAMPLE.split("\n") if line.startswith("### A2 "))
+        titled = "### A2 别把测试站密码写进对话 · 新增 · 单次，待验证"
+        for bad in ("- 依据：常浩贴了测试站密码：「%s」— …0003.jsonl:20", "- 依据：测试站的密码：\n  - 「%s」— …0003.jsonl:20", "- 依据：「先看这句\n密码：%s」— …0003.jsonl:20",
+                    "- 依据：「测试站 admin / %s」— …0003.jsonl:20", "- 依据：\n\n  - 〈%s〉\n  - 「又绕过」— …0003.jsonl:20", "- 依据：〈%s〉\n  - 授权码在上一行",
+                    "- 依据：「编的一句」— 密码：…%s.jsonl:20", "- 依据：「编的一句」— %s-00000001-aaaa-.jsonl:20"):
+            for secret in (word, token):
+                with self.subTest(bad=bad, secret=secret[:4]):
+                    found, out = self.check(self.swap((head, titled), (quote, bad % secret)))
+                    self.assertTrue(found, out)
+                    self.assertNotIn(secret, out)
+        # 提案里没写口令、只是引错字，会话那一句里有
+        signals = example_signals()
+        signals["signals"]["user_messages"][1]["text"] = "账号 admin 密码 %s，又绕过 notify 直接 sendMail 了" % word
+        (self.tmp / "signals.json").write_text(json.dumps(signals), encoding="utf-8")
+        found, out = self.check(EXAMPLE)
+        self.assertTrue([x for x in found if x[1] == "A2"], out)
+        self.assertNotIn(word, out)
+        # 来源拆分里夹着的，对话回复也走这一条
+        (self.tmp / "signals.json").write_text(json.dumps(example_signals()), encoding="utf-8")
+        item = example_signals()["signals"]["repeats"]["short_messages"][0]
+        for paren in ("输入框 1、密码：%s" % word, "%s 1、输入框 1" % word, "%s %d" % (word, item["count"])):
+            for name in ("提案.md", "回复.md"):
+                body = "- S1「%s」%d 次（%s）\n" % (item["text"], item["count"], paren)
+                found, out = self.check(body, name)
+                self.assertTrue(found, out)
+                self.assertNotIn(word, out)
 
     def test_permissions_are_tightened(self):
         def mode(name="提案.md"):
@@ -2006,20 +2045,26 @@ class CheckupTests(CheckCase):
         found, out = self.flags("rule.md:3「导出前核对合计」", "rules.md:30「导出前核对合计」", "rules.md:2「导出前核对合计」",
                                 "rules.md:3「导出前要核对合计」", "x/rules.md:3「导出前核对合计」")
         self.assertEqual([id_ for id_, _ in found], ["A1", "A2", "A3", "A4", "A5"], out)
-        for (_, problem), words in zip(found, ("读不到文件 rule.md", "rules.md 只有 5 行", "rules.md:2 那一行没有「导出前核对合计」", "rules.md:3 那一行没有", "读不到文件 x/rules.md")):
+        for (_, problem), words in zip(found, ("位置里的文件读不到", "那个文件只有 5 行，没有第 30 行", "引的话不在第 2 行", "引的话不在第 3 行", "位置里的文件读不到")):
             self.assertIn(words, problem)
         self.assertIn("这句话在第 3 行", out)
         self.assertIn("打开文件，照抄第 3 行", out)
         self.assertNotIn("不只看第一行", out)  # 那一行写的什么不印，里面可能有口令
-        token = FAKE["{{GH_TOKEN}}"]
-        found, out = self.flags("%s:12「随便一句」" % token, "~/.claude/projects/%s/memory/a.md:3「随便一句」" % token)
-        self.assertEqual({id_ for id_, _ in found}, {"A1", "A2"}, out)
-        self.assertNotIn(token, out)
+        # 口令写在位置里、引的话里、标题里，都不印
+        (self.tmp / "rules.md").write_text(self.RULES + "5. 测试站 admin / Zx9qwErty77\n", encoding="utf-8")
+        for secret in ("Zx9qwErty77", FAKE["{{GH_TOKEN}}"]):
+            found, out = self.flags("%s:12「随便一句」" % secret, "~/.claude/projects/%s/memory/a.md:3「随便一句」" % secret, "密码：%s:3「随便一句」" % secret,
+                                    "postgres://app:%s@localhost:5432「随便一句」" % secret, "rules.md:3「5. 测试站 admin / %s」" % secret)
+            self.assertEqual({id_ for id_, _ in found}, {"A1", "A2", "A3", "A4", "A5"}, out)
+            self.assertNotIn(secret, out)
+            found, out = self.check("### A1 明文口令 rules.md:3「测试站 admin / %s」 · 删\n- 提议：删掉\n" % secret, "体检-2026-12-02/提案.md")
+            self.assertTrue(found, out)
+            self.assertNotIn(secret, out)
 
     def test_line_numbers_that_cannot_exist(self):
         (self.tmp / "空.md").write_text("", encoding="utf-8")
         found, out = self.flags("rules.md:0「导出前核对合计」", "rules.md:0「没有这句」", "空.md:1「导出前核对合计」")
-        self.assertEqual([problem for _, problem in found], ["rules.md 只有 5 行，没有第 0 行"] * 2 + ["空.md 只有 0 行，没有第 1 行"], out)
+        self.assertEqual([problem for _, problem in found], ["那个文件只有 5 行，没有第 0 行"] * 2 + ["那个文件只有 0 行，没有第 1 行"], out)
         self.assertIn("这句话在第 3 行", out)
 
     def test_every_item_needs_a_checkable_place(self):
@@ -2042,7 +2087,7 @@ class CheckupTests(CheckCase):
         self.assertEqual(run_cli(["decide", str(path), "--adopt", "A1", "--said", "批"])[0], 0)
         os.chdir(str(path.parent))  # 在目录里直接跑 check 提案.md 也认得
         code, out, _ = run_cli(["check", "提案.md"])
-        self.assertEqual((code, "读不到文件 rules.md" in out), (1, True), out)
+        self.assertEqual((code, "位置里的文件读不到" in out), (1, True), out)
 
     def test_only_a_checkup_folder_without_signals_is_checked_this_way(self):
         (self.tmp / "提案.md").write_text("### A1 x · 新增\n", encoding="utf-8")
@@ -2126,7 +2171,7 @@ class TemplateTests(FixtureCase):
         code, stdout, _ = run_cli(["check", str(path)])
         self.assertEqual(code, 1)
         blanks = [number for number, line in enumerate(text.splitlines(), 1) if "〈" in line]
-        self.assertEqual(sorted(set(int(x) for x in re.findall(r"第 (\d+) 行 \S+：〈.*?〉没填", stdout))), blanks)
+        self.assertEqual(sorted(set(int(x) for x in re.findall(r"第 (\d+) 行 \S+?：[^。]*没填", stdout))), blanks)
         # 照着空格填：字段一行不加、一行不改名，就过得了 check
         fill = {"A": {"记录落点": "proj-alpha/docs/LESSONS.md", "依据": "「不对，我说的是按周汇总」— …0001.jsonl:11（2026-10-30 10:02）", "建议层级": "〔机检〕"},
                 "B": {"依据": "`Bash: npm test` 连续失败 — …0001.jsonl:4（2026-10-30 10:00）", "建议层级": "〔提醒〕", "执行落点": "无"},

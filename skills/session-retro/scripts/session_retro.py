@@ -1679,6 +1679,11 @@ def cmd_scan(args):
     if repo and not args.allow_in_repo:
         sys.stderr.write("拒绝写入：%s 在 git 仓库 %s 里，结果可能被误提交。换一个目录，或加 --allow-in-repo。\n" % (out if args.out else base, repo))
         return 2
+    # 会同步到云端的目录等于外发，不给放行的参数
+    real = (check if check.exists() else check.parent).resolve()
+    if any((Path.home() / "Library" / name).resolve() in (real, *real.parents) for name in ("Mobile Documents", "CloudStorage")):
+        sys.stderr.write("拒绝写入：%s 会同步到云端，结果里有用户的原话。换一个只在本机的目录。\n" % (out if args.out else base))
+        return 2
     if not args.out:
         # 同一窗口复盘过的目录里有上次的信号和据此写的提案（引用行号），默认不覆盖，另起一个目录；
         # 独占新建目录来预留，两个扫描同时跑也不会选中同一个
@@ -1804,13 +1809,13 @@ def parse_split(paren, item=None):
                     return None, None
             # 「等于按钮 2、等于推荐 3」是统计说明，不是来源；「等于浏览器」这类照样报
             if any(m.group(1) not in names and m.group(1) not in STAT_LABELS for m in labels):
-                return None, "来源拆分里有认不出的来源「%s」" % "、".join(parts)
+                return None, "来源拆分里有认不出的来源"
         return None, None
     got = {}
     for part in parts:
         m = SPLIT_ITEM.fullmatch(part)
         if not m:
-            return None, "来源拆分里有认不出的部分「%s」" % part
+            return None, "来源拆分里有认不出的来源"
         if m.group(1) in got:
             return None, "来源拆分里「%s」写了两次" % m.group(1)
         got[m.group(1)] = int(m.group(2))
@@ -1852,7 +1857,7 @@ def check_proposal(text, shorts):
             continue
         seen.append(item["id"])
         full = [h for h in hits if h[1] == item["count"]]
-        canon = "「%s」%d 次（%s）" % (item["text"], item["count"], "、".join("%s %d" % (k, v) for k, v in item["channels"].items()))
+        canon = "%s 那句话后面写 %d 次（%s）" % (item["id"], item["count"], "、".join("%s %d" % (k, v) for k, v in item["channels"].items()))
         line_of = lambda pos: text.count("\n", 0, pos) + 1
         if not full:
             continue  # 只提到、没写全窗口次数（比如只写分段次数），不强求
@@ -1864,7 +1869,7 @@ def check_proposal(text, shorts):
             if problem:
                 problems.append({"id": item["id"], "line": line_of(pos), "problem": problem, "expected": canon})
             elif got is not None and got != item["channels"]:
-                problems.append({"id": item["id"], "line": line_of(pos), "problem": "来源拆分和 signals 对不上：%s" % paren, "expected": canon})
+                problems.append({"id": item["id"], "line": line_of(pos), "problem": "来源拆分和 signals 对不上", "expected": canon})
     return seen, problems
 
 
@@ -2214,6 +2219,8 @@ SETTLED = re.compile(r"([按照走]\s*[`《「]*[\w.~/-]*)?(?:(?:CLAUDE|AGENTS|D
 
 
 def _problem(id_, line, problem, expected):
+    """problem、expected 只写行号、编号、第几处和固定的字段名，不带提案、signals、规则文件里的一个字：
+    里面可能有没脱敏的口令，标签又不一定写在旁边，脱敏认不全。"""
     return {"id": id_, "line": line, "problem": problem, "expected": expected}
 
 
@@ -2228,6 +2235,12 @@ def proposal_items(text):
 def item_at(items, line):
     """第几行归哪条提案；不在哪一条里的写「全文」。"""
     return next((id_ for id_, head, body in reversed(items) if head <= line <= head + 1 + body.count("\n")), "全文")
+
+
+def nth(position, positions, text):
+    """同一行里有好几处时，说清是第几处。"""
+    row = [x for x in positions if text.count("\n", 0, x) == text.count("\n", 0, position)]
+    return "这一行第 %d 处" % (row.index(position) + 1) if len(row) > 1 else ""
 
 
 def item_fields(body):
@@ -2288,22 +2301,6 @@ def check_settled(text, items):
     return problems
 
 
-# check 的报错会印提案里的字。标签写在引号外面、写在上一行的口令，脱敏认不出里面的值，所以这一条提到这些词就不印引文
-_SECRET_WORD = re.compile(r"密码|口令|密钥|秘钥|令牌|验证码|passw|pwd|secret|token|api.?key", re.I)
-
-
-def shown(text, around):
-    """报错里要印的一小段提案原文。around 是它所在的那一条。"""
-    return "（这一条提到口令，不印）" if _SECRET_WORD.search(around) else clip(redact(text), 40)
-
-
-def safe_name(name):
-    """报错里要印的文件名或路径：有固定开头的令牌换掉。长 ID 不动，会话文件名就长那样。"""
-    for pattern, replacement in REDACTIONS:
-        name = pattern.sub(replacement, name)
-    return name
-
-
 # 出处「文件:行号」。文件名可以缩写（「…0001.jsonl」），「同文件 :N」接着上一个文件，「:4 至 :8」两头都算
 CITE = re.compile(r"(?:([\w.…~/-]+\.[A-Za-z]\w*(?:\.\w+)?)|同一?文件)`?\s?:(\d+)((?:\s*[至到、~～–-]\s*:\d+)*)", re.A)
 ELLIPSIS = re.compile(r"…+|\.{3,}")
@@ -2344,10 +2341,9 @@ def read_cites(body, index):
         label = (re.match(r"[^（）()\n]*[）)]", rest) or
                  re.match(r"[^（()\n；;。「」]*(?:[（(][^（）()\n]*[）)]\s*)*", rest[:following.start() - m.end()] if following else rest))
         context = re.search(r"(?<![\w/-])context(?![\w/-])", label.group(), re.A)
-        found.append({"at": m.start(), "name": safe_name(name), "session": session, "skip": not session or bool(context),
+        found.append({"at": m.start(), "session": session, "skip": not session or bool(context),
                       "missing": [number for number in numbers if not any(number in index[file] for file in files)],
-                      "texts": [text for file in files for number in numbers for text in index[file].get(number, [])],
-                      "show": "%s:%d" % (name, numbers[0])})
+                      "texts": [text for file in files for number in numbers for text in index[file].get(number, [])]})
     return found
 
 
@@ -2391,13 +2387,15 @@ def check_sources(items, index):
         for cite in cites:
             done["context" if cite["skip"] else "cites"] += cite["session"]
             if cite["missing"] and not cite["skip"]:
-                problems.append(_problem(id_, line_at(cite["at"]), "出处 %s 在 signals.json 里找不到" % "、".join(
-                    "%s:%d" % (cite["name"], number) for number in cite["missing"]), "照 signals.md 抄对文件名和行号；用 context 查到的行，后面标「（context）」"))
+                problems.append(_problem(id_, line_at(cite["at"]), "%s出处写的第 %s 行，signals.json 里找不到" % (
+                    nth(cite["at"], [x["at"] for x in cites], body), "、".join(map(str, cite["missing"]))),
+                    "照 signals.md 抄对文件名和行号；用 context 查到的行，后面标「（context）」"))
         given = [cite for cite in cites if cite["session"] and start <= cite["at"] < end]
         rows = [m.start() for m in re.finditer(r"(?m)^[ \t]*(?:[-*+]|\d+[.)、])[ \t]", body) if start < m.start() < end]
         for low, high in zip([start] + rows, rows + [end]):
             here = [cite for cite in cites if low <= cite["at"] < high]
-            for offset, said, aside in quotes(body[low:high]):
+            given_words = quotes(body[low:high])
+            for offset, said, aside in given_words:
                 # 写法是「原话 — 出处」：归后面最近的出处，后面没有的归前面；这一行没有出处的，跟依据里的全部出处比
                 after = [cite for cite in here if cite["at"] > low + offset][:1]
                 near = after or here[-1:] or given
@@ -2408,10 +2406,9 @@ def check_sources(items, index):
                     continue  # 出处核不了的，原话也核不了
                 done["quotes"] += 1
                 if not same:
-                    problems.append(_problem(id_, line_at(low + offset), "原话「%s」和出处 %s 的片段对不上" % (
-                        shown(said, body), "、".join(cite["show"] for cite in near)),
-                        "照抄「%s」，可以删短、用「……」断开，不能换字；signals 里没有的话，出处后面标「（context）」"
-                        % clip(next((text for cite in near for text in cite["texts"]), ""), 80)))
+                    problems.append(_problem(id_, line_at(low + offset), "%s原话和它的出处对不上" % nth(
+                        low + offset, [low + x for x, _, _ in given_words], body),
+                        "去 signals.md 找这处出处，照抄里面的话；可以删短、用「……」断开，不能换字；signals 里没有的话，出处后面标「（context）」"))
     return problems, done
 
 
@@ -2427,27 +2424,27 @@ def check_places(text, items):
     """体检提案没有 signals.json，每处「路径:行号「原文」」当场和那个文件的那一行比。返回（问题, 核了几处）。"""
     problems, placed = [], []
     for line, row in enumerate(text.split("\n"), 1):
-        for start, said, _ in quotes(row):
+        found = quotes(row)
+        for start, said, _ in found:
             m = re.search(r"(?<=[^\d\s])`?:(\d+)`?\s*$", row[:start - 1])  # 「10:02「…」」是时刻，不是位置
             if not m:
                 continue
             placed.append(line)
             path, number = cited_path(row[:m.start()]), int(m.group(1))
-            name, words = safe_name(path), shown(said, next((body for _, head, body in reversed(items) if head < line), row))
+            where = nth(start, [x for x, _, _ in found], row)
             try:
                 with open(os.path.expanduser(path), encoding="utf-8", errors="replace") as stream:
                     lines = list(stream)
             except OSError:
-                problems.append(_problem(item_at(items, line), line, "读不到文件 %s" % name,
+                problems.append(_problem(item_at(items, line), line, where + "位置里的文件读不到",
                                          "路径写全：可以用 ~；相对路径从当前目录 %s 算起" % short_path(os.getcwd())))
                 continue
             if 0 < number <= len(lines):
                 if same_words(said, lines[number - 1]):
                     continue
-                # 不印那一行写的什么：规则和记忆文件里也可能有口令
-                problem, expected = "%s:%d 那一行没有「%s」" % (name, number, words), "打开文件，照抄第 %d 行" % number
+                problem, expected = "%s引的话不在第 %d 行" % (where, number), "打开文件，照抄第 %d 行" % number
             else:
-                problem, expected = "%s 只有 %d 行，没有第 %d 行" % (name, len(lines), number), "重新查「%s」在第几行" % words
+                problem, expected = "%s那个文件只有 %d 行，没有第 %d 行" % (where, len(lines), number), "重新查这句话在第几行"
             moved = "、".join(str(index) for index, content in enumerate(lines, 1) if same_words(said, content))
             problems.append(_problem(item_at(items, line), line, problem, "这句话在第 %s 行" % moved if moved else expected))
     for id_, line, body in items:
@@ -2469,7 +2466,8 @@ def check_lines(text, items, formal):
     for line, row in enumerate(rows, 1):
         blank = re.search("〈[^〉]*〉", row) if formal else None
         if blank:
-            problems.append(_problem(item_at(items, line), line, "%s没填" % shown(blank.group(), rows[max(line - 2, 0)] + row), "填上；用不着的整行删掉"))
+            field = _FIELD.match(row)
+            problems.append(_problem(item_at(items, line), line, ("「%s」" % field.group(1) if field else "〈…〉") + "没填", "填上；用不着的整行删掉"))
         after = next((x for x in rows[line:] if x.strip()), "")
         kinds = leaks(row) or ([] if leaks(after) else leaks(row + "\n" + after))  # 「密码：」和值分在两行写的
         if kinds:
