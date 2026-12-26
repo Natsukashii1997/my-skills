@@ -3,7 +3,7 @@ name: automation-checkup
 description: "只读体检常浩 Mac 自建的 launchd、Hermes、crontab 任务和常驻服务，排查漏跑、漏报或机器人无响应。不改文件、不启停，点名处理须逐条确认。整机体检和云端工作流另走。"
 hooks:
   PreToolUse:
-    - matcher: "Bash|Edit|Write|mcp__terminal__run_in_terminal|mcp__plugin_desktop-commander_desktop-commander__start_process"
+    - matcher: "Bash|Monitor|Edit|Write|mcp__terminal__run_in_terminal|mcp__plugin_desktop-commander_desktop-commander__start_process"
       hooks:
         - type: command
           command: "python3 \"$HOME/.claude/skills/automation-checkup/scripts/confirm_gate.py\""

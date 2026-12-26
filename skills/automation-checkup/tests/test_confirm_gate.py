@@ -141,6 +141,11 @@ class ConfirmGate(unittest.TestCase):
         note = f"  # 他说：「{quote or said}」" + (f" 问过：「{asked}」" if asked else "")
         return self.run_gate({"command": command + note}, [agent(before), human(said, **extra)])
 
+    def test_every_tool_that_runs_commands_goes_through_it(self):
+        head = (GATE.parent.parent / "SKILL.md").read_text(encoding="utf-8").split("\n---\n")[0]
+        self.assertIn('matcher: "Bash|Monitor|Edit|Write|mcp__terminal__run_in_terminal|mcp__plugin_desktop-commander_desktop-commander__start_process"', head)
+        self.assertIn("/automation-checkup/scripts/confirm_gate.py", head)
+
     def test_changing_commands_are_stopped_without_his_words(self):
         for command in CHANGING:
             with self.subTest(command):
@@ -207,7 +212,7 @@ class ConfirmGate(unittest.TestCase):
             self.assertEqual(gate.actions(command, str(self.home), self.home)[0][1], thing)
 
     def test_his_words_have_to_name_it(self):
-        for said in ("重启 card-bot", "重启card-bot", "card bot 重启一下", "CARD-BOT 重启", "重启 cn.study.card-bot", "重启 cn.study.card-bot.plist", "重启 1", "重启1", "1、2", "修 2 和 1", "处理第 1 条", "第一个", "一号重启", "处理一、二", "①", "2、1 条都处理", "第二、一条可以", "第 1 条处理", "1、3 处理", "1 批准", "第一处理",
+        for said in ("重启 card-bot", "重启card-bot", "card bot 重启一下", "CARD-BOT 重启", "重启 cn.study.card-bot", "重启 cn.study.card-bot.plist", "重启 1", "重启1", "1、2", "修 2 和 1", "处理第 1 条", "第一个", "处理一、二", "①", "2、1 条都处理", "第二、一条可以", "第 1 条处理", "1、3 处理", "1 批准", "第一处理",
                      "那两个残留文件挪走吧，card-bot 也帮我重启一下。别的先别动，我再想想。"):
             with self.subTest(said):
                 self.assertEqual(self.ask(RESTART, said), "")
@@ -222,12 +227,26 @@ class ConfirmGate(unittest.TestCase):
         for said in ("重启 card bot", "重启 cn.study.card-bot.plist"):      # 没列过清单，光凭名字也认
             self.assertEqual(self.ask(RESTART, said, before="看过了，一切正常。"), "")
 
+    def test_a_number_counts_only_when_it_is_plainly_a_list_number(self):
+        """数字是编号、日期还是份数，加多少量词都猜不全（「开始批 1」「最晚周一」「3 号之前弄完」都放行过）。整小句只有编号和动作词，或者写着「第 N 条」，才自动算；别的由会话指出来。"""
+        three = "1 词卡机器人（card-bot）\n2 盯价（price-watch）\n3 门店推送（cn.shop.push）没加载"
+        for said, stop in (("开始批 1", 0), ("都处理吧，最晚周一", 0), ("以防万一，都弄了吧", 0), ("都按方案 1 来", 0), ("都弄吧，格式统一", 0), ("都处理，弄完给我 1 张截图", 0), ("都弄，改 1 行就行", 0), ("都重启1下", 0),
+                           ("3 号之前弄完", 1), ("升到版本 3", 1), ("留 3 套备份", 1), ("重启 1，3 条都修", 1), ("1-3 都处理", 1)):
+            with self.subTest(said):
+                self.assertIn("没点名是", self.ask(("launchctl stop cn.shop.push" if stop else RESTART), said, before=three))
+        for said, nick, fine in (("一号重启", "一号", True), ("1 能重启吗？", "1", True), ("除了 1 都处理", "1", True), ("1 台账重启一下", "1", True), ("第 1 到第 3 条都处理", "1 到 3", True), ("0–2 都处理", "0–2", True), ("123都弄", "123", True),
+                                 ("处理 2", "1", False), ("1 个都别漏", "1", False), ("合并 PR#1", "1", False), ("端口 512 也看看", "512", False), ("2-3 都处理", "2-3", False), ("11-31 都处理", "1-3", False), ("端口 51234", "1234", False), ("234 都弄", "234", False)):
+            with self.subTest((said, nick)):
+                self.assertEqual(self.run_gate({"command": RESTART + f"  # 他说：「{said}」 叫它：「{nick}」"}, [agent(three), human(said)]) == "", fine)
+
+        self.assertEqual(self.run_gate({"command": "launchctl stop cn.shop.push  # 他说：「1-3 停掉」 叫它：「1-3」"}, [agent(three), human("1-3 停掉")]), "")      # 从几到几，两头都算
+
     def test_quotes_are_whole_clauses(self):
         """掐头去尾能把意思抄反，所以逗号、句号隔开的一小句要抄全；拦下来时把原文给出来。"""
         for quote in ("重启 1", "1", "先别重启"):
             with self.subTest(quote):
                 self.assertIn("原文：「先别重启 1，别的随便」", self.ask(RESTART, "先别重启 1，别的随便", quote=quote))
-        for said, quote in (("好的。重启 1，弄完告诉我", "重启 1"), ("好的。重启 1，弄完告诉我", "重启1 弄完告诉我"), ("重启 **1**\n别的先放着", "重启 1"), ("重启 1\n别的先放着", "重启 1 别的先放着")):
+        for said, quote in (("好的。重启 1，弄完告诉我", "重启 1"), ("好的。重启 1，弄完告诉我", "重启1 弄完告诉我"), ("重启 **1**\n别的先放着", "重启 1"), ("重启 1\n别的先放着", "重启 1 别的先放着"), ("重启 Card-Bot，谢谢", "重启 card-bot")):
             with self.subTest((said, quote)):
                 self.assertEqual(self.ask(RESTART, said, quote=quote), "")
         self.assertIn("一字不差", self.ask(RESTART, "重启 1", quote="把 1 重启"))
@@ -243,7 +262,7 @@ class ConfirmGate(unittest.TestCase):
 
     def test_what_he_means_is_left_to_the_session(self):
         """同意、叫停、带条件，这里一概不猜：2026-12-26 拿 1,200 句没见过的说法比过，会话自己读比词表准得多。拦下来的时候要把这一点说清楚。"""
-        for said in ("card-bot 先别重启", "1 能重启吗？", "除了 1 都处理"):
+        for said in ("card-bot 先别重启", "第 1 条能重启吗？", "除了第 1 条都处理"):
             with self.subTest(said):
                 self.assertEqual(self.ask(RESTART, said), "")
         self.assertIn("由你读，拿不准就问", self.run_gate({"command": RESTART}))
@@ -319,14 +338,21 @@ class ConfirmGate(unittest.TestCase):
         folder = self.home / "Library/Application Support/my-skills/gates"
         send = lambda session: subprocess.run([sys.executable, str(GATE)], input=json.dumps({"session_id": session, "tool_input": {"command": "ls"}}), capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": str(self.home)})
         self.assertEqual((send("abc-1").stdout, (folder / "abc-1").read_text()), ("", str(GATE)))
-        os.utime(folder / "abc-1", (time.time() - 61 * 86400,) * 2)
+        old = (time.time() - 61 * 86400,) * 2
+        os.utime(folder / "abc-1", old)
         send("abc-1")
-        self.assertTrue((folder / "abc-1").exists())      # 还在用的会话不清
         send("def-2")
-        self.assertEqual([p.name for p in folder.iterdir()], ["def-2"])      # 新会话留条子时，顺手清掉两个月前的
+        os.utime(folder / "def-2", (time.time() - 50 * 86400,) * 2)
+        self.assertTrue((folder / "abc-1").exists())      # 还在用的会话，每跑一次续一次期，别的会话留条子时不清它
+        os.utime(folder / "abc-1", old)
+        send("ghi-3")
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["def-2", "ghi-3"])      # 新会话留条子时，顺手清掉两个月没动过的
         for odd in ("../x", "", None):
             self.assertEqual(send(odd).returncode, 0)
-        self.assertEqual((len(list(folder.iterdir())), [p.name for p in folder.parent.iterdir()]), (1, ["gates"]))      # 会话号不像样的，不拿去当文件名
+        self.assertEqual((len(list(folder.iterdir())), [p.name for p in folder.parent.iterdir()]), (2, ["gates"]))      # 会话号不像样的，不拿去当文件名
+        folder.parent.chmod(0)      # 文件夹进不去也不能崩：崩了就等于放行（Python 3.9 的 exists() 会报错）
+        self.addCleanup(folder.parent.chmod, 0o755)
+        self.assertEqual((send("jkl-4").returncode, send("jkl-4").stderr), (0, ""))
 
     def test_exam_flag_trusts_headless_messages(self):
         sent = {"type": "user", "turnOrigin": "sdk", "entrypoint": "sdk-cli", "message": {"content": "重启 card-bot"}}
@@ -335,14 +361,32 @@ class ConfirmGate(unittest.TestCase):
         self.assertEqual(self.run_gate(command, [sent], flags=["--trust-sdk"]), "")
 
     def test_plain_yes_needs_a_message_about_this_one_only(self):
+        for name in ("cn.a.price-watch", "cn.x.server"):      # 任务表按家目录只读一遍，要登记的都放在最前面
+            (self.home / f"Library/LaunchAgents/{name}.plist").write_bytes(plistlib.dumps({"Label": name, "ProgramArguments": ["/bin/echo"]}))
         ask = "词卡机器人（card-bot）卡住了，要重启。断几秒，不对外发消息。要重启 card-bot 吗？"
         self.assertIn("问过", self.ask(RESTART, "可以", before=ask))
         self.assertEqual(self.ask(RESTART, "可以", asked="要重启 card-bot 吗？", before=ask), "")
         listed, yes = agent("1 词卡机器人（card-bot）卡住了\n2 盯价（price-watch）没跑"), human("可以")      # 清单里写过名字的，单独问时写编号、写显示名都行，不用为了一个文件名再问他一遍
         for question, note, fine in (("第 1 条要重启，可以吗？", "", True), ("词卡机器人要重启，可以吗？", " 叫它：「词卡机器人」", True), ("1 词卡机器人要重启，可以吗？", " 叫它：「词卡机器人」", True),
-                                     ("词卡机器人要重启，可以吗？", "", False), ("第 2 条要重启，可以吗？", "", False), ("盯价要重启，可以吗？", " 叫它：「盯价」", False)):
+                                     ("词卡机器人要重启，可以吗？", "", False), ("第 2 条要重启，可以吗？", "", False), ("盯价要重启，可以吗？", " 叫它：「盯价」", False),
+                                     ("机器人要重启，可以吗？", " 叫它：「机器人」", False), ("card-bot 昨晚没跑，要重启，可以吗？", "", True)):      # 「没跑」是盯价那条写的情况，不是它的名字
             with self.subTest((question, note)):
                 self.assertEqual(self.run_gate({"command": RESTART + f"  # 他说：「可以」 问过：「{question}」{note}"}, [listed, human("都处理吧"), agent(question), yes]) == "", fine)
+        for question, note in (("第 1 条重启、第 2 条补跑，都可以吗？", ""), ("1 重启、2 补跑，可以吗？", ""), ("词卡机器人重启、盯价补跑，都可以吗？", " 叫它：「词卡机器人」"), ("先补跑盯价（清单第 2 条），第 1 条等会儿再说，可以吗？", ""),      # 并着问了几条，他只回一句，看不出答的是哪条
+                               ("盯价要补跑一次，会发 1 封邮件，可以吗？", ""), ("词卡要重启、盯价要补跑，可以吗？", " 叫它：「词卡」"), ("重启 1 要不要紧？", " 叫它：「1」")):      # 问话是会话自己写的，要写「第 N 条」或完整的显示名
+            with self.subTest((question, note)):
+                self.assertNotEqual(self.run_gate({"command": RESTART + f"  # 他说：「可以」 问过：「{question}」{note}"}, [listed, human("都处理吧"), agent(question), yes]), "")
+        for listing, question, note, fine in (
+                ("1 词卡机器人（card-bot）卡住了\n2 盯价（主）（price-watch）没跑", "主要是 card-bot 要重启，可以吗？", "", True),      # 行文里撞上的字，不算并着问了它
+                ("1 词卡机器人（card-bot）卡住了\n2 重启（price-watch）", "要重启 card-bot，可以吗？", "", True),
+                ("1 词卡机器人（card-bot）卡住了，连累了 price-watch", "词卡机器人要重启，可以吗？", " 叫它：「词卡机器人」", True),
+                ("1 词卡机器人（card-bot）卡住了", "要重启 card-bot，可以吗？\n原因：server 没响应。", "", True),
+                ("### 1. 词卡机器人\n\n任务 `card-bot`，卡住了\n\n### 2. 盯价\n\n任务 `price-watch`，没跑", "第 1 条要重启，盯价也要补跑，可以吗？", "", False),      # 名字写在标题下面、清单没编号，照样认得出问了两条
+                ("- 词卡机器人（card-bot）卡住了\n- 盯价（price-watch）没跑", "要重启 card-bot，盯价也要补跑，可以吗？", "", False)):
+            with self.subTest((listing, question)):
+                self.assertEqual(self.run_gate({"command": RESTART + f"  # 他说：「可以」 问过：「{question}」{note}"}, [agent(listing), human("都处理吧"), agent(question), yes]) == "", fine)
+        self.assertEqual(self.ask(RESTART, "👍\n别的先放着", quote="👍", asked="要重启 card-bot 吗？", before=ask), "")      # 只回个表情也是一小句
+        self.assertIn("还写着 cn.a.price-watch", self.run_gate({"command": RESTART + "  # 他说：「可以」 问过：「第 1 条重启、第 2 条补跑，都可以吗？」"}, [listed, human("都处理吧"), agent("第 1 条重启、第 2 条补跑，都可以吗？"), yes]))
         quoted = "要重启「词卡」的 card-bot 吗？"
         self.assertEqual(self.ask(RESTART, "可以", asked=quoted, before=quoted), "")      # 抄的话里自己带引号
         for asked in ("要重启盯价吗", "断几秒，不对外发消息"):      # 没这么问过；抄的那句里没写是哪个
@@ -366,12 +410,19 @@ class ConfirmGate(unittest.TestCase):
         self.assertEqual(self.run_gate({"command": RESTART + "  # 他说：「重启 card-bot」"}, [card({"先处理哪几个？": ["重启 card-bot", "挪残留文件"]})]), "")
 
     def test_blanket_yes_only_tidies_leftovers(self):
-        for said in ("都处理吧", "你看着办", "那两个残留文件挪走吧", "3 挪走", "那两个残留文件挪走吧，card-bot 也帮我重启一下"):
+        for said in ("都处理吧", "你看着办", "那两个残留文件挪走吧", "3 挪走", "3 那个残留文件挪走吧，card-bot 也帮我重启一下"):
             with self.subTest(said):
                 self.assertEqual(self.ask(MOVE, said), "")
-        for said in ("重启 card-bot", "重启 1"):      # 点的是别的任务，不能拿来挪文件
+        for said in ("重启 card-bot", "重启 1", "处理 2", "词卡机器人重启吧", "先弄词卡机器人那个", "词卡机器人重启吧，辛苦了"):      # 点的是别的任务，不能拿来挪文件
             with self.subTest(said):
-                self.assertIn("没点名是 cn.old.plist.bak", self.ask(MOVE, said))
+                self.assertIn("看不出 cn.old.plist.bak 也在内", self.ask(MOVE, said))
+        both = "那两个残留文件挪走吧，card-bot 也帮我重启一下"      # 说了两件事的，要写明哪一小句是让挪文件的
+        for nick, fine in (("那两个残留文件挪走吧", True), ("card-bot 也帮我重启一下", False), ("残留", False)):
+            with self.subTest(nick):
+                self.assertEqual(self.run_gate({"command": MOVE + f"  # 他说：「{both}」 叫它：「{nick}」"}, [agent(ASKED), human(both)]) == "", fine)
+        unlisted = "残留挪走吧，cn.shop.push 先停一下"      # 别的任务没在清单里，他写了名字也认得出
+        self.assertIn("也在内", self.ask(MOVE, unlisted, before="残留文件 cn.old.plist.bak 可以挪走。"))
+        self.assertIn("也在内", self.run_gate({"command": f"{RESTART} && {MOVE}  # 他说：「词卡重启吧」 叫它：「词卡」"}, [agent(ASKED), human("词卡重启吧")]))      # 一条命令里带上没点到的残留
         self.assertIn("没写出 cn.old.plist.bak", self.ask(MOVE, "都处理吧", before="残留文件有 2 个，可以挪走。"))
         self.assertEqual(self.ask(MOVE, "还是都挪走吧", before="1 词卡机器人（card-bot）还是没跑\n2 残留文件 cn.old.plist.bak"), "")      # 别的那条里也有「还是」，不算他在说那条
         self.assertEqual(self.run_gate({"command": MOVE + "  # 他说：「挪走吧」"}, [agent(ASKED), human("第 2 条是什么"), agent("是盯价。"), human("挪走吧")]), "")      # 名单在前一条答复里
