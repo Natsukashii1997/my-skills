@@ -27,7 +27,7 @@ jobs:
       - name: Python skill tests
         run: |
           set -e
-          for d in decision-inbox session-retro skill-evolution; do
+          for d in decision-inbox session-retro skill-evolution matt-flow; do
             echo "== $d"
             python -B -m unittest discover -s "skills/$d/tests"
           done
