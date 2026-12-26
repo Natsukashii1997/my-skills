@@ -136,8 +136,8 @@ def his_words(record):
         return "" if re.match(r"(?s)ChatGPT 对「.*?」的|驿窗接力「.*?」出错|\[Agent HUD · 来自 ", text) else text
     if origin is not None:
         return text if isinstance(origin, dict) and origin.get("kind") == "human" else ""
-    if record.get("entrypoint") == "sdk-cli" or record.get("turnOrigin") == "sdk":     # claude -p 派的单不是他；盲测时用环境变量放开
-        return text if os.environ.get("CHECKUP_GATE_TRUST_SDK") == "1" else ""
+    if record.get("entrypoint") == "sdk-cli" or record.get("turnOrigin") == "sdk":     # claude -p 派的单不是他；盲测时命令行加 --trust-sdk 放开
+        return text if "--trust-sdk" in sys.argv else ""
     return text if record.get("turnOrigin") in (None, "human") and not re.match(r"<[a-z-]+>|Another Claude session sent|This session is being continued|\[Request interrupted", text) else ""
 
 
@@ -201,7 +201,7 @@ def refusal(command, note, found, transcript):
 
 def main():
     data = json.load(sys.stdin)
-    given, home = data.get("tool_input") or {}, Path(os.environ.get("HOME") or Path.home())
+    given, home = data.get("tool_input") or {}, Path.home()
     path = str(given.get("file_path") or "")
     try:
         if path:

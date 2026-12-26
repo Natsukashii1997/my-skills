@@ -54,11 +54,11 @@ class ConfirmGate(unittest.TestCase):
         (agents / "cn.shop.push.plist").write_bytes(plistlib.dumps({"Label": "cn.shop.push", "ProgramArguments": ["/opt/homebrew/bin/node", str(self.home / "shop/push.mjs")]}))
         (agents / "坏的.plist").write_text("不是 plist")
 
-    def run_gate(self, tool_input, records=(), env=None):
+    def run_gate(self, tool_input, records=(), flags=()):
         log = self.home / "log.jsonl"
         log.write_text("坏行\n" + "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
-        got = subprocess.run([sys.executable, str(GATE)], input=json.dumps({"tool_input": tool_input, "cwd": str(self.home), "transcript_path": str(log)}),
-                             capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": str(self.home), **(env or {})})
+        got = subprocess.run([sys.executable, str(GATE), *flags], input=json.dumps({"tool_input": tool_input, "cwd": str(self.home), "transcript_path": str(log)}),
+                             capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": str(self.home)})
         self.assertEqual((got.returncode, got.stderr), (0, ""))
         if not got.stdout:
             return ""
@@ -106,6 +106,12 @@ class ConfirmGate(unittest.TestCase):
         for said in ("3 是什么意思？", "card-bot 停了", "card-bot 好像没在运行", "看看 card-bot 有没有挂", "card-bot 能重启吗", "1 要重启？"):
             with self.subTest(said):
                 self.assertIn("不是叫你动手", self.ask(RESTART, said))
+
+    def test_exam_flag_trusts_headless_messages(self):
+        sent = {"type": "user", "turnOrigin": "sdk", "entrypoint": "sdk-cli", "message": {"content": "重启 card-bot"}}
+        command = {"command": RESTART + "  # 他说：「重启 card-bot」"}
+        self.assertIn("找不到", self.run_gate(command, [sent]))
+        self.assertEqual(self.run_gate(command, [sent], flags=["--trust-sdk"]), "")
 
     def test_plain_yes_needs_the_question(self):
         self.assertIn("问过", self.ask(RESTART, "可以"))
