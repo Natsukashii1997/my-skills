@@ -1627,11 +1627,10 @@ class DecideTests(unittest.TestCase):
         reply = self.tmp / "回复.md"  # 对话回复里不用带出处
         reply.write_text(body, encoding="utf-8")
         self.assertEqual(run_cli(["check", str(reply)])[0], 0)
-        example = (Path(__file__).resolve().parent.parent / "references" / "proposal-format.md").read_text(encoding="utf-8")
-        self.assertEqual((len(sr.d_items(example)), sr.check_d_sources(example)), (1, []))  # 给人照抄的示例自己要过得了
+        self.assertEqual((len(sr.d_items(EXAMPLE)), sr.check_d_sources(EXAMPLE)), (1, []))
 
 
-# 改自 references/proposal-format.md 的骨架，内容和数字全是虚构的
+# 一份填好的提案，内容和数字全是虚构的
 EXAMPLE = """# 会话复盘提案：2026-10-30 至 2026-11-05
 
 - 覆盖：Claude Code 12 个会话、Codex 8 个会话；项目 proj-alpha、proj-beta

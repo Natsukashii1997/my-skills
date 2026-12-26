@@ -266,7 +266,7 @@ def is_system_text(text):
 
 # 新版 Codex（2026-11 本机实测）不再写 event_msg/user_message，用户的话只能从 role=user 的消息里取，
 # 而这类消息里混着大量注入：应用状态、心跳、技能正文、别的 agent 的历史、计划模式的「开始实施」等。
-# 整条以这些开头的都不算用户的话。依据见 references/session-formats.md。
+# 整条以这些开头的都不算用户的话。
 CODEX_INJECTED_PREFIXES = (
     "<external_codex_apps", "<in-app-browser-context", "<heartbeat", "<skill", "<recommended_plugins",
     "<codex_delegation",
@@ -439,7 +439,9 @@ class Event(object):
         self.channel, self.labels = channel, labels  # channel：用户的话从哪来；labels：wrap_up 给的按钮文字
 
 
-# ---------------------------------------------------------------- 谁说的话（依据见 references/session-formats.md「用户原话的来源」）
+# ---------------------------------------------------------------- 谁说的话
+# 两家都没有公开的格式说明。每个字段从哪看来的、哪些是假设，记在（1.x 的最后一版）
+# https://github.com/Natsukashii1997/my-skills/blob/4cec780/skills/session-retro/references/session-formats.md
 
 # 桌面应用会把提醒（关联会话状态、钩子注入等）作为文字块拼在真人消息前后
 SYSTEM_REMINDER_BLOCK = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
@@ -487,7 +489,7 @@ def wrap_up_labels(block):
 # ---------------------------------------------------------------- Claude Code
 
 def parse_claude(path, coverage, opener=None):
-    """~/.claude/projects/<编码后的目录>/<会话>.jsonl。字段依据见 references/session-formats.md。"""
+    """~/.claude/projects/<编码后的目录>/<会话>.jsonl。"""
     session = {"source": "claude", "path": str(path), "session_id": path.stem, "cwd": None, "events": []}
     events = session["events"]
     calls = {}
@@ -614,7 +616,7 @@ def _codex_output(output):
 
 
 def parse_codex(path, coverage, opener=None):
-    """~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl。字段依据见 references/session-formats.md。"""
+    """~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl。"""
     session = {"source": "codex", "path": str(path), "session_id": path.stem, "cwd": None, "events": [], "subagent": False}
     events = session["events"]
     calls, pending, exit_codes = {}, {}, {}
