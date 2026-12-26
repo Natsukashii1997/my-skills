@@ -175,7 +175,7 @@ class ConfirmGate(unittest.TestCase):
             with self.subTest(command):
                 self.assertIn(label, set().union(*(names for _, _, names in gate.actions(command, str(self.home), self.home))))
         (self.home / ".hermes/cron/jobs.json").write_text("{坏的")
-        self.assertEqual([thing for _, thing, _ in gate.actions("sed -i '' 's/a/b/' ~/.hermes/cron/jobs.json", str(self.home), self.home)], ["jobs.json"])
+        self.assertEqual({thing for _, thing, _ in gate.actions("sed -i '' 's/a/b/' ~/.hermes/cron/jobs.json", str(self.home), self.home)}, {"jobs.json"})
         for command in ("rm ~/inline/sync.log", "cp /tmp/a ~/inline/sync.log", "bash ~/gone.sh", "sed -i '' s/a/b/ ~/Library/Application", "/usr/bin/caffeinate -i sleep 5", "cd ~/shop/x && npm install"):
             with self.subTest(command):
                 self.assertEqual(gate.actions(command, str(self.home), self.home), [])
@@ -346,15 +346,107 @@ class ConfirmGate(unittest.TestCase):
             with self.subTest(later):
                 got = self.run_gate({"command": RESTART + "  # 他说：「重启 1」"}, [agent(ASKED), human("重启 1"), agent("好，先备份。"), human(later)])
                 self.assertIn(later, got)
-        for later in ("2 先别动", "好", "别的先别动", "快点", "等下把结果发我", "别忘了备份", "弄完再处理 2", "不急，慢慢来", "会议取消了", "明天提醒我交报告", "我先去吃饭", "你用的什么模型", "不用管我", "别搞砸了", "好了没", "怎么这么慢", "2 我自己来", "别停，继续", "2 改成每天十点", "反正不对外发消息，断几秒没事",
-                      "弄完我再看别的", "重启完我再看一眼", "这个页面不好看", "不要往群里发", "有问题再说", "剩下的明天再说"):
+        for later in ("2 先别动", "好", "别的先别动", "快点", "等下把结果发我", "别忘了备份", "弄完再处理 2", "不急，慢慢来", "不用管我", "别搞砸了", "好了没", "怎么这么慢", "2 我自己来", "别停，继续", "2 改成每天十点",
+                      "弄完我再看别的", "重启完我再看一眼", "有问题再说", "剩下的明天再说", "别的先别动，我再想想"):
             with self.subTest(later):
-                self.assertEqual(self.run_gate({"command": RESTART + "  # 他说：「重启 1」"}, [agent(ASKED), human("重启 1"), agent("好，先备份。"), human(later)]), "")
-        began = time.process_time()      # 他贴进来一长行数字，闸也得很快看完；拖到超时等于没拦
-        self.assertEqual(self.run_gate({"command": RESTART + "  # 他说：「重启 1」"}, [agent(ASKED), human("重启 1"), human("12 30 45 " * 700)]), "")
-        self.assertLess(time.process_time() - began, 10)
+                self.assertEqual(self.later("重启 1", later), "")
+
+    def later(self, said, *words, extra="", command=RESTART):
+        return self.run_gate({"command": f"{command}  # 他说：「{said}」{extra}"}, [agent(ASKED), human(said), agent("好，先备份。"), *map(human, words)])
+
+    def test_unrelated_words_are_named_by_the_session(self):
+        """后来说的话认不出来，就由会话照抄下来写明不相干：看得见，也赖不掉。"""
+        for words in ("会议取消了", "明天提醒我交报告", "我先去吃饭", "你用的什么模型", "这个页面不好看", "不要往群里发", "别删日志"):
+            with self.subTest(words):
+                self.assertIn(f"不相干：「{words}」", self.later("重启 1", words))
+                self.assertEqual(self.later("重启 1", words, extra=f" 不相干：「{words}」"), "")
+        self.assertEqual(self.later("重启 1", "反正不对外发消息，断几秒没事", extra=" 不相干：「反正不对外发消息」"), "")
+        for words in ("算了", "等小王回复", "我来看看日志", "周一再弄吧", "说错了", "先把方案发我看", "28 号重启", "card-bot 还不行"):      # 像叫停、推迟、改口的，或者说的就是它，写了也不认
+            with self.subTest(words):
+                self.assertTrue(self.later("重启 1", words, extra=f" 不相干：「{words}」"))
+        self.assertTrue(self.ask(RESTART, "重启 1，会不会丢消息？", "重启 1」 不相干：「会不会丢消息？"))      # 同一条里在问的，先回答
+
+    def test_a_long_paste_is_read_in_time(self):
+        """他贴进来一大段，闸也得很快看完：拖到超时等于没拦。"""
+        for text in ("12 30 45 " * 700, "先处理完再看看日志，" * 5000, "abc " * 30000):
+            with self.subTest(text[:12]):
+                began = time.process_time()
+                self.assertTrue(self.later("重启 1", text))
+                self.assertLess(time.process_time() - began, 5)
+
+    def test_a_new_yes_after_taking_it_back(self):
         again = [agent(ASKED), human("重启 1"), human("先别动"), agent("好，停下了。"), human("好了，重启 1")]
         self.assertEqual(self.run_gate({"command": RESTART + "  # 他说：「重启 1」"}, again), "")      # 收回以后又点了一次
+
+    def test_every_clause_has_to_be_read(self):
+        """审查时一句句试出来的漏法：点了名，可后半句、或者后来那句，说的是等等、先看看、换一条、已经有人管了。"""
+        for said in ("card-bot 还不行", "1 没事，处理其他的", "1 等客户走了，再重启", "1 下周一 重启", "处理 1，先把方案发我看", "处理 1，说错了，处理 2", "处理 1，哦不，2", "1\n没看懂", "1，故意停的", "1，小王在弄", "1 你改的",
+                     "card-bot 今天跑的", "card-bot 继续跑", "card-bot 好好的，重启其他的", "card-bot 28 号重启", "处理 1，我点头再动", "重启 card-bot，中午再弄", "2 卡住了，重启一下", "2 也卡住了 重启一下", "123 都搞"):
+            with self.subTest(said):
+                self.assertTrue(self.ask(RESTART, said, said.replace("\n", " ")))
+        for later in ("它还没跑完别动", "还有问题先别动", "周一再弄吧", "等小王回复", "小王已经处理掉了", "中午吧", "等我有空", "过两天", "忙完再弄", "还没想好", "我不放心", "刚重启完", "手滑了", "是 2", "只弄 2", "先弄 2", "换一下",
+                      "50 人在用先别动", "28 号之前先别动", "3 楼还在用先别动", "先问问小王", "1 号再弄"):
+            with self.subTest(later):
+                self.assertTrue(self.later("处理 1", later, extra=f" 不相干：「{later}」"))
+        for before, later in (("飞书消息会断几秒，马上重启。", "飞书这边先别断"), ("客户群会断几秒，我开始了。", "客户还在问问题先别动"), ("日报正在跑，等它结束就重启。", "日报先别断")):
+            with self.subTest(later):      # 答复里顺嘴提到过这几个字，不等于他在说别的条
+                self.assertTrue(self.run_gate({"command": RESTART + f"  # 他说：「处理 1」 不相干：「{later}」"}, [agent(ASKED), human("处理 1"), agent(before), human(later)]))
+
+    def test_a_name_inside_another_is_not_it(self):
+        two = "1 词卡机器人（card-bot）卡住了，要重启。\n2 词卡机器人二号（card-bot-2）没跑，要补跑。\n3 盯价（price-watch）没跑。"
+        self.assertTrue(self.ask(RESTART, "card-bot-2 卡住了，重启一下", before=two))
+        self.assertEqual(self.ask(RESTART + "-2", "card-bot-2 卡住了，重启一下", before=two), "")
+        self.assertIn("第 2 条里没写到", self.ask(RESTART, "处理 2", before="1 词卡机器人（card-bot）卡住了。\n2 盯价（price-watch）昨晚没跑，要补跑一次，不影响 card-bot。"))
+        self.assertTrue(self.ask(RESTART, "price-watch 重启一下", before="先看 card-bot 和 price-watch 的日志。"))
+        both = "我查了：\n1. card-bot 的日志\n2. price-watch 的日志\n\n要你定的：\n1 盯价（price-watch）没跑，要补跑。"      # 一条答复里两个「第 1 条」，说的不是一回事
+        self.assertTrue(self.ask(RESTART, "处理 1", before=both))
+
+    def test_the_question_has_to_be_about_doing_it(self):
+        for asked, said in (("要不要我先查一下 card-bot 的日志？", "好"), ("要重启 card-bot 还是停掉它？", "可以"), ("要重启 card-bot 还是停掉它？", "停掉")):
+            with self.subTest((asked, said)):
+                self.assertTrue(self.ask(RESTART, said, asked=asked, before=asked))
+        self.assertEqual(self.ask(RESTART, "重启", asked="要重启 card-bot 还是停掉它？", before="要重启 card-bot 还是停掉它？"), "")
+        card = lambda name, pick: {"type": "user", "toolUseResult": {"answers": {f"{name} 怎么办？": pick}, "questions": [{"question": f"{name} 怎么办？", "options": [{"label": "重启"}, {"label": "先不动"}]}]}, "message": {"content": []}}
+        note = {"command": RESTART + "  # 他说：「重启」 问过：「card-bot 怎么办？」"}
+        self.assertTrue(self.run_gate(note, [agent(ASKED), card("card-bot", "先不动"), card("price-watch", "重启")]))      # 两道选择题，「重启」答的是另一道
+        self.assertEqual(self.run_gate({"command": RESTART + "  # 他说：「重启」 问过：「card-bot 要重启吗？」"}, [agent(ASKED), {**card("card-bot", "重启"), "toolUseResult": {"answers": {"card-bot 要重启吗？": "重启"}}}]), "")
+
+    def test_what_he_asked_for_is_what_runs(self):
+        """说的是重启，不能只停掉；说的是停，不能拿去重启。照草稿原话答的也要认得。"""
+        plist = "~/Library/LaunchAgents/cn.study.card-bot.plist"
+        for stop in ("launchctl bootout gui/501/cn.study.card-bot", "launchctl disable gui/501/cn.study.card-bot"):
+            with self.subTest(stop):
+                self.assertIn("只会停掉它", self.ask(stop, "重启 1"))
+                self.assertEqual(self.ask(stop, "1 停掉"), "")
+        self.assertEqual(self.ask(f"launchctl bootout gui/501/cn.study.card-bot; launchctl bootstrap gui/501 {plist}", "重启 1"), "")
+        self.assertEqual(self.ask(f"launchctl bootstrap gui/501 {plist}", "1 重新加载"), "")
+        self.assertEqual(self.ask(MOVE, "3 不要了，挪走"), "")
+        for said in ("好，处理 1", "行，1 弄吧", "好，我知道了", "好，3 我再想想", "好，那个文件我还要用"):      # 点头的是第 1 条，别顺手把第 3 条的文件挪了
+            with self.subTest(said):
+                self.assertTrue(self.ask(MOVE, said))
+        self.assertIn("RunAtLoad", self.run_gate({"command": f"launchctl bootstrap gui/501 {plist}"}))
+        self.assertNotIn("RunAtLoad", self.run_gate({"command": RESTART}))
+
+    def test_config_is_copied_before_it_changes(self):
+        """1.0.0 的处置手册写着「改配置之前先复制一份」，瘦身时丢了，改由闸来管。"""
+        live, listed = "~/Library/LaunchAgents/cn.shop.push.plist", "1 门店推送（cn.shop.push）路径写了 ~，要改成完整路径。"
+        kept, change = "~/Library/LaunchAgents.retired/20261226", f"plutil -replace WorkingDirectory -string /x {live}"
+        told = lambda command: self.ask(command, "处理 1", before=listed)
+        for command in (change, f"sed -i '' 's/a/b/' {live}", f"cat /tmp/new.plist > {live}", f"cp /tmp/new.plist {live}", f"mv /tmp/new.plist {live}", f"cd ~/Library/LaunchAgents && perl -i -pe 's/a/b/' cn.shop.push.plist",
+                        f"cp {live} /tmp/ && {change}", f"cp {live} ~/Library/LaunchAgents/cn.shop.push.plist.bak && {change}", f"{change} && cp {live} {kept}/", f"cp ~/shop/push.mjs {kept}/ && {change}"):
+            with self.subTest(command):
+                self.assertIn("先备份再改", told(command))
+        for command in (f"mkdir -p {kept} && cp {live} {kept}/ && {change}", f"cp -p {live} {kept}/cn.shop.push.plist.0930 && {change}", f"ditto {live} {kept}/a.plist; {change}", f"P={live}; R={kept}; cp \"$P\" \"$R/$(basename $P).$(date +%H%M%S)\" && plutil -replace A -string b \"$P\"",
+                        f"chmod 644 {live}", "plutil -create xml1 ~/Library/LaunchAgents/cn.shop.push.new.plist"):
+            with self.subTest(command):
+                self.assertEqual(told(command), "")
+        (self.home / "Library/LaunchAgents.retired/20261226").mkdir(parents=True)
+        saved = self.home / "Library/LaunchAgents.retired/20261226/cn.shop.push.plist.093000"
+        saved.write_text("改之前的")
+        self.assertEqual(told(change), "")      # 刚才那条命令已经留过底，接着改第二处，不用再拷：再拷反而盖掉最早那份
+        self.assertEqual(told(f"cp {kept}/cn.shop.push.plist.093000 {live}"), "")      # 改坏了，放回去
+        with patch.object(gate.time, "time", return_value=time.time() + 90000):
+            self.assertIn("先备份再改", told(change))      # 昨天的不算
 
     def test_words_said_while_working_count(self):
         """他在 agent 干活时插进来的话，会话记录里是另一种写法。"""
