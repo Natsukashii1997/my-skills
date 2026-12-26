@@ -2093,6 +2093,8 @@ class TemplateTests(FixtureCase):
                           "## B 坑提案", "### B1 〈标题〉 · 〈新增／部分已有／已有但没被遵守〉 · 〈单次，待验证／多次 / 跨会话〉",
                           "## C 决定", "### C1 〈标题〉 · 〈新增／部分已有／已有但没被遵守〉",
                           "## D 自动化", "### D1 〈标题〉 · 〈多次 / 跨会话〉", "## 已覆盖（不出提案）", "## 筛掉的信号"])
+        # 写到这一段时才看见：哪些只计数、不出提案
+        self.assertIn("改主意、一次性的修改、误报、当场改对不会再犯的归这里", lines[lines.index("## 筛掉的信号") + 1])
 
     def test_head_with_gaps_and_long_lists(self):
         out, _, _ = self.scanned("template-long", "--source", "claude", "--project", "proj-")

@@ -2189,7 +2189,7 @@ def render_template(result):
     for kind, (section, marks, form) in FORMS.items():
         lines += ["## %s %s" % (kind, section), "", "### %s1 〈标题〉 · %s" % (kind, " · ".join(marks))]
         lines += ["- %s：〈%s〉" % field for field in form] + [""]
-    return "\n".join(lines + ["## 已覆盖（不出提案）", "- 〈哪条：哪个文件已有；没有写「无」〉", "", "## 筛掉的信号", "- 〈共几条、主要原因〉", ""])
+    return "\n".join(lines + ["## 已覆盖（不出提案）", "- 〈哪条：哪个文件已有；没有写「无」〉", "", "## 筛掉的信号", "- 〈共几条、主要原因；改主意、一次性的修改、误报、当场改对不会再犯的归这里〉", ""])
 
 
 def cmd_template(args):
