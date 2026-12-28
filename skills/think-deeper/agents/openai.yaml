@@ -1,0 +1,4 @@
+interface:
+  display_name: "穿透思考"
+  short_description: "从模糊想法中找准问题，检验关键假设，给出有依据的方向和取舍"
+  default_prompt: "用 $think-deeper 帮我想透这件事，看看我哪里想对了、哪里漏了，什么最值得先做。"
