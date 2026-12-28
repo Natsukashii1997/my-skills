@@ -38,6 +38,7 @@
 | [maintain-verification-skill](skills/maintain-verification-skill/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「验收工具体检」：项目改过后核对验收技能和功能清单：按功能读源码、每个功能真跑，结论只有干净 / 有修正 / 卡住，最多一个修正合并请求，不改产品代码；只手动调用。改编自 poteto pstack（MIT） |
 | [correct](skills/correct/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「根除重犯」：找出 agent 在一个仓库里反复犯的错，按架构 → 类型和检查 → 测试 → 文档从高到低选能根除的一层，新检查在真实旧错误上跑红一次，维护「规则 → 由谁强制」对照表；改规则文件先问；只手动调用。改编自 poteto pstack（MIT） |
 | [blast-radius](skills/blast-radius/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「改动波及」：合并前找出一个改动在 diff 之外会弄坏什么，找到它安全所依赖的那条事实并跑真代码证明，写明证据停在哪一级；只读评估，证明只在隔离环境里跑；只手动调用。改编自 poteto pstack（MIT） |
+| [think-deeper](skills/think-deeper/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「穿透思考」帮人把模糊想法说清楚，找出最值得重查的前提，检验自己的解释，按需给出取舍和方向。 |
 | [t-thinking](skills/t-thinking/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「T 型思维」：查为什么、找根因，或在几条路里选一条时用；先横向看全，再挖最关键的一处，给出判断、算账、资源怎么分、谁几号做什么、什么会推翻它；做法以第四场培训《掌握 T 型思维》定稿为准 |
 | [cross-border](skills/cross-border/SKILL.md) | `~/.claude/skills`、`~/.agents/skills` | 「越界提案」：业务打法、活动、产品点子或计划越想越像时用；点破共用的默认前提，去别的行业找真做过、有数据的办法，交 3–5 个办法不同、当天能试的方案；页面和视觉换花样归 three-versions |
 | [trainee-coach](skills/trainee-coach/SKILL.md) | 还没挂，要挂到带教机器人上，等本人点头 | 「带教答疑」：带教机器人回答管培生提问的规则；查规定、流程、口径，给答案和出处，查不到就明说；问为什么、怎么办，先给判断，再讲理由和今天能做的一件事；不反问、不留练习、不说套话 |

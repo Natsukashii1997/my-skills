@@ -49,6 +49,8 @@ maintain-verification-skill	~/.claude/skills
 maintain-verification-skill	~/.agents/skills
 correct	~/.claude/skills
 correct	~/.agents/skills
+think-deeper	~/.claude/skills
+think-deeper	~/.agents/skills
 t-thinking	~/.claude/skills
 t-thinking	~/.agents/skills
 cross-border	~/.claude/skills
