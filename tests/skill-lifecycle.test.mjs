@@ -10,6 +10,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // AGENTS.md：此次修改的存量 Skill 必须同时补版本、CHANGELOG 和 evals。
 // 新建的 Skill 过闸 2 时也要三样齐全。
 for (const name of [
+  'trainee-landing',
   'skill-governance-audit', 'vault-backup', 'business-notice', 'three-versions', 'lark-doc-refine',
   'think-deeper', 't-thinking', 'cross-border', 'thinking-review', 'trainee-coach',
 ]) {
