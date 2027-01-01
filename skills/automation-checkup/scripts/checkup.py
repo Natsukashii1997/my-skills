@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""自动化体检：只读检查本机用户级 LaunchAgents、hermes 定时任务和 crontab，出一页 Markdown 报告。
+"""自动化体检：只读检查本机用户级 LaunchAgents、hermes 定时任务和 crontab，出一页 Markdown 报告和一段回复草稿。
 
 只读保证：
-- 外部命令只有三个程序、四种用法：/bin/launchctl print、/bin/launchctl print-disabled、/usr/bin/crontab -l、
-  /usr/bin/pmset -g log（只在有任务该跑没跑、晚点或失败时读一次，查那段时间电脑睡没睡）。
+- 外部命令只有四个程序、六种用法：/bin/launchctl print、/bin/launchctl print-disabled、/usr/bin/crontab -l、
+  /usr/bin/pmset -g log、/usr/bin/last reboot、/usr/bin/last shutdown（后三种只在有任务该跑没跑、晚点或失败时
+  各读一次，查那段时间电脑睡没睡、关没关机）。
   命令层按绝对路径和参数格式逐一核对，其他一律拒绝。
-- plist 里的 EnvironmentVariables 只核对变量名（代理变量齐不齐），不读值、不写进报告；不读任何进程的环境变量。
+- plist 里的 EnvironmentVariables 只核对变量名（代理变量齐不齐），不读值、不写进报告；不读任何进程的环境变量，也不把自己的传给子命令。
 - hermes 定时任务直接读它的 jobs.json，不运行 hermes（运行 hermes 会触发它自己的启动维护，会写文件）。
 - 不加载、不停止、不重启任何任务，不改、不挪、不删任何文件。唯一会写的是报告本身（.md 和同名 .json）。
 
 用法：
-    python3 checkup.py                       # 报告写到 ~/Documents/自动化体检/
+    python3 checkup.py                       # 报告写到 ~/Documents/自动化体检/，并打印给常浩的回复草稿
     python3 checkup.py --out 报告.md          # 指定位置（同目录另存一份 .json，下次体检用来对比）
-    python3 checkup.py --stdout              # 只打印报告，不写文件
+    python3 checkup.py --stdout              # 只打印报告，不写文件，也不带草稿
+    python3 checkup.py --explain-config      # 打印每个配置键的作用和默认值，不体检
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ import argparse
 import datetime as dt
 import fnmatch
 import hashlib
+import itertools
 import json
 import os
 import plistlib
@@ -40,26 +43,28 @@ SEVERITY_RANK = {OK: 0, WARN: 1, ACT: 2}
 SKILL_DIR = Path(__file__).resolve().parents[1]
 REPORT_PREFIX = "自动化体检-"
 
-DEFAULT_CONFIG = {
-    "exclude_patterns": ["com.apple.*"],
-    "include_labels": [],
-    "quiet_labels": [],
-    "aliases": {},
-    "tasks": {},
-    "hermes_homes": ["~/.hermes"],
-    "excerpt_lines": 6,
-    "scan_lines": 40,
-    "grace_minutes": 15,
-    "missed_runs_act": 3,
-    "stale_hours_act": 24,
-    "restart_runs_warn": 5,
-    "restart_runs_act": 20,
-    "log_size_warn_mb": 200,
-    "recent_error_hours": 24,
-    "hermes_overdue_minutes": 15,
-    "hermes_late_minutes": 10,
-    "proxy_labels": ["ai.hermes.gateway*"],
+# 键：(默认值, 作用)。--explain-config 照这张表打印
+CONFIG_KEYS = {
+    "tasks": ({}, "按任务名登记「名字」「做什么」「坏了影响」，报告里直接显示，说影响时以它为准"),
+    "aliases": ({}, "任务名到显示名的通配对照（例如 ai.hermes.* → 飞书网关 Hermes），tasks 里没登记名字时用它"),
+    "exclude_patterns": (["com.apple.*"], "跳过哪些任务（系统和第三方厂商），支持 * 通配；跳过的会列在报告末尾，不会悄悄消失"),
+    "include_labels": ([], "被 exclude_patterns 排除、但其实是自建的任务，写完整任务名强制纳入"),
+    "quiet_labels": ([], "平时就不写日志的定时任务，跳过「该跑没跑」判断"),
+    "hermes_homes": (["~/.hermes"], "hermes 数据目录，会自动带上其中的各个 profile"),
+    "excerpt_lines": (6, "附录里每段日志摘几行"),
+    "scan_lines": (40, "读日志末尾几行来找报错和原因"),
+    "grace_minutes": (15, "判断该跑没跑时，给刚到点的任务留几分钟余量；电脑刚醒、刚开机，也给这么久补跑"),
+    "missed_runs_act": (3, "该跑没跑：漏几次算「需要处理」，要和 stale_hours_act 同时满足"),
+    "stale_hours_act": (24, "该跑没跑：日志停更几小时算「需要处理」，要和 missed_runs_act 同时满足"),
+    "restart_runs_warn": (5, "常驻服务这次加载以来启动几次算「注意」"),
+    "restart_runs_act": (20, "常驻服务这次加载以来启动几次算「需要处理」"),
+    "log_size_warn_mb": (200, "日志多少 MB 算「注意」"),
+    "recent_error_hours": (24, "几小时以内的日志报错、hermes 晚点才算数"),
+    "hermes_overdue_minutes": (15, "hermes 任务过点几分钟还没跑算「需要处理」，默认值和 hermes 自己的判断一致"),
+    "hermes_late_minutes": (10, "hermes 任务晚几分钟才开始跑算「注意」"),
+    "proxy_labels": (["ai.hermes.gateway*"], "要走代理的服务，支持 * 通配：核对它们的配置文件里代理变量齐不齐"),
 }
+DEFAULT_CONFIG = {k: default for k, (default, _) in CONFIG_KEYS.items()}
 
 # launchd 找「只写了名字的程序」时用的固定 PATH（_PATH_STDPATH），和 plist 里自己设的 PATH 无关
 LAUNCHD_STD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -72,11 +77,14 @@ PROXY_KEYS = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_prox
 LAUNCHCTL = "/bin/launchctl"
 CRONTAB = "/usr/bin/crontab"
 PMSET = "/usr/bin/pmset"
+LAST = "/usr/bin/last"
 READ_ONLY_COMMANDS = (
     f"{LAUNCHCTL} print gui/<UID>/<Label>",
     f"{LAUNCHCTL} print-disabled gui/<UID>",
     f"{CRONTAB} -l",
     f"{PMSET} -g log",
+    f"{LAST} reboot",
+    f"{LAST} shutdown",
 )
 _PRINT_TARGET = re.compile(r"^(gui|user)/\d+/[^\s/\-][^\s/]*$")
 _DOMAIN_TARGET = re.compile(r"^(gui|user)/\d+$")
@@ -97,6 +105,8 @@ def assert_read_only(argv: list[str]) -> None:
     if list(argv) == [CRONTAB, "-l"]:
         return
     if list(argv) == [PMSET, "-g", "log"]:
+        return
+    if list(argv) in ([LAST, "reboot"], [LAST, "shutdown"]):
         return
     raise ReadOnlyViolation(f"拒绝执行非只读命令：{' '.join(map(str, argv))}")
 
@@ -129,8 +139,9 @@ class CommandRunner:
 
     def _execute(self, argv: list[str], timeout: int) -> CmdResult:
         try:
-            p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL, errors="replace")
+            # 固定的环境：自己的环境变量里可能有令牌，不往下传；last 的日期跟着系统语言变，固定成英文
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+                               errors="replace", env={"LC_ALL": "C", "PATH": LAUNCHD_STD_PATH})
             return CmdResult(p.returncode, p.stdout, p.stderr)
         except subprocess.TimeoutExpired:
             return CmdResult(124, "", f"{timeout} 秒内没有返回，已放弃")
@@ -484,6 +495,17 @@ def count_missed_windows(entries: list[dict], start_min: int, last_ok: dt.dateti
         if days:  # 之前已经有整段漏掉：今天还没做成也算一天；否则今天还在补跑，不算
             days.add(ongoing)
     return len(days)
+
+
+def missed_fires(entries: list[dict], last_ok: dt.datetime, cutoff: dt.datetime, start_min: int | None) -> list[dt.datetime]:
+    """日志最后更新之后错过的计划时间点，从早到晚。按窗口算的（start_min 不是 None）只取整段过去的窗口：
+    做成那天后面的点、今天还在补跑的点，都不算错过。"""
+    fires = list(itertools.takewhile(lambda t: t > last_ok, iter_calendar_fires_desc(entries, cutoff)))[::-1]
+    if start_min is None:
+        return fires
+    day = lambda t: (t - dt.timedelta(minutes=start_min)).date()  # noqa: E731
+    nxt = next_calendar_fire(entries, cutoff)
+    return [t for t in fires if day(t) > day(last_ok) and not (nxt and day(t) == day(nxt))]
 
 
 # ---------------------------------------------------------------------------
@@ -996,7 +1018,7 @@ class Finding:
     advice: str
     rank: int = 50   # 同一档里谁排前面：越小越急
     new: bool | None = None
-    detail: str = ""  # 合并同类项时，写在这个任务那一行的具体说明
+    detail: str = ""  # 具体原因：合并同类项时写在这个任务那一行，回复草稿里当「原因」
 
 
 @dataclass
@@ -1035,6 +1057,9 @@ class Item:
         hits = [f for f in self.findings if f.severity == self.tier]
         return min(hits, key=lambda f: f.rank) if hits else None
 
+    def ranked(self) -> list[Finding]:
+        return sorted(self.findings, key=lambda f: (-SEVERITY_RANK[f.severity], f.rank))
+
     @property
     def urgency(self) -> int:
         t = self.top()
@@ -1069,6 +1094,7 @@ class Context:
     check_hermes: bool = True
     check_crontab: bool = True
     sleep_cache: list = field(default_factory=list)   # pmset 睡眠记录，一次体检只读一遍
+    power_cache: list = field(default_factory=list)   # last 开关机记录，同上
 
 
 @dataclass
@@ -1086,6 +1112,10 @@ class Report:
     previous: str | None = None
     resolved: list[str] = field(default_factory=list)
     checked: list[str] = field(default_factory=list)  # 这次查了哪些范围：launchagents / hermes / crontab
+
+    @property
+    def new_count(self) -> int:
+        return sum(1 for it in self.items for f in it.findings if f.new)
 
 
 def load_config(path: Path | None = None) -> dict:
@@ -1254,6 +1284,11 @@ def build_job(path: Path, pl: dict, ctx: Context) -> Job:
 def _last_log_time(logs: list[LogInfo]) -> dt.datetime | None:
     times = [dt.datetime.fromisoformat(l.mtime) for l in logs if l.exists and l.mtime]
     return max(times) if times else None
+
+
+# 要到日志里找原因的问题；其他问题（配置写错、文件不在了）自己就说清了原因
+RUNTIME_CODES = {"service_down", "service_flapping", "service_restarted", "run_failed", "missed", "log_errors",
+                 "service_sigterm", "service_gap", "run_stopped"}
 
 
 def _exit_desc(ld: LaunchdState) -> str:
@@ -1472,7 +1507,7 @@ def assess_job(job: Job, ctx: Context, item: Item) -> None:
                          "等下一个计划时间点后再看；还没有就检查程序路径和权限。", 26)
         else:
             cutoff = now - dt.timedelta(minutes=cfg["grace_minutes"])
-            by_window = False
+            start = None
             iv = _interval(job.plist)
             entries = _calendar_entries(job.plist)
             if entries:
@@ -1480,7 +1515,6 @@ def assess_job(job: Job, ctx: Context, item: Item) -> None:
                 missed = count_calendar_fires(entries, timing_last, cutoff)
                 start = calendar_window_start(entries, cutoff) if missed else None
                 if start is not None:
-                    by_window = True
                     missed = count_missed_windows(entries, start, timing_last, cutoff)
                 if expected:
                     item.facts.append(["按计划最近一次应运行", fmt_time(expected, now)])
@@ -1488,7 +1522,7 @@ def assess_job(job: Job, ctx: Context, item: Item) -> None:
                 missed = max(0, int((cutoff - timing_last).total_seconds() // iv))
             stale_h = (now - timing_last).total_seconds() / 3600
             if missed >= 1:
-                if by_window:
+                if start is not None:
                     what = f"之后有 {missed if missed < 99 else '至少 99'} 天按计划该运行，却没有日志"
                 elif iv:
                     what = f"按计划这之后应该运行 {missed} 次"
@@ -1498,14 +1532,14 @@ def assess_job(job: Job, ctx: Context, item: Item) -> None:
                        else f"{max(1, int(stale_h * 60))} 分钟")
                 sev = ACT if (missed >= cfg["missed_runs_act"] and stale_h >= cfg["stale_hours_act"]) else WARN
                 sleep_note = ("每隔一段时间跑的任务，电脑睡眠（合盖）期间错过的点不会补跑；关机期间的也不补。"
-                              if iv else "电脑关机期间错过的点不会补跑（睡眠期间错过的，醒来后会补跑一次）。")
-                problem, advice = with_sleep(
-                    ctx, timing_last, cutoff,
-                    f"疑似该跑没跑：日志停在{sp(fmt_time(timing_last, now))}，{what}。{sleep_note}",
-                    "agent 会先查那段时间电脑是不是在睡眠或关机；对得上就不用管，对不上再找原因。"
-                    "如果这个任务平时就不写日志，可以让 agent 把它记为「不按日志判断」。",
-                    "这段时间电脑基本醒着，agent 会再查是不是关机（`last shutdown`）；对不上再找原因。"
-                    "如果这个任务平时就不写日志，可以让 agent 把它记为「不按日志判断」。")
+                              if not entries else "电脑关机期间错过的点不会补跑（睡眠期间错过的，醒来后会补跑一次）。")
+                problem = f"疑似该跑没跑：日志停在{sp(fmt_time(timing_last, now))}，{what}。{sleep_note}"
+                if entries:
+                    problem, advice = with_fires(ctx, missed_fires(entries, timing_last, cutoff, start), problem)
+                else:
+                    problem, advice = with_sleep(ctx, timing_last, cutoff, problem, UNSURE_ADVICE, REAL_ADVICE, every=iv)
+                if failing:   # 失败的那次可能没写日志：不能拿睡眠、关机给它开脱
+                    advice = "先按「上次运行失败」那条找原因；睡眠和关机记录只作参考。"
                 item.add(sev, "missed", f"{gap}没跑", problem, advice, 30 if sev == ACT else 34)
 
     # --- 代理变量（全局坑 G-19）：只核对变量名 ---
@@ -1519,7 +1553,7 @@ def assess_job(job: Job, ctx: Context, item: Item) -> None:
                      "launchd 拉起的服务不继承终端里的代理变量，缺了会直连，被墙的地址一直超时。",
                      "Hermes 网关：profile 的 .env 里写了代理的话，网关启动时会读进来，暂不影响，但说明配置文件被 "
                      "`hermes gateway restart` 之类重写过。按全局坑 G-19 补回大小写两套，改完 `plutil -lint`，"
-                     "再按 references/actions.md 重装（agent 逐条确认后做）。", 45)
+                     "再 `launchctl bootout`、`bootstrap` 各一次让它生效（agent 逐条确认后做）。", 45)
 
     # --- 日志内容 ---
     if not exit_flagged:
@@ -1541,9 +1575,7 @@ def assess_job(job: Job, ctx: Context, item: Item) -> None:
                      "看一下这个文件的权限。", 72)
 
     # --- 原因与摘录 ---
-    runtime_codes = {"service_down", "service_flapping", "service_restarted", "run_failed", "missed", "log_errors",
-                     "service_sigterm", "service_gap", "run_stopped"}
-    if any(f.code in runtime_codes for f in item.findings):
+    if any(f.code in RUNTIME_CODES for f in item.findings):
         lines = [ln for l in sorted(job.logs, key=lambda l: 0 if l.kind == "错误日志" else 1) for ln in l.lines]
         c = find_cause(lines)
         if c:
@@ -1604,10 +1636,25 @@ def assess_residue(paths: list[Path], live_labels: set[str]) -> Item | None:
 
 
 # ---------------------------------------------------------------------------
-# 电脑睡没睡（全局坑 G-20）：该跑没跑、晚点、失败时自动附那段时间的 pmset 记录
+# 电脑当时开没开着（全局坑 G-20）：该跑没跑、晚点、失败时自动对照 pmset 的睡眠记录和 last 的开关机记录
 # ---------------------------------------------------------------------------
 
 PMSET_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} (Sleep|Wake|DarkWake) *\t")   # 不含「Wake Requests」
+LAST_LINE = re.compile(r"^(reboot|shutdown)\b.* (\w{3} \w{3} +\d+) (\d\d:\d\d)$")
+LAST_BEGINS = re.compile(r"^wtmp begins \w{3} (\w{3} +\d+ \d\d:\d\d):\d\d .*(\d{4})$")
+
+QUIET_HINT = "如果这个任务平时就不写日志，可以让 agent 把它记为「不按日志判断」。"
+SLEPT_ADVICE = ("多半是电脑当时没开着（睡着或关机）耽误的，不用处理。这是推断，依据是那段时间的睡眠和开关机记录（全局坑 G-20）；"
+                "要准时跑完，那个时间让电脑开着、插电、不合盖。")
+OFF_ADVICE = ("多半是关机错过的，不用处理：关机期间错过的不会补跑，等下次按计划运行就行。这是推断，依据是 last 的开关机记录；"
+              "要准时跑，那个时间让电脑开着。")
+DOWN_ADVICE = (SLEPT_ADVICE, OFF_ADVICE)
+UNSURE_ADVICE = ("说不准是不是电脑当时没开着耽误的：等过了下一个计划时间再体检一次，恢复了就不用管，还没跑就当真问题找原因。"
+                 + QUIET_HINT)
+REAL_ADVICE = "睡眠、关机都解释不了，要当真问题找原因。" + QUIET_HINT
+NO_PMSET = "没读到这段时间的 pmset 睡眠记录，睡没睡不知道。"
+NO_LAST = "没读到这段时间的 last 开关机记录，关没关机不知道。"
+NO_SHUTDOWN = "没有正常关机记录（断电、死机或强制关机都会这样），关了多久看不出"
 
 
 def pmset_events(ctx: Context) -> list[tuple[dt.datetime, str]] | None:
@@ -1627,6 +1674,79 @@ def pmset_events(ctx: Context) -> list[tuple[dt.datetime, str]] | None:
     return ctx.sleep_cache[0]
 
 
+def parse_last(r: CmdResult, now: dt.datetime) -> tuple[dt.datetime, set[tuple[dt.datetime, str]]]:
+    """(记录从什么时候开始, {(时间, shutdown / reboot)})。有一处认不出来就抛 ValueError：宁可当没读到，也不能当成没关机。
+
+    last 只精确到分钟：关机算到那一分钟的开头，开机算到末尾，这样同一分钟里先关后开，那一分钟的睡眠记录也归在关机之前。"""
+    *lines, last = [ln.rstrip() for ln in r.out.splitlines() if ln.strip()] or [""]
+    m = LAST_BEGINS.match(last)
+    if r.rc != 0 or not m:
+        raise ValueError(last)
+    late = dt.timedelta(seconds=59)
+    begins = dt.datetime.strptime(" ".join(m.groups()), "%b %d %H:%M %Y") + late
+    # 每行只有「星期 月 日」，没有年份：到记录覆盖的这些天里去对，跨年、闰日都不用猜
+    days = {f"{d:%a %b} {d.day}": d for d in (begins.date() + dt.timedelta(days=i) for i in range((now - begins).days + 2))}
+    events = set()
+    for ln in lines:
+        m = LAST_LINE.match(ln)
+        day = days.get(" ".join(m.group(2).split())) if m else None
+        if day is None:
+            raise ValueError(ln)
+        t = dt.datetime.combine(day, dt.time.fromisoformat(m.group(3)))
+        events.add((t + late if m.group(1) == "reboot" else t, m.group(1)))
+    return begins, events
+
+
+def power_events(ctx: Context) -> list[tuple[dt.datetime, str]] | None:
+    """[(本地时间, shutdown / reboot)]，按时间排好，最前面另有一条 begins（记录从什么时候开始）；读不了返回 None。
+
+    没权限读记录时 last 照样返回 0，只打印「wtmp begins 现在」：这时 begins 晚于要看的时间，不会被当成没关机。"""
+    if not ctx.power_cache:
+        events = None
+        if ctx.runner.available(LAST):
+            got = [ctx.runner.run([LAST, who]) for who in ("reboot", "shutdown")]   # 新版 macOS 两种都列在 reboot 里，旧版分开列
+            try:
+                (b1, e1), (b2, e2) = (parse_last(r, ctx.now) for r in got)
+                events = [(max(b1, b2), "begins"), *sorted(e1 | e2)]
+                if events[-1][1] == "shutdown":   # 电脑明明开着，最后一条却是关机：记录不全
+                    events = None
+            except ValueError:
+                pass
+        ctx.power_cache.append(events)
+    return ctx.power_cache[0]
+
+
+ON, SLEEP, OFF, CRASH, BLANK = "开着", "睡着", "关机", "断电", "没记录"
+
+
+def power_spans(ctx: Context, end: dt.datetime) -> list[tuple[dt.datetime, dt.datetime, str]]:
+    """把两种记录排成一条时间线，切成 [(从, 到, 状态)]。两种记录都看得到、又没睡没关的才算开着。
+    断电：开机前没有关机记录，什么时候断的看不出，只知道在上一条记录之后。"""
+    until = min(ctx.now, end + dt.timedelta(minutes=ctx.cfg["grace_minutes"]))   # 「该跑没跑」只看到 15 分钟前，刚刚的开机也要看得见
+    sleeps, power = pmset_events(ctx), power_events(ctx)
+    seen = max(until if sleeps is None else sleeps[0][0] if sleeps else dt.datetime.min, power[0][0] if power else until)
+    line = sorted(e for e in (sleeps or []) + (power or []) if e[0] <= until)
+    out, state, up = [], BLANK, False   # up：上一条开关机记录之后电脑是开着的
+    for (a, kind), (b, upcoming) in zip([(dt.datetime.min, ""), *line], [*line, (until, "")]):
+        if kind in ("shutdown", "reboot"):
+            state, up = (ON, True) if kind == "reboot" else (OFF, False)
+        elif kind == "begins":
+            up = state != OFF   # 最早的一条可能正好是关机
+        elif kind and state != OFF:   # 关机那一分钟里的睡眠、唤醒，是关机之前的事
+            state = ON if kind == "Wake" else SLEEP
+        cur = BLANK if state == ON and a < seen else state
+        crashed = up and upcoming == "reboot" and b > a
+        if crashed and cur != SLEEP:
+            cur = CRASH
+        if out and out[-1][2] == cur != CRASH:
+            out[-1] = (out[-1][0], b, cur)
+        else:
+            out.append((a, b, cur))
+        if crashed and cur == SLEEP:   # 睡着的时候断的电：一直睡到开机，断电不另算时长
+            out.append((b, b, CRASH))
+    return out
+
+
 def _fmt_dur(sec: float) -> str:
     if sec >= 48 * 3600:
         return f"{sec / 86400:.1f} 天"
@@ -1635,52 +1755,144 @@ def _fmt_dur(sec: float) -> str:
     return f"{max(1, int(sec // 60))} 分钟"
 
 
+def _fmt_span(a: dt.datetime, b: dt.datetime) -> str:
+    return f"{a:%m-%d %H:%M}～{b:%m-%d %H:%M}"
+
+
+def _clip(spans, start: dt.datetime, end: dt.datetime, *states: str) -> list[tuple[dt.datetime, dt.datetime]]:
+    return [(max(a, start), min(b, end)) for a, b, k in spans if k in states and a < end and b > start]
+
+
+def _secs(spans, start: dt.datetime, end: dt.datetime, *states: str) -> float:
+    return sum((b - a).total_seconds() for a, b in _clip(spans, start, end, *states))
+
+
 def sleep_check(ctx: Context, start: dt.datetime, end: dt.datetime) -> tuple[str, float] | None:
-    """[start, end] 这段时间电脑睡了多久：返回 (一句话, 睡着的占比)；读不了 pmset 返回 None。
+    """[start, end] 这段时间电脑睡了多久、关了多久：返回 (pmset 一句、last 一句, 睡着加关机的占比)；两种都读不了返回 None。
 
     Sleep 到下一次 Wake 算睡着；中间的 DarkWake 是系统维护唤醒，只醒几秒，仍算睡着。"""
-    events = pmset_events(ctx)
-    if events is None or end <= start:
+    sleeps, power = pmset_events(ctx), power_events(ctx)
+    if (sleeps is None and power is None) or end <= start:
         return None
-    before = [k for t, k in events if t < start]
-    cur = start if before and before[-1] != "Wake" else None
-    spans, dark = [], 0
-    for t, k in events:
-        if not start <= t <= end:
-            continue
-        if k == "Sleep" and cur is None:
-            cur = t
-        elif k == "Wake" and cur is not None:
-            spans.append((cur, t))
-            cur = None
-        elif k == "DarkWake":
-            dark += 1
-    if cur is not None:
-        spans.append((cur, end))
-    window = (end - start).total_seconds()
-    asleep = sum((b - a).total_seconds() for a, b in spans)
-    partial = (f"（pmset 只记到 {events[0][0]:%m-%d %H:%M} 以后，更早的看不到）"
-               if events and events[0][0] > start else "")
-    if not spans:
-        return (f"pmset：这段时间电脑一直醒着，没有睡眠记录{partial}，不是睡眠耽误的；关机看 `last shutdown`。", 0.0)
-    a, b = max(spans, key=lambda x: x[1] - x[0])
-    text = (f"pmset：这段时间电脑睡着约 {_fmt_dur(asleep)}（占 {round(asleep * 100 / window)}%），"
-            f"最长一段 {a:%m-%d %H:%M}～{b:%m-%d %H:%M}"
-            + (f"，期间只在维护唤醒（DarkWake）里醒过 {dark} 次" if dark else "") + f"{partial}。")
-    return text, asleep / window
+    spans, window = power_spans(ctx, end), (end - start).total_seconds()
 
+    def lasted(state: str) -> str:
+        hits = _clip(spans, start, end, state)
+        total = _secs(spans, start, end, state)
+        return (f"约 {_fmt_dur(total)}（占 {round(total * 100 / window)}%），"
+                f"最长一段 {_fmt_span(*max(hits, key=lambda x: x[1] - x[0]))}" if hits else "")
 
-SLEPT_ADVICE = "多半是电脑睡着耽误的（全局坑 G-20），对得上就不用处理；要准时跑完，那个时间让电脑插电、不合盖。"
+    def partial(name: str, events) -> str:
+        return (f"（{name} 只记到 {events[0][0]:%m-%d %H:%M} 以后，更早的看不到）" if events and events[0][0] > start else "")
+
+    asleep, off = lasted(SLEEP), lasted(OFF)
+    crashes = [(a, b) for a, b, k in spans if k == CRASH and a < end and b > start]
+    if sleeps is None or (sleeps and sleeps[0][0] >= end):
+        text = NO_PMSET
+    elif asleep:
+        dark = sum(k == "DarkWake" and start <= t <= end for t, k in sleeps)
+        text = (f"pmset：这段时间电脑睡着{asleep}" + (f"，期间只在维护唤醒（DarkWake）里醒过 {dark} 次" if dark else "")
+                + f"{partial('pmset', sleeps)}。")
+    elif off or crashes:
+        text = f"pmset：这段时间没有睡眠记录{partial('pmset', sleeps)}。"
+    else:
+        text = f"pmset：这段时间电脑一直醒着，没有睡眠记录{partial('pmset', sleeps)}，不是睡眠耽误的。"
+    if power is None or power[0][0] >= end:
+        text += NO_LAST
+    else:
+        said = [f"这段时间电脑关机{off}"] if off else []
+        for a, b in crashes:
+            most = (min(b, end) - max(a, start)).total_seconds()
+            said.append(f"{b:%m-%d %H:%M} 那次开机前{NO_SHUTDOWN}" + (f"，在这段时间里最多占 {_fmt_dur(most)}" if most else ""))
+        text += f"last：{'；'.join(said) or '这段时间没有关机记录'}{partial('last', power)}。"
+    return text, _secs(spans, start, end, SLEEP, OFF) / window
 
 
 def with_sleep(ctx: Context, start: dt.datetime, end: dt.datetime, problem: str, advice: str,
-               awake_advice: str | None = None) -> tuple[str, str]:
-    """把那段时间的睡眠记录接到「问题」后面：睡着占一半以上换成睡眠的建议，基本醒着用 awake_advice；读不了 pmset 原样返回。"""
+               awake_advice: str | None = None, catch_up: bool = False, every: int | None = None) -> tuple[str, str]:
+    """把那段时间的睡眠和开关机记录接到「问题」后面，再定「怎么办」：睡着加关机占一半以上，换成没开着的建议；
+    看得到的那部分里一多半确实开着，用 awake_advice（pmset 只留几天，更早的不算进来）；其余说不准，原样返回。
+    catch_up：错过的醒来、开机后都会补跑，占比不说明问题，开着够久还没跑就不怪睡眠和关机。
+    every：每隔多少秒跑一次。每一段开着的时间各算够跑几次，加起来够 2 次还没跑，睡多久、关多久都不算理由。"""
     hit = sleep_check(ctx, start, end)
     if hit is None:
-        return problem + "（这次没读到 pmset 睡眠记录，agent 会手动再查一次。）", advice
-    text, frac = hit
-    return problem + text, (SLEPT_ADVICE if frac >= 0.5 else awake_advice or advice)
+        return problem + NO_PMSET + NO_LAST, advice
+    text, down = hit
+    spans, window = power_spans(ctx, end), (end - start).total_seconds()
+    on = _secs(spans, start, end, ON)
+    if catch_up:
+        grace = ctx.cfg["grace_minutes"] * 60
+        if down and on >= grace:
+            text += f"电脑开着约 {_fmt_dur(on)}，也没补跑。"
+        return problem + text, SLEPT_ADVICE if window * (1 - down) < grace else advice
+    up, now, state = spans[-1]
+    since, grace = (now - up).total_seconds(), ctx.cfg["grace_minutes"] * 60
+    runs = sum(int((b - a).total_seconds() // every) for a, b in _clip(spans, start, now if since >= grace else up, ON)) if every else 0   # 跑得再勤，刚醒也留这么久
+    if runs >= 2:
+        if on < window:   # 一直开着的，前面已经说了不是睡眠和关机耽误的
+            text += f"电脑开着的时间一共够跑 {runs} 次，一次也没跑。"
+        advice = awake_advice
+    elif down >= 0.5 and not (every and state == BLANK and up > start and since >= max(2 * every, grace)):   # 够久了，可看不到开关机或睡眠记录的：不知道是不是一直开着，维持说不准
+        advice = SLEPT_ADVICE
+    elif awake_advice and on * 2 > window - _secs(spans, start, end, BLANK):
+        advice = awake_advice
+    return problem + text, advice
+
+
+# 按日历跑的任务，错过的那个点电脑在干什么：对应的「怎么办」
+FIRE_ADVICE = {
+    "电脑关着机": OFF_ADVICE,
+    "电脑睡着，没等到补跑就关机了": OFF_ADVICE,
+    "电脑睡着，刚醒，还没到补跑的时候": SLEPT_ADVICE,
+    "电脑睡着，醒来后也没补跑": REAL_ADVICE,
+    "电脑没关机，后来也没补跑": REAL_ADVICE,   # 睡没睡看不到，但之后开着够久了
+    "电脑开着，却没跑": REAL_ADVICE,
+    "看不出电脑开没开着": UNSURE_ADVICE,
+}
+
+
+def with_fires(ctx: Context, fires: list[dt.datetime], problem: str) -> tuple[str, str]:
+    """按日历跑的任务，逐个看错过的点那时电脑开没开着：9 天只错过一次的，那几小时正关着机，按占比永远看不出来。
+    关机错过的不会补跑；睡着错过的醒来会补跑一次，醒了够久还没跑就不怪睡眠。"""
+    spans, power, grace = power_spans(ctx, ctx.now), power_events(ctx) or [], ctx.cfg["grace_minutes"] * 60
+    told: dict[str, list] = {}   # 说法：[(错过的点, 那一段从几点到几点)]
+    gaps = []
+    for t in fires:
+        hits = [x for x in spans if x[0] <= t <= x[1]]
+        a, b, state = next((x for x in hits if x[2] == OFF), hits[0])
+        boot = min((x for x, kind in power if kind == "reboot" and x >= t), default=ctx.now)   # 重新开机后就不会补跑了
+        on, maybe = _secs(spans, t, boot, ON), _secs(spans, t, boot, CRASH, BLANK)
+        no_chance = state == SLEEP and on + maybe < grace
+        if state == OFF:
+            what = "电脑关着机"
+        elif no_chance and boot == ctx.now:
+            what = "电脑睡着，刚醒，还没到补跑的时候"
+        elif not power or t < power[0][0]:
+            what = "看不出电脑开没开着"
+            gaps.append(NO_LAST)
+        elif state == ON:
+            what = "电脑开着，却没跑"
+        elif on >= grace:
+            what = "电脑睡着，醒来后也没补跑" if state == SLEEP else "电脑没关机，后来也没补跑"
+        elif no_chance:
+            what = "电脑睡着，没等到补跑就关机了"
+        else:
+            what = "看不出电脑开没开着"
+            crashed = any(x[1:] == (boot, CRASH) for x in spans)
+            gaps.append(f"{boot:%m-%d %H:%M} 那次开机前{NO_SHUTDOWN}。" if crashed else NO_PMSET)
+        told.setdefault(what, []).append((t, _fmt_span(a, b) if state in (OFF, SLEEP) else ""))
+    parts = []
+    for what, hits in told.items():
+        times = "、".join(f"{t:%m-%d %H:%M}" for t, _ in hits[:3])
+        times += " 那次" if len(hits) == 1 else f" {'这' if len(hits) <= 3 else '等'} {len(hits)} 次"
+        spent = "、".join(dict.fromkeys(x for _, x in hits[:3] if x))
+        parts.append(times + what + (f"（{spent}）" if spent else ""))
+    problem += f"对照开关机和睡眠记录：{'；'.join(parts)}。" + "".join(dict.fromkeys(gaps))
+    advice = [FIRE_ADVICE[what] for what, hits in told.items() for _ in hits]
+    excused = sum(x in DOWN_ADVICE for x in advice)
+    if REAL_ADVICE in advice and excused:
+        return problem, (f"关机、睡眠只对得上其中 {excused} 次，剩下的 {len(advice) - excused} 次要当真问题找原因。" + QUIET_HINT)
+    return problem, next(x for x in (REAL_ADVICE, UNSURE_ADVICE, SLEPT_ADVICE, OFF_ADVICE) if x in advice)
 
 
 # ---------------------------------------------------------------------------
@@ -1766,24 +1978,26 @@ def _assess_hermes_job(j: dict, it: Item, ctx: Context) -> int:
         advice = "看失败原因；凭据过期、对方服务不通这类，要到对应项目或 hermes 配置里修。"
         if last:
             began = _parse_iso((j.get("last_dispatch") or {}).get("dispatched_at")) if isinstance(j.get("last_dispatch"), dict) else None
-            problem, advice = with_sleep(ctx, began or last - dt.timedelta(minutes=30), last, problem, advice)
-        it.add(ACT, f"hermes_failed:{jid}", f"「{name}」上次失败", problem, advice, 20)
+            if not began or began >= last:   # 没记开始时间，或者记的是正在跑的这一次
+                began = last - dt.timedelta(minutes=30)
+            problem, _ = with_sleep(ctx, began, last, problem, advice)   # 失败就是失败：睡眠、关机只作参考，不改「怎么办」
+        it.add(ACT, f"hermes_failed:{jid}", f"「{name}」上次失败", problem, advice, 20, (find_cause([err]) or ("", err))[1])
     elif status == "delivery_failed":
         err = redact(_one_line(str(j.get("last_delivery_error") or "没有错误信息").splitlines()[0]))[:160]
         it.add(ACT, f"hermes_undelivered:{jid}", f"「{name}」结果没送达",
                f"hermes 定时任务「{name}」跑完了，但结果没送到：{err}。",
-               "多半是发送渠道（飞书群、机器人）的配置或权限问题。", 22)
+               "多半是发送渠道（飞书群、机器人）的配置或权限问题。", 22, (find_cause([err]) or ("", err))[1])
     if state == "paused":
         it.add(WARN, f"hermes_paused:{jid}", f"「{name}」已暂停",
                f"hermes 定时任务「{name}」已暂停，不会运行。",
                "需要你定：是故意暂停的吗？不是的话 agent 可以恢复。", 40)
     elif nxt and j.get("enabled", True) and (ctx.now - nxt).total_seconds() > ctx.cfg["hermes_overdue_minutes"] * 60:
+        why = "多半是负责调度的 hermes 网关没在运行"
         problem, advice = with_sleep(
             ctx, nxt, ctx.now,
-            f"hermes 定时任务「{name}」本该在{sp(fmt_time(nxt, ctx.now))}运行，到现在还没跑。"
-            "多半是负责调度的 hermes 网关没在运行。",
-            "先看「飞书网关 Hermes」那一项是不是正常；网关恢复后会接着跑。")
-        it.add(ACT, f"hermes_overdue:{jid}", f"「{name}」过点没跑", problem, advice, 14)
+            f"hermes 定时任务「{name}」本该在{sp(fmt_time(nxt, ctx.now))}运行，到现在还没跑。{why}。",
+            "先看「飞书网关 Hermes」那一项是不是正常；网关恢复后会接着跑。", catch_up=True)
+        it.add(ACT, f"hermes_overdue:{jid}", f"「{name}」过点没跑", problem, advice, 14, why)
     ld = j.get("last_dispatch") if isinstance(j.get("last_dispatch"), dict) else {}
     sched_at, sent_at = _parse_iso(ld.get("scheduled_at")), _parse_iso(ld.get("dispatched_at"))
     late = ld.get("lateness_seconds")
@@ -2150,6 +2364,17 @@ def _short_name(it: Item, dup_names: set[str]) -> str:
     return f"{it.name}（{it.label}）" if it.label and it.name in dup_names and it.name != it.label else it.name
 
 
+def _dup_names(rep: Report) -> set[str]:
+    names = [it.name for it in rep.items if it.kind == "job"]
+    return {n for n in names if names.count(n) > 1}
+
+
+def _who(its: list[Item], dup_names: set[str], full: bool = False) -> str:
+    """full：带上任务名。回复里要带：他用显示名叫它的时候，点名的闸（confirm_gate.py）要在同一行里看到显示名和任务名。"""
+    names = [(_short_name(x, dup_names), x.label if full and x.kind == "job" else None) for x in its[:4]]
+    return "、".join(f"{name}（{label}）" if label and label not in name else name for name, label in names) + ("等" if len(its) > 4 else "")
+
+
 def _display(it: Item) -> str:
     if it.kind == "job" and it.label and it.name != it.label:
         return f"{it.name} {_ic(it.label)}"
@@ -2179,7 +2404,7 @@ def _entries(items: list[Item], tier: str):
         else:
             head = it.top().headline if it.top() else ""
             if it.kind == "hermes":
-                heads = [f.headline for f in sorted(it.findings, key=lambda f: (-SEVERITY_RANK[f.severity], f.rank))]
+                heads = [f.headline for f in it.ranked()]
                 head = "；".join(heads[:2]) + (f" 等 {len(heads)} 个问题" if len(heads) > 2 else "")
             out.append((head, [it], None))
     return out
@@ -2190,7 +2415,6 @@ def render_markdown(rep: Report) -> str:
     act, warn = _entries(rep.items, ACT), _entries(rep.items, WARN)
     ok = sorted([it for it in rep.items if it.tier == OK], key=_sort_key)
     n_jobs = sum(1 for it in rep.items if it.kind in ("job", "file"))
-    new_count = sum(1 for it in rep.items for f in it.findings if f.new)
     extra = [x for x in ("hermes 定时任务" if any(it.kind == "hermes" for it in rep.items) else "",
                          "crontab" if any(it.kind == "crontab" for it in rep.items) else "") if x]
     L = ["# 自动化体检报告", "",
@@ -2200,7 +2424,7 @@ def render_markdown(rep: Report) -> str:
          f"**结论：需要处理 {len(act)} 项，注意 {len(warn)} 项，其余 {len(ok)} 项正常。**", ""]
     if rep.previous:
         prev = dt.datetime.fromisoformat(rep.previous)
-        L += [f"比上次体检（{fmt_time(prev, now)}）：新出现 {new_count} 个问题，已恢复 {len(rep.resolved)} 个"
+        L += [f"比上次体检（{fmt_time(prev, now)}）：新出现 {rep.new_count} 个问题，已恢复 {len(rep.resolved)} 个"
               + ("：" + "；".join(rep.resolved[:5]) + ("等" if len(rep.resolved) > 5 else "") if rep.resolved else "")
               + "。", ""]
 
@@ -2210,17 +2434,14 @@ def render_markdown(rep: Report) -> str:
         for head, its, code in entries:
             num += 1
             index.append((num, head, its, code))
-    names = [it.name for it in rep.items if it.kind == "job"]
-    dup_names = {n for n in names if names.count(n) > 1}
+    dup_names = _dup_names(rep)
     if act:
         L.append("要处理的：")
         for n, head, its, code in index[:len(act)]:
             it = its[0]
-            who = ("、".join(_short_name(x, dup_names) for x in its[:4]) + ("等" if len(its) > 4 else "") if code
-                   else _short_name(it, dup_names))
             why = f"（{it.cause[1]}）" if (not code and it.cause and it.cause[1]) else ""
             new = " 〔新〕" if any(f.new for x in its for f in x.findings) else ""
-            L.append(f"{n}. {who}：{head}{why}{new}")
+            L.append(f"{n}. {_who(its, dup_names)}：{head}{why}{new}")
         L.append("")
     L += ["> 这份报告是只读生成的：没有启动、停止、重启或修改任何任务，也没有动任何文件。",
           "> 要处理哪一条，告诉 agent 编号；它会先说清楚要做什么、怎么回退，你同意了才动手。", ""]
@@ -2251,7 +2472,7 @@ def render_markdown(rep: Report) -> str:
                 L.append(f"- **做什么**：{it.purpose}")
             if it.impact:
                 L.append(f"- **坏了影响**：{it.impact}")
-            for f in sorted(it.findings, key=lambda f: (-SEVERITY_RANK[f.severity], f.rank)):
+            for f in it.ranked():
                 tag = "" if f.severity == tier else f"［{f.severity}］"
                 L.append(f"- **问题**{tag}：{f.problem}")
                 if it.cause and f is it.top():
@@ -2324,6 +2545,75 @@ def render_markdown(rep: Report) -> str:
     return _tilde_home("\n".join(L), rep.home)
 
 
+# 不影响运行的整理项，回复里合成一句
+TIDY = {"residue": "残留文件", "naming_mismatch": "文件名和任务名不一致", "naming_backup": "文件名像备份",
+        "disabled": "已停用的任务"}
+# 这些只有任务停用了才会是「注意」，也算整理
+TIDY_IF_OFF = {"tilde", "program_relative", "zombie", "no_exec", "workdir_missing", "logdir_missing"}
+
+
+def _reason(it: Item, f: Finding) -> str:
+    if it.cause and it.cause[1]:
+        return it.cause[1]
+    return "日志里看不出原因" if f.code in RUNTIME_CODES else f.detail or f.problem.split("。")[0]
+
+
+def render_reply(rep: Report, report_path: Path) -> str:
+    """给常浩的回复草稿：编号、名字和报告一致，agent 核对后直接用。〈〉里是脚本不知道、要 agent 补的。"""
+    dup_names = _dup_names(rep)
+    entries = _entries(rep.items, ACT) + _entries(rep.items, WARN)
+    stopped = misconfigured = 0
+    rows, down, tidy, others, asks = [], [], {}, [], []
+    for n, (_, its, code) in enumerate(entries, 1):
+        it, who = its[0], _who(its, dup_names, full=True)
+        found = [f for f in it.ranked() if f.advice not in DOWN_ADVICE]
+        down += [f"{n} {who}：{f.headline}" for f in it.ranked() if f.advice in DOWN_ADVICE]
+        if not found:
+            continue
+        top = found[0]
+        what = top.headline + (f" 等 {len(found)} 个问题" if len(found) > 1 else "")
+        if top.severity == ACT:
+            stopped, misconfigured = (stopped + 1, misconfigured) if top.rank <= 40 else (stopped, misconfigured + 1)
+            impact = [x.impact if len(its) == 1 else f"{_short_name(x, dup_names)} {x.impact}" for x in its if x.impact]
+            if len(impact) < len(its):
+                impact.append("〈没登记，按用途推断，写明是推断〉")
+            reasons = dict.fromkeys(_reason(x, x.top() if code else top) for x in its)
+            rows.append(f"{n}｜{who}｜{what}｜原因：{'；'.join(reasons)}｜影响：{'；'.join(impact)}"
+                        + (f"｜下次运行：{it.next_run}" if it.next_run else ""))
+        elif all(f.code in TIDY or f.code in TIDY_IF_OFF for f in found):
+            kinds = "、".join(dict.fromkeys(TIDY.get(f.code, TIDY["disabled"]) for f in found))
+            names = "、".join(name for name, _ in it.facts) if it.kind == "residue" else ""      # 名字写在他看得见的地方，他说「残留文件挪走」就不用再问一次
+            tidy.setdefault(kinds + (f"（{names}）" if names else ""), []).append(str(n))
+        else:
+            others.append(f"{n} {who}：{what}")
+        ask = [(f"{f.headline}，" if it.kind == "hermes" else "") + m.group(1) for f in found
+               for m in [re.match(r"需要你定：(.*?？|[^。]*)", GROUP_TEXT[code][1] if code else f.advice)] if m]
+        if ask:
+            asks.append(f"{n} {who}：{''.join(ask)}")
+
+    blind = [_short_name(it, dup_names) for it in rep.items if it.blind]
+    told = [f"{stopped} 个停了或失败了" if stopped else "没有停了或失败的"]
+    if misconfigured:
+        told.append(f"另有 {misconfigured} 项配置问题")
+    L = ["给常浩的回复草稿（对着报告核对，补上〈〉里的再用；编号和报告一致，别重新编）：",
+         f"结论：{'，'.join(told)}；"
+         + (f"和上次比新出现 {rep.new_count} 个问题、恢复 {len(rep.resolved)} 个" if rep.previous else "没有上次报告可比")
+         + ("；有没查全的，见报告「说明与盲区」" if len(rep.notes) > bool(blind) else "") + f"。报告：{report_path}", *rows]
+    if down:
+        L.append("电脑没开着造成的，多半不用处理（推断）：" + "；".join(down))
+    if others:
+        L.append("注意：" + "；".join(others[:5]) + (f"；另有 {len(others) - 5} 项见报告" if len(others) > 5 else ""))
+    if tidy:
+        L.append("顺手整理：" + "；".join(f"{'、'.join(numbers)} {kind}" for kind, numbers in tidy.items()))
+    if blind:
+        L.append("\n看不出有没有按时跑（没配输出日志）：" + "、".join(blind))   # 空一行：别让人读成上面哪一条里的
+    if asks:
+        L += ["需要你定：", *asks]
+    if entries:
+        L.append("回编号就行。每条我先说做什么、会不会对外发东西、怎么回退，你同意再动。")
+    return _tilde_home("\n".join(L), rep.home)
+
+
 def _tilde_home(text: str, home: str) -> str:
     if home and home != "/":
         text = re.sub(re.escape(home) + r"(?=/|\b)", "~", text)
@@ -2369,7 +2659,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--agents-dir", help="要检查的 LaunchAgents 目录（默认 ~/Library/LaunchAgents）")
     ap.add_argument("--no-hermes", action="store_true", help="不检查 hermes 定时任务")
     ap.add_argument("--no-crontab", action="store_true", help="不检查 crontab")
+    ap.add_argument("--explain-config", action="store_true", help="打印每个配置键的作用和默认值，不体检")
     a = ap.parse_args(argv)
+    if a.explain_config:
+        for key, (default, text) in CONFIG_KEYS.items():
+            print(f"{key}（默认 {json.dumps(default, ensure_ascii=False)}）：{text}")
+        return 0
 
     home = Path.home()
     cfg = load_config(Path(a.config).expanduser() if a.config else None)
@@ -2400,6 +2695,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"报告：{out}")
     print(f"需要处理 {len(_entries(rep.items, ACT))} 项，注意 {len(_entries(rep.items, WARN))} 项，"
           f"正常 {tiers.count(OK)} 项。")
+    try:
+        print("\n" + render_reply(rep, out))
+    except Exception as e:   # 报告已经写好了：草稿拼不出来不算体检失败，每周推送认的是退出码
+        print(f"回复草稿没拼出来（{type(e).__name__}），照报告写。", file=sys.stderr)
     return 0
 
 
