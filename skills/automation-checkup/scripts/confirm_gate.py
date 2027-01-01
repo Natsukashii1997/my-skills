@@ -2,10 +2,10 @@
 """体检会话里的闸：启停、结束进程、改配置、手动触发，常浩点名了这一个才放行。
 
 SKILL.md 的 frontmatter 把它挂成 PreToolUse 钩子，只在用了本 skill 的会话里生效。它只会拦，不替任何操作批准。
-他那句话是同意、叫停还是带条件，他说的编号、叫法指的是清单上哪一条，都由会话读；这里不猜，也不读会话写的清单。这里只核对程序查得准的五件事：
+他那句话是同意、叫停还是带条件，他说的编号指的是清单上哪一条，都由会话读；这里不猜，也不去认会话写的清单怎么排、第几条是谁。这里只核对程序查得准的五件事：
 命令末尾 `# 他说：「…」` 抄的真是他的话，整句没掐头去尾；命令动的每一个，他都点到了；他后来又说过话的，会话看过；改配置之前留了底；不删，只挪。
-点到了，是他话里就写着任务名、文件名、进程号；或者会话写 `叫它：「3」`，指出他用的编号、叫法：它原样在他这句话里，是编号，或者不是「都处理」「看着办」这种谁都指不出的词，不是文件名，也不是别的登记任务的名字。一个编号、一个叫法只指一个。
-只回了「可以」的，再写 `问过：「…」`：他答的那次答复里有这句问话，问话里写着这一个（任务名、「第 N 条」，或者会话指出的叫法），没并着写别的登记过的任务，也没有第二个「第 N 条」。
+点到了，是他话里就写着任务名、文件名、进程号；或者会话写 `叫它：「3」`，指出他用的编号、叫法：它原样在他这句话里，不是文件名，也不是别的登记任务的名字；不是编号的，还得是他看过的某一行里和这个对象的名字写在一起的词，不能是「都处理」「没问题」这种谁都指不出的话。一个编号、一个叫法只指一个。
+只回了「可以」的，再写 `问过：「…」`：他答的那次答复里有这句问话（带问号或「吗」），问话里写着这一个（任务名、「第 N 条」，或者会话指出的叫法），没并着写别的登记过的任务，也没有第二个「第 N 条」。问话里只有编号、叫法的，一句只放行一个对象。
 多拦只是多问一句。
 """
 import filecmp
@@ -47,13 +47,16 @@ NUMBER = rf"(?<![a-z0-9_.:/#-])(\d{{1,3}})(?![a-z0-9_%]|[.:/-]\d|\s*{COUNTED})"
 SIGN_OFF = re.compile(r"(?m)^\W*(?:当前状态|下一步|主线)\W.*$")
 # 动作词、语气词：光是这些字的，不能当成谁的叫法
 PLAIN = ("重新加载|重新启动|重启|补跑|重跑|停掉|停用|启动|启用|加载|处理|解决|搞定|修复|修好|恢复|挪走|移走|归档|批准|删掉|清理|清掉|整理|下线|关掉|打开|更新|残留|文件|那个|这个|那条|这条|全部|帮我|麻烦|一下|一起|"
-         "直接|现在|马上|赶紧|任务|可以|同意|没问题|谢谢|按你说的|照你说的|按推荐|按建议|照做|以及|还有|好的|一次|起来|再起|ok|[跑停修挪删清关开装弄搞做改请你先就只把也都全再下吧呗啊呀哈哦嗯啦了嘛的掉好行和跟与及那这第条号项个两几哪]")
+         "直接|现在|马上|赶紧|任务|可以|同意|没问题|谢谢|按你说的|照你说的|按你的|按推荐|按建议|照做|照办|这么办|交给你|继续|随便|统统|所有|都行|以及|还有|好的|一次|起来|再起|ok|[跑停修挪删清关开装弄搞做改请你先就只把也都全再下吧呗啊呀哈哦嗯啦了嘛的掉好行和跟与及那这第条号项个两几哪]")
 # 说的是残留文件；光说「都挪走」「你看着办」的，去掉这些字以后不能再剩别的
 LEFTOVER = re.compile(r"残留|旧(?:的|文件|配置|备份)|(?:没用|不用|多余|废弃)的?(?:文件|配置|备份)|没在用|备份文件(?!夹)|(?<![a-z0-9])bak(?![a-z0-9])|\.disabled|(?:挪|移|清|收|整理|归档)[^,。;:!?]{0,8}文件(?!夹)")
-BLANKET = re.compile(r"你?看着[办来弄]|你来?[定决]定?|随你|听你的|没意见|剩下|其[他余]|备份文件夹|[一二两几这那]个?|收起来?|[移到走来嗯对的]")
+BLANKET = re.compile(r"你?看着[办来弄]?|你来?[定决]定?|随你|听你的|没意见|剩下|其[他余]|备份文件夹|[一二两几这那]个?|收起来?|[移到走来嗯对的]")
 OTHERWISE = re.compile("重启|重新|重跑|补跑|加载|停|启|修|装|打开|关|跑|更新|恢复")      # 说的是别的动作，不是「都处理」
 A_FILE = re.compile(r"(?=[\d.]*[^\W\d])[\w-]+(?:\.[\w-]+)+")
 NUMERALS = "一二三四五六七八九"
+WORDS, CHARS = PLAIN.rsplit("|", 1)
+# 整词先认，再去零碎的字：先去掉「没」「一」，「没问题」「一起」就认不出了
+EMPTY = re.compile(rf"{WORDS}|{BLANKET.pattern}|{CHARS}|[要吗还是不没会能有在等已么呢]|\d+|[\W_]+")
 
 
 def names_of(base):
@@ -333,17 +336,50 @@ def says(text, names):
 
 
 def vague(word):
-    """谁都指不出的词：「重启」「都处理」「你看着办」「剩下的」。"""
-    return len(re.sub(r"[\W_]", "", word)) < 2 or plain(BLANKET.sub("", re.sub("[要吗还是不没会能有在等已么呢]", "", norm(word))))
+    """谁都指不出的词：「重启」「都处理」「没问题」「你看着办」「剩下的」。笼统话列不全，所以不是编号的叫法还要对得上他看过的东西，见 covers。"""
+    return len(re.sub(r"[\W_]", "", word)) < 2 or not EMPTY.sub("", norm(word))
 
 
-def pointed(nick, words, others):
-    """会话写的「叫它」够点几个：这个编号、这个叫法原样在他这句话里才算。「1-3」是三个，别的一个叫法只指一个；谁都指不出的词、文件名、别的任务的名字，不算叫法。
-    它指的是不是命令动的这一个，由会话对着给他看过的清单读，这里不核对。"""
-    numbers = [] if re.search(rf"\d\s*{COUNTED}", norm(nick)) else meant(re.sub(PLAIN, " ", norm(nick)))      # 「3 个都弄」是数量
+def numbers(nick):
+    """会话指的是编号，就是哪几个；不是编号返回空。「3 个都弄」是数量。"""
+    return [] if re.search(rf"\d\s*{COUNTED}", norm(nick)) else [*dict.fromkeys(meant(re.sub(PLAIN, " ", norm(nick))))]
+
+
+def covers(nick, words, names, others, lines):
+    """会话写的「叫它」算不算点到了这一个。这个词要原样在 words（他这句话，或者问他的那句）里，不是文件名，不是别的登记任务的名字。
+    是编号的：它对的是清单上哪一条，由会话读，这里不核对。
+    不是编号的：是这个对象自己的短名（push、gateway 这种平常词，光写在话里不算点名）；或者是照着给他看过的东西叫的，也就是他看过的某一行里，这个词和这个对象的名字写在一起。
+    「都处理」「没问题」这类话怎么说的都有，列不全，靠这一条挡。"""
     if not heard(nick, words) or A_FILE.search(norm(nick)) or any(says(norm(nick), some) for some in others):
-        return 0
-    return len(set(numbers)) or int(not vague(nick))
+        return False
+    return bool(numbers(nick)) or not vague(nick) and (says(norm(nick), names) or any(spelled(nick).search(line) and spot(frozenset(names)).search(line) for line in lines))
+
+
+def share(groups, names, keys):
+    """任务、它的配置、它的脚本算同一个对象。记下这个对象，返回每个对象各配得上什么。"""
+    for group in groups:
+        if group[0] & names:
+            group[0].update(names)
+            group[1].update(keys)
+            break
+    else:
+        groups.append([set(names), set(keys)])
+    return [list(keys) for _, keys in groups]
+
+
+def seats(wants):
+    """一个编号、一个叫法只给一个对象，够不够分。wants：每个对象配得上的几个。"""
+    taken = {}
+
+    def sit(i, tried):
+        for seat in wants[i]:
+            if seat not in tried:
+                tried.add(seat)
+                if seat not in taken or sit(taken[seat], tried):
+                    taken[seat] = i
+                    return True
+        return False
+    return all(sit(i, set()) for i in range(len(wants)))
 
 
 def cleared(words, message, names, others, last):
@@ -367,13 +403,18 @@ def refusal(note, found, transcript, home):
     if not quote:
         return (f"这一步会动他的电脑：{'、'.join(dict.fromkeys(f'{a} {t}'.strip() for a, t, _ in found))}。先停下问他：要处理的每一条都写清编号、任务名、动什么、会不会对外发东西、怎么回退；配置里带 RunAtLoad 的，一加载就会马上跑一次；要登录或换凭据的，得他自己来。他点名哪条再做哪条。"
                 "他已经点名的，用 Bash 执行，在命令末尾加注释 `# 他说：「照抄他点名的那句」`；那句里没写任务名、文件名的，再加 `叫它：「3」`，写他用的那个编号或叫法；他只回了「可以」的，再加 `问过：「照抄你问他的那句」`。「都处理」「你看着办」不算点名，只够挪列过清单的残留文件。"
-                "这里只核对原话，和点名的词在不在他话里；他是同意、叫停还是带条件，编号和叫法指的是清单上哪一条，都由你读，拿不准就问。")
-    said, listed = talk(transcript), [{*map(norm, names)} for names, _ in tasks(home)]
+                "这里只核对原话，和点名的词在不在他话里；他是同意、叫停还是带条件，编号指的是清单上哪一条，都由你读，拿不准就问。")
+    said, listed = talk(transcript), [{norm(n) for n in names if n.strip()} for names, _ in tasks(home)]
     hits = [i for i, (his, text, *_) in enumerate(said) if his and whole(quote, text)]
     if not hits:
         cut = next((text for his, text, *_ in reversed(said) if his and "".join(clauses(quote)) in "".join(clauses(text))), "")
         return f"抄整句，别掐头去尾。他那条的原文：{shown(cut)}。" if cut else f"在他的消息里找不到「{quote}」。要一字不差照抄他说过的话；他没说过，就先问他。"
-    leaning = []      # 这条命令里靠「叫它」点名的几个
+    slots = {}      # 「叫它」指出来的编号、叫法。同一个编号换个写法再写一遍，还是那一个
+    for nick in nicks:
+        for key in [("#", n) for n in numbers(nick)] or [("", "".join(clauses(nick)))]:
+            slots.setdefault(key, nick)
+    several = sorted(set(map(int, re.findall(r"第\s*(\d{1,3})\s*[条项]", digits(asked)))))      # 问话里写着第几条
+    leaning, posing, seen = [], [], {}      # 这条命令里靠「叫它」点名的、靠问话里的编号或叫法问过的；他看过的每一行
     for action, thing, names in found:
         at = max([i for i in hits if says(norm(said[i][2]), names) or any(heard(nick, said[i][2]) for nick in nicks)] or hits)   # 几道选择题答得一样的，看问的是它的那一题
         words = whole(quote, said[at][1])
@@ -384,27 +425,32 @@ def refusal(note, found, transcript, home):
         if not names or re.search("[$\2]", "".join(names)):
             return f"命令里看不出动的是哪一个（{action} {thing}）。把名字直接写进命令，别用变量。"
         last = answers[0] if answers else ""
-        named, room = says(norm(words), {n for n in names if not common(n)}), sum(pointed(nick, words, others) for nick in dict.fromkeys(nicks))
-        unlisted = action == "挪残留" and not named and not room and not any(says(norm(a), {norm(thing)}) for a in answers)
+        lines = seen[at] if at in seen else seen.setdefault(at, [norm(line) for text in answers for line in text.split("\n")])
+        named = says(norm(words), {n for n in names if not common(n)})
+        mine = {key for key, nick in slots.items() if covers(nick, words, names, others, lines)}
+        unlisted = action == "挪残留" and not named and not mine and not any(says(norm(a), {norm(thing)}) for a in answers)
         tidy = action == "挪残留" and not named and cleared(words, said[at][1], names, others, says(norm(last), {norm(thing)}))
-        fine = named or tidy or bool(room)
-        if room and not named and not tidy and not any(names & one for one in leaning):      # 靠叫法点名的：任务、它的配置、它的脚本算同一个
-            leaning.append(names)
+        fine = named or tidy or bool(mine)
+        short = bool(mine) and not named and not tidy and not seats(share(leaning, names, mine))      # 一个编号、一个叫法只指一个
         ask = norm(asked)
-        posed = "".join(clauses(asked)) in "".join(clauses(last)) and (says(ask, names) or bool(re.search(r"第\s*\d{1,3}\s*[条项]", digits(asked))) or any(pointed(nick, asked, others) for nick in nicks))
+        about = says(ask, names)
+        posed = ("".join(clauses(asked)) in "".join(clauses(last)) and bool(re.search("[?？吗]", asked))
+                 and (about or bool(several) or any(covers(nick, asked, names, others, lines) for nick in nicks)))
+        crowd = not fine and posed and not about and len(share(posing, names, ())) > 1      # 问话里的编号、叫法只问了一个
         mixed = sorted(max(sorted(some), key=len) for some in others if spot(frozenset(some)).search(ask)) if thing not in ("jobs.json", "crontab") else []   # 几个任务共用的表，本来就该写明改的是哪一个
         mixed = mixed if action != "结束进程" or len(mixed) > 1 else []      # 命令里只有进程号的，问话里写着的那一个任务就是它的主人
-        several = sorted(set(map(int, re.findall(r"第\s*(\d{1,3})\s*[条项]", digits(asked)))))      # 一句问话问了不止一条
-        mixed = mixed or [f"第 {n} 条" for n in several if len(several) > 1]
+        mixed = mixed or [f"第 {n} 条" for n in several if len(several) > 1]      # 一句问话问了不止一条
+        how = ("你写的「叫它」在这里不算数：" if nicks else "他用的是编号或别的叫法，注释里再加 `叫它：「3」`、`叫它：「他用的那个词」`：") + "这个词要原样在他这句话里；不是编号的，还得是给他看过的某一行里和这个任务的名字写在一起的词，不能是「没问题」这类笼统话、文件名、别的任务的名字。"
         reason = next(why for hit, why in (   # 从上往下，第一条对上的算数
             (newer and not whole(latest, newer[-1]), f"他后来又说了{'、'.join(map(shown, newer))}。逐句看有没有叫停、换一条、带条件：有就照他后来说的；都不影响这一步的，注释里再加 `后来：「照抄他最后那条里的一整句」`。"),
             (action == "删" and "删" not in quote, "不删，只挪：挪到 ~/Library/LaunchAgents.retired/<今天日期>/，并在同目录的 说明.txt 记一行怎么挪回。"),
             (unlisted, f"他看过的清单里没写出 {thing}。先把要挪的文件名一个个列给他看，再请他点头。"),
             (action == "挪残留" and not fine and not asked, f"他这句里看不出是让你挪 {thing}：没提残留、旧文件，或者点的是别的文件、别的任务。他用的是编号，注释里再加 `叫它：「7」`；不是在说它，就先问他。"),
-            (not fine and not asked, f"「{quote[:40]}」没点名是 {thing or action}（「都处理」「你看着办」不算点名）。他用的是编号或别的叫法，注释里再加 `叫它：「3」`、`叫它：「他用的那个词」`：这个词要原样在他这句话里。它指的是不是这一个，你对着给他看过的清单核准了再写，闸不替你核。他是在答你单独问的这一条，就加 `问过：「照抄你问他的那句」`。拿不准就先问，一次只问一条：任务名、做什么、会不会对外发东西、怎么回退，让他回「处理 <编号或名字>」。"),
-            (not fine and not posed, f"「问过」要照抄他答的那条消息里你问他的话，里面要写着 {thing or action}，或者「第 N 条」；写的是别的叫法，再加 `叫它：「那个叫法」`。没这么问过就先问。"),
-            (len(leaning) > room > 0 and not named and not tidy, f"「叫它」指出来的编号、叫法只够点 {room} 个，这条命令靠它点名的不止：没点名是 {thing or action}。一个编号、一个叫法只指一个任务；他点到了的，补上他用的那个词；没点到的先问他。"),
+            (not fine and not asked, f"「{quote[:40]}」没点名是 {thing or action}（「都处理」「你看着办」不算点名）。{how}编号指的是不是这一个，你对着给他看过的清单核准了再写，闸不替你核。他是在答你单独问的这一条，就加 `问过：「照抄你问他的那句」`。拿不准就先问，一次只问一条：任务名、做什么、会不会对外发东西、怎么回退，让他回「处理 <编号或名字>」。"),
+            (short, f"「叫它」指出来的编号、叫法不够分：没点名是 {thing or action}。一个编号、一个叫法，一条命令里只算一个对象；它下面真有几个的（比如一条里列着几个残留文件），拆开，一条命令动一个。他没点到的先问他。"),
+            (not fine and not posed, f"「问过」要照抄他答的那条消息里你问他的那句问话（带问号或「吗」），里面要写着 {thing or action}，或者「第 N 条」；写的是别的叫法，再加 `叫它：「那个叫法」`。没这么问过就先问。"),
             (not fine and mixed, f"你问他的那句里还写着 {'、'.join(mixed[:3])}，他只回了「{quote[:40]}」，看不出是哪一个。一次只问一条：单独问这一条，或者请他回「处理 <编号或名字>」。"),
+            (crowd, f"你问他的那句只问了一个，这条命令靠它放行的不止一个：没问过的是 {thing or action}。一次只问一条，问到哪条做哪条，一条命令只做问过的那一个。"),
             (action == "没备份就改", f"先备份再改：同一条命令里先把 {thing} 拷一份到 ~/Library/LaunchAgents.retired/<今天日期>/，在同目录的 说明.txt 记一行怎么放回去，用 && 接着改。改完先 `plutil -lint`，通过了再重新加载；`bootout` 之后等它卸完再 `bootstrap`。"),
             (True, "")) if hit)
         if reason:

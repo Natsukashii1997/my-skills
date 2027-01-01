@@ -2370,7 +2370,7 @@ def _dup_names(rep: Report) -> set[str]:
 
 
 def _who(its: list[Item], dup_names: set[str], full: bool = False) -> str:
-    """full：带上任务名。回复里要带，他回「处理 1」时，点名的闸（confirm_gate.py）靠它对上是哪个任务。"""
+    """full：带上任务名。回复里要带：他用显示名叫它的时候，点名的闸（confirm_gate.py）要在同一行里看到显示名和任务名。"""
     names = [(_short_name(x, dup_names), x.label if full and x.kind == "job" else None) for x in its[:4]]
     return "、".join(f"{name}（{label}）" if label and label not in name else name for name, label in names) + ("等" if len(its) > 4 else "")
 
