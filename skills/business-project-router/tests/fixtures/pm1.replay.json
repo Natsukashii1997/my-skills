@@ -1,0 +1,321 @@
+{
+  "planFormat": "bpr-plan/1",
+  "plan": {
+    "localId": "REPLAY-20261218-PM1",
+    "objectId": "DEMO-PLAN-PM1",
+    "projectId": "DEMO-PM1",
+    "projectIdState": "existing-demo",
+    "revision": 2,
+    "asOf": "2026-12-18T17:30:00+08:00",
+    "startOn": "2026-12-21",
+    "sourceMode": "demo",
+    "visibility": "work",
+    "baselineState": "pending-calibration",
+    "ownerDecision": "none",
+    "evidenceRefs": [
+      {
+        "ref": "C-project#PM1",
+        "locator": "inputs/C-project.json#data.projects[0]",
+        "at": "2026-12-18T17:30:00+08:00"
+      }
+    ],
+    "gaps": [
+      {
+        "what": "样本只给了里程碑名、到期日、预计验收日和验收权威，没给首期包含哪些功能点、谁在一线用",
+        "affects": "任务工期和使用证据的写法都是估计",
+        "canProceed": true,
+        "minimalFix": "给出首期功能点清单和试用人"
+      }
+    ]
+  },
+  "calendar": {
+    "workdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "description": "周一至周五为工作日，示例期间无其他节假日"
+  },
+  "people": [
+    {
+      "id": "colleague-a",
+      "label": "同事甲"
+    },
+    {
+      "id": "frontline",
+      "label": "一线试用人"
+    },
+    {
+      "id": "biz-owner",
+      "label": "业务负责人"
+    }
+  ],
+  "charter": {
+    "name": "模拟侧边栏首期交付（回放）",
+    "classification": "new-project",
+    "classificationReason": "既有项目的回放：项目已存在，编号沿用 DEMO-PM1，这里重排的是首期里程碑从交付到业务验收的后半段。",
+    "projectType": "功能型",
+    "problem": "首期到期日当天，功能清单写「测试中」，群里有人说「已上线」，预计下一个工作日验收。上线、有人用、业务验收被当成一件事在排。",
+    "baseline": "截至 12-18 17:30：里程碑状态「待验收」，开发状态以功能清单为准，验收以业务负责人为准。首期有哪些功能点样本没给。",
+    "goal": "模拟侧边栏首期交付并通过业务验收：上线、一线真实使用、业务验收各有各的证据。",
+    "deadline": "2026-12-21",
+    "deadlineBasis": "样本里的预计验收日。原承诺的到期日是 12-18，截至时已是当天下班前。",
+    "owner": "colleague-a",
+    "stakeholders": [
+      "业务负责人：验收权威",
+      "一线试用人：真实使用的证据来源",
+      "开发方：开发状态以功能清单为准"
+    ],
+    "constraints": {
+      "fixed": [
+        "开发状态只认功能清单，群里说上线不算",
+        "验收只认业务负责人"
+      ],
+      "movable": [
+        "一线试用几天算数",
+        "返修留不留、留几天",
+        "预计验收日 12-21"
+      ]
+    },
+    "outOfScope": [
+      "不判断现在到底上线没有，那是核实进度的事",
+      "不排二期",
+      "不评价开发方"
+    ],
+    "acceptanceEvidence": [
+      "功能清单上首期功能点的状态是「已上线」",
+      "一线使用记录：谁、哪天、用了哪个功能、遇到什么",
+      "业务负责人按验收标准逐条给出的结论"
+    ],
+    "assumptions": [
+      {
+        "id": "A1",
+        "text": "测试收尾还要 1 个工作日。",
+        "affects": [
+          "DEMO-PM1-T01"
+        ],
+        "ifWrong": "每多一天，后面全部顺延一天。"
+      },
+      {
+        "id": "A2",
+        "text": "一线连续用满 2 个工作日才算有使用证据。",
+        "affects": [
+          "DEMO-PM1-T03"
+        ],
+        "ifWrong": "如果 1 天就算数，验收可以早 1 个工作日。"
+      },
+      {
+        "id": "A3",
+        "text": "按一线反馈返修留 1 个工作日。",
+        "affects": [
+          "DEMO-PM1-T04"
+        ],
+        "ifWrong": "问题多的话 1 天不够，验收再顺延。"
+      },
+      {
+        "id": "A4",
+        "text": "试用人和业务负责人每个工作日都有空。",
+        "affects": [
+          "DEMO-PM1-T03",
+          "DEMO-PM1-T05"
+        ],
+        "ifWrong": "按实际档期重排。"
+      }
+    ],
+    "questions": [
+      {
+        "ask": "12-21 那次「验收」，要的是上线确认，还是业务验收？",
+        "default": "业务验收，所以排到 12-28",
+        "changes": "如果只是上线确认，12-22 就能给；但那不能记成已验收"
+      }
+    ]
+  },
+  "items": [
+    {
+      "itemId": "DEMO-PM1-M1",
+      "type": "milestone",
+      "name": "首期交付",
+      "owner": "colleague-a",
+      "commitDate": "2026-12-18",
+      "preconditions": "首期功能点开发完成，进入测试",
+      "deliverable": "首期功能在一线可用，附交付清单、使用记录、验收结论",
+      "acceptanceCriteria": [
+        "交付清单逐条对得上功能清单里的首期功能点",
+        "功能清单上这些功能点的状态都是「已上线」",
+        "至少一名一线试用人连续 2 个工作日的使用记录",
+        "业务负责人逐条给出通过或返修"
+      ],
+      "acceptanceBy": "biz-owner"
+    },
+    {
+      "itemId": "DEMO-PM1-T01",
+      "type": "task",
+      "milestoneId": "DEMO-PM1-M1",
+      "kind": "work",
+      "gate": "delivery",
+      "name": "测试收尾，提交交付清单",
+      "owner": "colleague-a",
+      "durationDays": 1
+    },
+    {
+      "itemId": "DEMO-PM1-T02",
+      "type": "task",
+      "milestoneId": "DEMO-PM1-M1",
+      "kind": "work",
+      "gate": "launch",
+      "name": "上线，并把功能清单里首期功能点改成「已上线」",
+      "owner": "colleague-a",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-PM1-T01"
+      ]
+    },
+    {
+      "itemId": "DEMO-PM1-T03",
+      "type": "task",
+      "milestoneId": "DEMO-PM1-M1",
+      "kind": "work",
+      "gate": "adoption",
+      "name": "一线连续使用并留使用记录",
+      "owner": "frontline",
+      "durationDays": 2,
+      "dependsOnItems": [
+        "DEMO-PM1-T02"
+      ]
+    },
+    {
+      "itemId": "DEMO-PM1-T04",
+      "type": "task",
+      "milestoneId": "DEMO-PM1-M1",
+      "kind": "buffer",
+      "name": "按一线反馈返修",
+      "owner": "colleague-a",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-PM1-T03"
+      ]
+    },
+    {
+      "itemId": "DEMO-PM1-T05",
+      "type": "task",
+      "milestoneId": "DEMO-PM1-M1",
+      "kind": "acceptance",
+      "gate": "business-acceptance",
+      "name": "业务负责人按标准逐条验收",
+      "owner": "biz-owner",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-PM1-T04"
+      ]
+    }
+  ],
+  "options": [
+    {
+      "id": "O1",
+      "kind": "cut-scope",
+      "label": "试用减到 1 天，不留返修",
+      "cost": "使用证据只有一天，撑不起「一线在用」；一线提的问题没有时间改，验收时要么带着问题过，要么返修后再验一次。即便如此也赶不上 12-21。",
+      "patch": {
+        "removeItems": [
+          "DEMO-PM1-T04"
+        ],
+        "items": {
+          "DEMO-PM1-T03": {
+            "durationDays": 1
+          },
+          "DEMO-PM1-M1": {
+            "reworkWaiver": "压缩方案不留返修，问题带到验收",
+            "acceptanceCriteria": [
+              "交付清单逐条对得上功能清单里的首期功能点",
+              "功能清单上这些功能点的状态都是「已上线」",
+              "至少一名一线试用人 1 个工作日的使用记录",
+              "业务负责人逐条给出通过或返修"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "O2",
+      "kind": "add-resource",
+      "label": "测试收尾和上线同一天做完，业务负责人在试用第二天同步验收",
+      "cost": "同事甲当天两件事各半天，任何一件超时就顺延；业务负责人边用边验，返修要等验收后再补，等于把返修推到验收之后。仍赶不上 12-21。",
+      "patch": {
+        "removeItems": [
+          "DEMO-PM1-T04"
+        ],
+        "items": {
+          "DEMO-PM1-T01": {
+            "load": 0.5
+          },
+          "DEMO-PM1-T02": {
+            "load": 0.5,
+            "dependsOnItems": [
+              {
+                "itemId": "DEMO-PM1-T01",
+                "sameDay": true
+              }
+            ]
+          },
+          "DEMO-PM1-T05": {
+            "dependsOnItems": [
+              {
+                "itemId": "DEMO-PM1-T03",
+                "sameDay": true
+              }
+            ]
+          },
+          "DEMO-PM1-M1": {
+            "reworkWaiver": "返修推到验收之后"
+          }
+        }
+      }
+    },
+    {
+      "id": "O3",
+      "kind": "extend",
+      "label": "验收排到 12-28",
+      "recommended": true,
+      "recommendReason": "三个门槛都有证据的最早日期就是 12-28；12-22 可以先报「已上线」，但不能报「已验收」。",
+      "cost": "比预计验收日晚 5 个工作日，比原到期日晚 6 个工作日。这段时间对外只能说已上线、试用中。",
+      "patch": {
+        "setDeadline": "2026-12-28"
+      }
+    }
+  ],
+  "changeLog": [
+    {
+      "revision": 2,
+      "at": "2026-12-18T17:30:00+08:00",
+      "reason": "修订 1 是总控代出的模拟件（只有一个里程碑、没有任务）。本修订按计划交付分支重排：保留里程碑编号 DEMO-PM1-M1，补上交付确认、上线、真实使用、业务验收四个门槛和返修余量。",
+      "changes": [
+        {
+          "itemId": "DEMO-PM1-M1",
+          "why": "补全前置条件、交付物、可检验标准"
+        },
+        {
+          "itemId": "DEMO-PM1-T01",
+          "why": "新增：交付确认"
+        },
+        {
+          "itemId": "DEMO-PM1-T02",
+          "why": "新增：上线，只认功能清单"
+        },
+        {
+          "itemId": "DEMO-PM1-T03",
+          "why": "新增：真实使用"
+        },
+        {
+          "itemId": "DEMO-PM1-T04",
+          "why": "新增：返修余量"
+        },
+        {
+          "itemId": "DEMO-PM1-T05",
+          "why": "新增：业务验收"
+        }
+      ]
+    }
+  ]
+}

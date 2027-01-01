@@ -1,0 +1,286 @@
+{
+  "planFormat": "bpr-plan/1",
+  "plan": {
+    "localId": "REPLAY-20261218-PM2",
+    "objectId": "DEMO-PLAN-PM2",
+    "projectId": "DEMO-PM2",
+    "projectIdState": "existing-demo",
+    "revision": 1,
+    "asOf": "2026-12-18T17:30:00+08:00",
+    "startOn": "2026-12-21",
+    "sourceMode": "demo",
+    "visibility": "work",
+    "baselineState": "pending-calibration",
+    "ownerDecision": "none",
+    "evidenceRefs": [
+      {
+        "ref": "C-project#PM2",
+        "locator": "inputs/C-project.json#data.projects[1]",
+        "at": "2026-12-18T17:30:00+08:00"
+      }
+    ],
+    "gaps": [
+      {
+        "what": "样本没写这个项目谁验收、口径谁说了算",
+        "affects": "口径决定和验收的负责人是角色占位",
+        "canProceed": true,
+        "minimalFix": "指明口径负责人和验收人"
+      },
+      {
+        "what": "样本只举了退款跨月这一个口径问题，首期有多少指标、别的指标对没对过账都不知道",
+        "affects": "对账和差异解释的工期是估计",
+        "canProceed": true,
+        "minimalFix": "给出首期指标清单和已对账范围"
+      }
+    ]
+  },
+  "calendar": {
+    "workdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "description": "周一至周五为工作日，示例期间无其他节假日"
+  },
+  "people": [
+    {
+      "id": "colleague-a",
+      "label": "同事甲"
+    },
+    {
+      "id": "biz-owner",
+      "label": "业务负责人"
+    }
+  ],
+  "charter": {
+    "name": "模拟经营看板首期交付（回放）",
+    "classification": "new-project",
+    "classificationReason": "既有项目的回放：项目已存在，编号沿用 DEMO-PM2，这里重排的是首期里程碑。",
+    "projectType": "指标型",
+    "problem": "首期到期日当天发现：退款指标的口径是「按实际退款月」，样表却按订单月统计。12 月退的 11 月订单，两边数对不上。口径没对齐就谈交付，交出去的数没法用。",
+    "baseline": "截至 12-18 17:30：首期到期日就是当天；口径文字是「实际退款月」，样表做法是「订单月」；有没有做过对账、差异有没有解释，样本没给。",
+    "goal": "模拟经营看板首期交付：每个指标的口径定稿、样例、对账和差异解释都齐了，再由业务负责人验收。",
+    "deadline": "2026-12-18",
+    "deadlineBasis": "样本里的到期日，截至时已是当天下班前。",
+    "owner": "colleague-a",
+    "stakeholders": [
+      "业务负责人：定口径、验收",
+      "看数的人：拿到的数要能和来源系统对上"
+    ],
+    "constraints": {
+      "fixed": [
+        "口径没定稿之前不出对账结论",
+        "已定稿的口径要改，必须新开指标版本，不能悄悄改样表"
+      ],
+      "movable": [
+        "首期包含哪些指标",
+        "到期日 12-18"
+      ]
+    },
+    "outOfScope": [
+      "不判断退款该按哪个月算，那是口径负责人的决定",
+      "不改来源系统",
+      "不排二期指标"
+    ],
+    "acceptanceEvidence": [
+      "指标定义文档：退款指标写明按哪个月统计，并有定稿记录",
+      "样表里有一行「12 月退款、11 月订单」的样例，落在口径规定的月份",
+      "同一期间的对账表：看板数、来源系统数、差值",
+      "每条差异的解释和证据，跨月退款单列"
+    ],
+    "assumptions": [
+      {
+        "id": "A1",
+        "text": "口径由业务负责人定，1 个工作日能定下来。",
+        "affects": [
+          "DEMO-PM2-T01"
+        ],
+        "ifWrong": "口径定不下来，后面的样例、对账全部停着，每拖一天顺延一天。"
+      },
+      {
+        "id": "A2",
+        "text": "样表重出、对账、差异解释各 1 个工作日。",
+        "affects": [
+          "DEMO-PM2-T02",
+          "DEMO-PM2-T03",
+          "DEMO-PM2-T04"
+        ],
+        "ifWrong": "指标多的话每项都不止一天。"
+      },
+      {
+        "id": "A3",
+        "text": "同事甲和业务负责人每个工作日都有空。",
+        "affects": [],
+        "ifWrong": "按实际档期重排。"
+      }
+    ],
+    "questions": [
+      {
+        "ask": "退款指标维持「按实际退款月」，还是改成按订单月？",
+        "default": "维持实际退款月，样表按它重出",
+        "changes": "改口径要新开指标版本，历史数也要重出，工期不止现在这些"
+      }
+    ]
+  },
+  "items": [
+    {
+      "itemId": "DEMO-PM2-M2",
+      "type": "milestone",
+      "name": "首期交付",
+      "owner": "colleague-a",
+      "commitDate": "2026-12-18",
+      "preconditions": "首期指标清单已定",
+      "deliverable": "首期看板，附指标定义、样表、对账表、差异解释",
+      "acceptanceCriteria": [
+        "退款指标的统计月份有书面定稿",
+        "样表按定稿口径重出，含一行跨月退款样例",
+        "看板数和来源系统数做过同期间对账",
+        "每条差异都有解释和证据，没有「待查」"
+      ],
+      "acceptanceBy": "biz-owner"
+    },
+    {
+      "itemId": "DEMO-PM2-T01",
+      "type": "task",
+      "milestoneId": "DEMO-PM2-M2",
+      "kind": "decision",
+      "gate": "metric-definition",
+      "name": "定退款指标按哪个月统计，书面定稿",
+      "owner": "biz-owner",
+      "durationDays": 1
+    },
+    {
+      "itemId": "DEMO-PM2-T02",
+      "type": "task",
+      "milestoneId": "DEMO-PM2-M2",
+      "kind": "work",
+      "gate": "sample",
+      "name": "按定稿口径重出样表，补一行跨月退款样例",
+      "owner": "colleague-a",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-PM2-T01"
+      ]
+    },
+    {
+      "itemId": "DEMO-PM2-T03",
+      "type": "task",
+      "milestoneId": "DEMO-PM2-M2",
+      "kind": "work",
+      "gate": "reconciliation",
+      "name": "同期间对账：看板数对来源系统数，逐指标列差值",
+      "owner": "colleague-a",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-PM2-T02"
+      ]
+    },
+    {
+      "itemId": "DEMO-PM2-T04",
+      "type": "task",
+      "milestoneId": "DEMO-PM2-M2",
+      "kind": "work",
+      "gate": "variance-explanation",
+      "name": "逐条解释差异并附证据，跨月退款单列",
+      "owner": "colleague-a",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-PM2-T03"
+      ]
+    },
+    {
+      "itemId": "DEMO-PM2-T05",
+      "type": "task",
+      "milestoneId": "DEMO-PM2-M2",
+      "kind": "buffer",
+      "name": "解释不成立的差异重查",
+      "owner": "colleague-a",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-PM2-T04"
+      ]
+    },
+    {
+      "itemId": "DEMO-PM2-T06",
+      "type": "task",
+      "milestoneId": "DEMO-PM2-M2",
+      "kind": "acceptance",
+      "gate": "business-acceptance",
+      "name": "业务负责人按标准逐条验收",
+      "owner": "biz-owner",
+      "durationDays": 1,
+      "dependsOnItems": [
+        "DEMO-PM2-T05"
+      ]
+    }
+  ],
+  "options": [
+    {
+      "id": "O1",
+      "kind": "cut-scope",
+      "label": "首期先不含退款指标",
+      "cost": "退款是这次唯一已知有口径问题的指标，拿掉它首期能交，但看板缺一块，看数的人会另找数。其余指标的样例、对账、差异解释一步也省不了，所以也赶不回 12-18。",
+      "patch": {
+        "removeItems": [
+          "DEMO-PM2-T01"
+        ],
+        "gateWaivers": [
+          {
+            "gate": "metric-definition",
+            "reason": "退款指标移出首期，其余指标口径无争议"
+          }
+        ],
+        "items": {
+          "DEMO-PM2-M2": {
+            "acceptanceCriteria": [
+              "首期指标清单里不含退款指标，并写明原因和补交时间",
+              "样表、对账表覆盖首期其余指标",
+              "每条差异都有解释和证据，没有「待查」"
+            ]
+          },
+          "DEMO-PM2-T02": {
+            "name": "按现行口径核对其余指标的样表"
+          }
+        }
+      }
+    },
+    {
+      "id": "O2",
+      "kind": "add-resource",
+      "label": "加一个人，对账和差异解释同一天做完",
+      "cost": "要再占一个懂数的人一天。对账和解释并行，解释的人拿到的差异清单是边出边看的，容易漏。只省 1 个工作日，仍赶不回 12-18。",
+      "patch": {
+        "people": {
+          "helper": {
+            "label": "对账协助人"
+          }
+        },
+        "items": {
+          "DEMO-PM2-T04": {
+            "owner": "helper",
+            "dependsOnItems": [
+              {
+                "itemId": "DEMO-PM2-T03",
+                "sameDay": true
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "O3",
+      "kind": "extend",
+      "label": "首期顺延到 12-28",
+      "recommended": true,
+      "recommendReason": "到期日当天才发现口径和样表不一致，哪种做法都回不到 12-18；延到 12-28 是口径、样例、对账、解释、验收都走一遍的最早日期。",
+      "cost": "比到期日晚 6 个工作日。前提是口径 12-21 当天定下来，定不下来就继续顺延。",
+      "patch": {
+        "setDeadline": "2026-12-28"
+      }
+    }
+  ],
+  "changeLog": []
+}
