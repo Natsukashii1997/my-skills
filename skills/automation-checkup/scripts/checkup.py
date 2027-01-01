@@ -2563,7 +2563,7 @@ def render_reply(rep: Report, report_path: Path) -> str:
     dup_names = _dup_names(rep)
     entries = _entries(rep.items, ACT) + _entries(rep.items, WARN)
     stopped = misconfigured = 0
-    rows, down, tidy, kinds, others, asks = [], [], [], [], [], []
+    rows, down, tidy, others, asks = [], [], {}, [], []
     for n, (_, its, code) in enumerate(entries, 1):
         it, who = its[0], _who(its, dup_names, full=True)
         found = [f for f in it.ranked() if f.advice not in DOWN_ADVICE]
@@ -2581,8 +2581,9 @@ def render_reply(rep: Report, report_path: Path) -> str:
             rows.append(f"{n}｜{who}｜{what}｜原因：{'；'.join(reasons)}｜影响：{'；'.join(impact)}"
                         + (f"｜下次运行：{it.next_run}" if it.next_run else ""))
         elif all(f.code in TIDY or f.code in TIDY_IF_OFF for f in found):
-            tidy.append(str(n))
-            kinds += [TIDY.get(f.code, TIDY["disabled"]) for f in found]
+            kinds = "、".join(dict.fromkeys(TIDY.get(f.code, TIDY["disabled"]) for f in found))
+            names = "、".join(name for name, _ in it.facts) if it.kind == "residue" else ""      # 名字写在他看得见的地方，他说「残留文件挪走」就不用再问一次
+            tidy.setdefault(kinds + (f"（{names}）" if names else ""), []).append(str(n))
         else:
             others.append(f"{n} {who}：{what}")
         ask = [(f"{f.headline}，" if it.kind == "hermes" else "") + m.group(1) for f in found
@@ -2603,9 +2604,9 @@ def render_reply(rep: Report, report_path: Path) -> str:
     if others:
         L.append("注意：" + "；".join(others[:5]) + (f"；另有 {len(others) - 5} 项见报告" if len(others) > 5 else ""))
     if tidy:
-        L.append(f"顺手整理：{'、'.join(tidy)}（{'、'.join(dict.fromkeys(kinds))}）")
+        L.append("顺手整理：" + "；".join(f"{'、'.join(numbers)} {kind}" for kind, numbers in tidy.items()))
     if blind:
-        L.append("\n看不出有没有按时跑（没配输出日志）：" + "、".join(blind))   # 空一行：紧跟在编号后面，点名闸会当成那一条里的
+        L.append("\n看不出有没有按时跑（没配输出日志）：" + "、".join(blind))   # 空一行：别让人读成上面哪一条里的
     if asks:
         L += ["需要你定：", *asks]
     if entries:

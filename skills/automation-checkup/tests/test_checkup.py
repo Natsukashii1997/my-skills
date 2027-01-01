@@ -1841,7 +1841,7 @@ class ReplyTests(unittest.TestCase):
         self.assertIn("没有停了或失败的，另有 1 项配置问题", both)
 
     def test_tidy_and_notes(self):
-        self.assertRegex(self.line("顺手整理："), r"^顺手整理：\d+、\d+、\d+（已停用的任务、残留文件）$")
+        self.assertRegex(self.line("顺手整理："), r"^顺手整理：\d+、\d+ 已停用的任务；\d+ 残留文件（ai\.hermes\.gateway\.plist\.bak、cn\.old-thing\.plist\.disabled）$")      # 文件名列给他看，点名闸才认
         self.assertRegex(self.line("注意："), r"^注意：\d+ 飞书网关 Hermes（ai\.hermes\.gateway）：在跑，但崩溃重启过 等 2 个问题；"
                                              r"\d+ NiumaHome 牛马之家（cn\.niuma-home\.worker）：2 小时没跑$")
         many = [self.item(f"任务{i}", (WARN, "log_big", "日志文件太大", "清空。", 70)) for i in range(7)]
@@ -1851,7 +1851,7 @@ class ReplyTests(unittest.TestCase):
         # 停用了的才会把缺文件降成「注意」：算整理。整理类和别的问题混在一项里，就不算
         off = self.item("甲", (WARN, "zombie", "脚本已经不在了", "需要你定：还要吗？", 58), (WARN, "naming_mismatch", "文件名和任务名不一致", "改名。", 80))
         text = checkup.render_reply(self.report_of(off), Path("/none/r.md"))
-        self.assertIn("顺手整理：1（已停用的任务、文件名和任务名不一致）", text)
+        self.assertIn("顺手整理：1 已停用的任务、文件名和任务名不一致", text)
         off.add(WARN, "log_big", "日志文件太大", "日志太大。", "清空。", 70)
         text = checkup.render_reply(self.report_of(off), Path("/none/r.md"))
         self.assertNotIn("顺手整理", text)
