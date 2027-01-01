@@ -406,8 +406,8 @@ def refusal(note, found, transcript, home):
     quote, asked, latest = marked("他说"), marked("问过"), marked("后来")
     nicks = re.findall(r"叫它[:：]\s*「([^「」]+)」", note)
     if not quote:
-        return (f"这一步会动他的电脑：{'、'.join(dict.fromkeys(f'{a} {t}'.strip() for a, t, _ in found))}。先停下问他：要处理的每一条都写清编号、任务名、动什么、会不会对外发东西、怎么回退；配置里带 RunAtLoad 的，一加载就会马上跑一次；要登录或换凭据的，得他自己来。他点名哪条再做哪条。"
-                "他已经点名的，用 Bash 执行，在命令末尾加注释 `# 他说：「照抄他点名的那句」`；那句里没写任务名、文件名的，再加 `叫它：「3」`，写他用的那个编号或叫法；他只回了「可以」的，再加 `问过：「照抄你问他的那句」`。「都处理」「你看着办」不算点名，只够挪列过清单的残留文件。"
+        return (f"这一步会动他的电脑：{'、'.join(dict.fromkeys(f'{a} {t}'.strip() for a, t, _ in found))}。先停下问他：要处理的每一条都写清编号、任务名、动什么、会不会对外发东西、怎么回退；要挪的残留文件把文件名一个个列出来，他没看过文件名的不能挪；配置里带 RunAtLoad 的，一加载就会马上跑一次；要登录或换凭据的，得他自己来。他点名哪条再做哪条。"
+                "他已经点名的，用 Bash 执行，在命令末尾加注释 `# 他说：「照抄他点名的那句」`；那句里没写任务名、文件名的，再加 `叫它：「3」`，写他用的那个编号或叫法；他只回了「可以」的，再加 `问过：「照抄你问他的那句」`。「都处理」「你看着办」不算点名，只够挪列过文件名的残留文件。"
                 "这里只核对原话，和点名的词在不在他话里；他是同意、叫停还是带条件，编号指的是清单上哪一条，都由你读，拿不准就问。")
     said, listed = talk(transcript), [{norm(n) for n in names if n.strip()} for names, _ in tasks(home)]
     hits = [i for i, (his, text, *_) in enumerate(said) if his and whole(quote, text)]
