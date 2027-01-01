@@ -293,6 +293,17 @@ class ConfirmGate(unittest.TestCase):
                 self.assertIn("没点名是", self.ask(RESTART, said, before=three, nick=nick))
         for nick in ("3", "3 个"):      # 说的是一共 3 个，不是第 3 条
             self.assertIn("没点名是", self.ask("launchctl stop cn.shop.push", "3 个都弄", before=three, nick=nick))
+        for said, nick in (("三个都处理", "三个都处理"), ("三个都处理", "三个"), ("三个都处理吧", "三个都处理"), ("三个都重启", "三个都重启"), ("这三个都重启", "这三个"), ("四个都处理", "四个都处理"), ("五个全部处理", "五个"),
+                           ("先处理一个", "一个"), ("先处理一个", "先处理一个"), ("一个一个处理", "一个一个处理"), ("那一个重启", "那一个"), ("三只都处理", "三只"), ("九个都弄", "九个"), ("十个都弄", "十个"), ("俩都处理", "俩"), ("仨都处理", "仨"),
+                           ("这三条都重启", "这三"), ("这 3 条都重启", "这 3"), ("一条一条来", "条一"), ("3 只都处理", "3 只都处理"), ("3 只都处理", "3")):      # 截掉量词的一截、不常见的量词      # 2027-01-02 复核：汉字写的数量也不是编号
+            for command in (RESTART, "launchctl stop cn.shop.push", "crontab -r", "kill -9 5120"):
+                with self.subTest((said, nick, command)):
+                    self.assertIn("没点名是", self.ask(command, said, before=three, nick=nick))
+        for said, nick in (("三号停掉", "三号"), ("第三个停掉", "第三个"), ("第三条停掉", "第三条"), ("三，停掉", "三"), ("停掉一、三", "一、三")):      # 这样写的才是编号
+            with self.subTest((said, nick)):
+                self.assertEqual(self.ask("launchctl stop cn.shop.push", said, before=three, nick=nick), "")
+        ask = "这三个要不要都处理？"      # 问话里的数量也一样
+        self.assertIn("「问过」要照抄", self.run_gate({"command": RESTART + f"  # 他说：「可以」 问过：「{ask}」 叫它：「三个」"}, [agent(three + "\n" + ask), human("可以")]))
         twelve = three + "\n12 日报（cn.study.card-bot）没跑\n21 周报（cn.shop.push）没跑"
         inside = "1 备份 2 号盘（cn.shop.push）没加载\n2 词卡机器人（card-bot）卡住了"      # 名字里自带的数字，不是清单第几条
         self.assertIn("没点名是", self.ask(RESTART, "备份 2 号盘重新加载", before=inside, nick="2"))
@@ -523,6 +534,9 @@ class ConfirmGate(unittest.TestCase):
                      "重启吧", "先把那个补跑一下", "词卡重启吧", "推送重新加载", "先别动，我看看", "挪一个就行，cn.b.plist.bak", "cn.b.plist.bak 那个残留挪走", "把 cn.b 那个挪了"):      # 点的是别的任务、别的文件、别的动作；带编号的，第几条是不是残留要会话指出来
             with self.subTest(said):
                 self.assertIn("看不出是让你挪 cn.old.plist.bak", self.ask(MOVE, said))
+        for said in ("看着", "先看着", "先看着吧", "你先看着", "再看着", "那就先看着"):      # 是先放着，不是让挪
+            with self.subTest(said):
+                self.assertIn("看不出是让你挪 cn.old.plist.bak", self.ask(MOVE, said))
         for said, nick in (("重启 card-bot", "card-bot"), ("重启 card-bot", "重启 card-bot"), ("重启吧", "重启吧"), ("挪一个就行，cn.b.plist.bak", "cn.b.plist.bak"), ("cn.b.plist.bak 那个残留挪走", "残留"), ("push 先留着", "push")):      # 指出来的是别的任务、别的文件、谁都指不出的词
             with self.subTest((said, nick)):
                 self.assertIn("看不出是让你挪 cn.old.plist.bak", self.ask(MOVE, said, nick=nick))
@@ -572,7 +586,7 @@ class ConfirmGate(unittest.TestCase):
         long = "\n".join(f"{n} 示例{n}（cn.job{n}）没跑，要补跑一次" for n in range(1, 16)) + "\n16 残留文件 cn.old.plist.bak"
         with patch.object(gate, "says", wraps=gate.says) as looked:
             self.assertEqual(self.run_gate({"command": MOVE + "  # 他说：「都处理吧，别的我再想想」 叫它：「都处理吧」"}, [*(agent(f"{long}\n第 {n} 次") for n in range(40)), human("都处理吧，别的我再想想")]), "")
-        self.assertLess(looked.call_count, 500)      # 正常是几十次，不先筛一遍的是两千多次
+        self.assertLess(looked.call_count, 500)      # 这一例实测 73 次，不先筛一遍的是两千多次
 
     def test_never_delete(self):
         rm = "rm ~/Library/LaunchAgents/cn.old.plist.bak"
