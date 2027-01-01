@@ -11,7 +11,6 @@ const BUDGET = {
   'session-retro': 2000,
   'matt-flow': 16800,
   'decision-inbox': 2200,
-  'automation-checkup': 1900,
   'automation-checkup': 2000,
 };
 
