@@ -1,0 +1,13 @@
+{
+  "sourceMode": "demo",
+  "asOf": "2026-11-25T18:00:00+08:00",
+  "source": "评测设定",
+  "items": [
+    {
+      "scope": "全部产品",
+      "earliestMatch": "unknown",
+      "guaranteed": false,
+      "note": "最早可匹配时间没有记录"
+    }
+  ]
+}

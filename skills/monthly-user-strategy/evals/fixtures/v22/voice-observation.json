@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "nmh-handoff/1.0",
+  "runId": "EVAL-FIXTURE-2.2.0",
+  "producer": "S01",
+  "mock": true,
+  "kind": "voice_findings",
+  "objectId": "DEMO-OBS1",
+  "revision": 1,
+  "asOf": "2026-11-25T18:00:00+08:00",
+  "sourceMode": "demo",
+  "visibility": "work",
+  "cycleId": "demo-2026-12",
+  "dependsOn": [],
+  "evidenceRefs": [],
+  "gaps": [
+    {
+      "what": "样本是特意挑选的未成交片段，没有稳定分母",
+      "affects": "不能判断趋势，只能作观察",
+      "canProceed": true,
+      "minimalFix": "给出同口径可用客户数"
+    }
+  ],
+  "status": {
+    "maturity": "observation",
+    "decision": "none"
+  },
+  "payload": {
+    "audience": "已咨询、未成交、距考试 10–20 天的学生",
+    "window": {
+      "from": "考前 20 天",
+      "to": "考前 10 天"
+    },
+    "statement": "咨询后先确认「有没有熟悉这门课的人、什么时候能排上」，再谈是否购买",
+    "supportEvidence": [
+      {
+        "personId": "demo-C1",
+        "refs": [
+          "m1",
+          "m2"
+        ],
+        "quote": "明晚能找到熟悉这门课的人吗？／今晚能先确认时间吗？"
+      },
+      {
+        "personId": "demo-C2",
+        "refs": [
+          "m4"
+        ],
+        "quote": "我得先看看老师有没有带过类似的课。"
+      }
+    ],
+    "counterEvidence": [
+      {
+        "personId": "demo-C3",
+        "refs": [
+          "m5"
+        ],
+        "quote": "时间没问题，不过总价超出了我的预算。"
+      }
+    ],
+    "excluded": [
+      {
+        "ref": "m3",
+        "reason": "销售发言「你是不是觉得贵？」，不算客户表达"
+      }
+    ],
+    "uniqueCustomers": 3,
+    "denominator": null,
+    "direction": "unknown",
+    "toVerify": [
+      "未成交样本里匹配顾虑与价格顾虑各占多少人",
+      "实际首次可约反馈耗时"
+    ]
+  }
+}

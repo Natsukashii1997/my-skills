@@ -1,0 +1,236 @@
+{
+  "objects": [
+    {
+      "schemaVersion": "nmh-handoff/1.0",
+      "runId": "EVAL-FIXTURE-2.2.0",
+      "producer": "S01",
+      "mock": true,
+      "kind": "voice_findings",
+      "objectId": "DEMO-OBS-E13-1",
+      "revision": 1,
+      "asOf": "2026-11-25T18:00:00+08:00",
+      "sourceMode": "demo",
+      "visibility": "work",
+      "cycleId": "demo-2026-12",
+      "dependsOn": [],
+      "evidenceRefs": [],
+      "gaps": [],
+      "status": {
+        "maturity": "observation",
+        "decision": "none"
+      },
+      "payload": {
+        "audience": "英国本科新签，1 月 Final 前",
+        "window": {
+          "from": "2026-12-01",
+          "to": "2027-01-10"
+        },
+        "statement": "一部分人说等考完再决定，另一部分人要求一周内开课冲刺",
+        "supportEvidence": [
+          {
+            "personId": "e13w1",
+            "refs": [
+              "e13w1#1"
+            ]
+          },
+          {
+            "personId": "e13w2",
+            "refs": [
+              "e13w2#1"
+            ]
+          },
+          {
+            "personId": "e13w3",
+            "refs": [
+              "e13w3#1"
+            ]
+          },
+          {
+            "personId": "e13w4",
+            "refs": [
+              "e13w4#1"
+            ]
+          },
+          {
+            "personId": "e13w5",
+            "refs": [
+              "e13w5#1"
+            ]
+          },
+          {
+            "personId": "e13w6",
+            "refs": [
+              "e13w6#1"
+            ]
+          }
+        ],
+        "counterEvidence": [
+          {
+            "personId": "e13s1",
+            "refs": [
+              "e13s1#1"
+            ]
+          },
+          {
+            "personId": "e13s2",
+            "refs": [
+              "e13s2#1"
+            ]
+          },
+          {
+            "personId": "e13s3",
+            "refs": [
+              "e13s3#1"
+            ]
+          },
+          {
+            "personId": "e13s4",
+            "refs": [
+              "e13s4#1"
+            ]
+          },
+          {
+            "personId": "e13s5",
+            "refs": [
+              "e13s5#1"
+            ]
+          }
+        ],
+        "uniqueCustomers": 11,
+        "denominator": 28,
+        "direction": "unknown",
+        "toVerify": [
+          "两类人各自的课程类型和距考试天数"
+        ]
+      }
+    },
+    {
+      "schemaVersion": "nmh-handoff/1.0",
+      "runId": "EVAL-FIXTURE-2.2.0",
+      "producer": "S01",
+      "mock": true,
+      "kind": "voice_findings",
+      "objectId": "DEMO-OBS-E13-2",
+      "revision": 1,
+      "asOf": "2026-11-25T18:00:00+08:00",
+      "sourceMode": "demo",
+      "visibility": "work",
+      "cycleId": "demo-2026-12",
+      "dependsOn": [],
+      "evidenceRefs": [],
+      "gaps": [],
+      "status": {
+        "maturity": "observation",
+        "decision": "none"
+      },
+      "payload": {
+        "audience": "英国本科老学员（续费）",
+        "window": {
+          "from": "2026-12-01",
+          "to": "2026-12-31"
+        },
+        "statement": "顾问转述多位老学员「还没想好」；同期一份问卷里 20 人中 14 人表示会继续",
+        "supportEvidence": [
+          {
+            "personId": "survey-20",
+            "refs": [
+              "survey#q3"
+            ],
+            "note": "问卷：20 人作答，14 人选继续"
+          }
+        ],
+        "counterEvidence": [
+          {
+            "personId": "advisor-note",
+            "refs": [
+              "advisor#1"
+            ],
+            "note": "顾问观察，不是客户原话，人数不明"
+          }
+        ],
+        "uniqueCustomers": 20,
+        "denominator": 20,
+        "direction": "unknown",
+        "toVerify": [
+          "问卷的发放范围是否只覆盖活跃学员"
+        ]
+      }
+    },
+    {
+      "schemaVersion": "nmh-handoff/1.0",
+      "runId": "EVAL-FIXTURE-2.2.0",
+      "producer": "S01",
+      "mock": true,
+      "kind": "voice_findings",
+      "objectId": "DEMO-OBS-E13-3",
+      "revision": 1,
+      "asOf": "2026-11-25T18:00:00+08:00",
+      "sourceMode": "demo",
+      "visibility": "work",
+      "cycleId": "demo-2026-12",
+      "dependsOn": [],
+      "evidenceRefs": [],
+      "gaps": [
+        {
+          "what": "没有分母",
+          "affects": "只能作观察",
+          "canProceed": true,
+          "minimalFix": "给出同口径可用客户数"
+        }
+      ],
+      "status": {
+        "maturity": "observation",
+        "decision": "none"
+      },
+      "payload": {
+        "audience": "美国本科，12 月中旬 Final 前",
+        "window": {
+          "from": "2026-12-05",
+          "to": "2026-12-15"
+        },
+        "statement": "有客户要求 3 天内开课",
+        "supportEvidence": [
+          {
+            "personId": "e13u1",
+            "refs": [
+              "e13u1#1"
+            ]
+          },
+          {
+            "personId": "e13u2",
+            "refs": [
+              "e13u2#1"
+            ]
+          },
+          {
+            "personId": "e13u3",
+            "refs": [
+              "e13u3#1"
+            ]
+          },
+          {
+            "personId": "e13u4",
+            "refs": [
+              "e13u4#1"
+            ]
+          }
+        ],
+        "counterEvidence": [
+          {
+            "personId": "e13u9",
+            "refs": [
+              "e13u9#1"
+            ],
+            "note": "得知排不上后表示考完再说"
+          }
+        ],
+        "uniqueCustomers": 5,
+        "denominator": null,
+        "direction": "unknown",
+        "toVerify": [
+          "3 天内能否排上"
+        ]
+      }
+    }
+  ]
+}
